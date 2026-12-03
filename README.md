@@ -21,6 +21,7 @@ Tauri 2 + React + TypeScript + Rust + SQLite。本版补齐安全执行与撤销
 ## 智能命名、冲突处理和重复建议
 
 第7项的行为、限制和验收位置见 [冲突与异常处理中心](docs/07-冲突与异常处理中心.md)。
+第8项见 [重复文件检测](docs/08-重复文件检测.md)，明确区分同名线索、内容确认和需要另行确认的人工隔离。
 
 规则编辑器的目标文件夹与命名模板配合使用。例如目标文件夹 `Photos/{year}/{month}`，命名模板 `{filename}_{counter}.{extension}`，可生成 `Photos/2026/08/IMG_20260812_001.jpg`。年月日取文件修改时间、本机时区，不是解析文件名或EXIF。`filename` 不含扩展名，`name` 保留完整文件名；`extension` 是扩展名；`created/modified` 输出日期与时间；`parent` 为原始父目录，`subdir` 用于目录层级。动作链中 filename/extension/parent 保留原始含义，旧 name/stem/ext 跟随当前步骤结果。
 
