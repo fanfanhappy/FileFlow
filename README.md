@@ -98,6 +98,8 @@ powershell -ExecutionPolicy Bypass -File tools\build_release.ps1
 
 ## 验证
 
+准备人工实测但不运行测试：见 [1.8.0 人工实测资料](docs/manual-acceptance-1.8.0/README.md)。资料生成器只写入新测试目录；详细用例与记录默认全部未执行。
+
 ```powershell
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
