@@ -1,0 +1,102 @@
+import {test,expect} from '@playwright/test';
+
+test.beforeEach(async({page})=>{
+ await page.addInitScript(()=>{
+  let rules=['文档归档','文档备份','图片归档'].map((name,i)=>({id:`r${i}`,name,enabled:true,priority:100,condition:{type:'extension',value:'pdf'},targetFolder:'归档',renameTemplate:'{name}'}));
+  let failId='';const requests:string[]=[];
+  Object.assign(window,{ruleDeletes:requests,failDeletion:(id:string)=>{failId=id;}});
+  Object.defineProperty(window,'isTauri',{value:true});
+  Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;
+   if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];
+   if(cmd==='root_list'||cmd==='queue_list')return[];
+   if(cmd==='rules_list')return structuredClone(rules);
+   if(cmd==='rule_delete'){requests.push(args.id);if(failId===args.id)throw Error('测试：删除失败');rules=rules.filter(r=>r.id!==args.id);return;}
+   if(cmd==='rule_save'){rules=rules.map(r=>r.id===args.rule.id?args.rule:r);return;}
+   throw Error('Unexpected '+cmd);
+  }}});
+ });
+ await page.goto('/');await page.getByRole('button',{name:'规则管理'}).click();
+});
+
+test('card deletion can be cancelled and retried without opening the editor',async({page})=>{
+ const cards=page.locator('.compact-rule-card');
+ await cards.first().getByRole('button',{name:'删除规则：文档归档',exact:true}).click();
+ const confirm=page.getByRole('dialog',{name:'删除规则',exact:true});
+ await expect(confirm).toContainText('文档归档');await expect(confirm).toContainText('不会删除或修改任何文件');
+ await expect(page.getByRole('dialog',{name:'编辑规则',exact:true})).toHaveCount(0);
+ await confirm.getByRole('button',{name:'取消',exact:true}).click();await expect(cards).toHaveCount(3);
+ expect(await page.evaluate(()=>(window as any).ruleDeletes)).toEqual([]);
+ await page.evaluate(()=>(window as any).failDeletion('r0'));
+ await cards.first().getByRole('button',{name:'删除规则：文档归档',exact:true}).click();
+ await confirm.getByRole('button',{name:'确认删除',exact:true}).click();
+ await expect(confirm.getByRole('alert')).toContainText('删除失败');await expect(cards).toHaveCount(3);
+ await page.evaluate(()=>(window as any).failDeletion(''));
+ await confirm.getByRole('button',{name:'确认删除',exact:true}).click();
+ await expect(confirm).toHaveCount(0);await expect(cards).toHaveCount(2);
+ await expect(page.getByRole('status')).toContainText('已删除 1 条规则');
+});
+
+test('batch delete only selects filtered cards and handles partial failure without retrying deleted rules',async({page})=>{
+ await page.getByRole('button',{name:'批量管理',exact:true}).click();
+ await page.getByRole('textbox',{name:'搜索规则',exact:true}).fill('文档');
+ await page.getByRole('button',{name:'全选当前结果',exact:true}).click();
+ await expect(page.getByText('已选 2 条',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'删除所选规则',exact:true}).click();
+ const batch=page.getByRole('dialog',{name:'批量删除规则',exact:true});
+ await expect(batch).toContainText('文档归档');await expect(batch).toContainText('文档备份');await expect(batch).not.toContainText('图片归档');
+ await page.evaluate(()=>(window as any).failDeletion('r1'));
+ await batch.getByRole('button',{name:'确认删除',exact:true}).click();
+ const remaining=page.getByRole('dialog',{name:'删除规则',exact:true});
+ await expect(remaining.getByRole('alert')).toContainText('已删除 1 条');
+ await expect(remaining.locator('.rule-delete-list')).toHaveText('文档备份');
+ await page.evaluate(()=>(window as any).failDeletion(''));
+ await remaining.getByRole('button',{name:'确认删除',exact:true}).click();
+ await page.getByRole('textbox',{name:'搜索规则',exact:true}).fill('');
+ await expect(page.locator('.compact-rule-card')).toHaveCount(1);await expect(page.locator('.compact-rule-card')).toContainText('图片归档');
+ expect(await page.evaluate(()=>(window as any).ruleDeletes)).toEqual(['r0','r1','r1']);
+});
+
+test('editor uses two columns and keeps save and validation feedback visible at compact desktop sizes',async({page})=>{
+ await page.locator('.compact-rule-card').first().getByRole('button',{name:/^编辑规则/}).click();
+ const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
+ await expect(editor.getByRole('switch')).toHaveCount(0);
+ await expect(editor.locator('.rule-card-heading')).toHaveCount(0);
+ await expect(editor.getByLabel('规则名称',{exact:true})).toHaveCount(1);
+ expect((await editor.boundingBox())!.width).toBeGreaterThan(850);
+ const match=await editor.locator('.rule-editor-match').boundingBox(),action=await editor.locator('.rule-editor-action').boundingBox();
+ expect(match!.x+match!.width).toBeLessThan(action!.x);
+ await expect(editor.getByRole('combobox',{name:'目标冲突',exact:true})).toBeInViewport();
+ await page.screenshot({path:'work/rule-editor-redesign.png',fullPage:true});
+ await page.setViewportSize({width:1000,height:650});
+ await editor.locator('.editable-rule-card').evaluate(el=>{el.scrollTop=el.scrollHeight;});
+ await expect(editor.getByRole('button',{name:'验证并保存',exact:true})).toBeInViewport();
+ await expect(editor.getByRole('button',{name:'删除规则',exact:true})).toBeInViewport();
+ await page.screenshot({path:'work/rule-editor-redesign-compact.png',fullPage:true});
+ await editor.getByRole('button',{name:'高级 JSON',exact:true}).click();
+ await editor.getByRole('textbox',{name:'规则JSON',exact:true}).fill('{broken');
+ await editor.getByRole('button',{name:'验证并保存',exact:true}).click();
+ await expect(editor.getByRole('alert')).toBeInViewport();
+ await editor.getByRole('button',{name:'删除规则',exact:true}).click();
+ await page.getByRole('dialog',{name:'删除规则',exact:true}).getByRole('button',{name:'取消',exact:true}).click();
+ await expect(editor.getByRole('textbox',{name:'规则JSON',exact:true})).toHaveValue('{broken');
+});
+
+test('shell and dialogs share a consistent corner scale and fit a compact desktop',async({page})=>{
+ const card=page.locator('.compact-rule-card').first();
+ expect(await card.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('5px');
+ expect(await page.getByRole('button',{name:'规则管理'}).evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('5px');
+ await card.getByRole('button',{name:/^编辑规则/}).click();
+ const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
+ expect(await editor.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('8px');
+ expect(await editor.getByLabel('规则名称',{exact:true}).evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('3px');
+ await page.setViewportSize({width:1000,height:650});
+ await expect(editor.getByRole('button',{name:'验证并保存',exact:true})).toBeInViewport();
+ await editor.getByRole('button',{name:'关闭编辑',exact:true}).click();
+ await expect(page.getByRole('button',{name:'设置与授权目录',exact:true})).toBeInViewport();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ await card.getByRole('button',{name:/^删除规则：/}).click();
+ const confirm=page.getByRole('dialog',{name:'删除规则',exact:true});
+ expect(await confirm.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('8px');
+ await expect(confirm.getByRole('button',{name:'确认删除',exact:true})).toBeInViewport();
+});

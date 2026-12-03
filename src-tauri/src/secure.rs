@@ -1,0 +1,623 @@
+//! Windows filesystem operations use pinned, no-delete-shared directory handles.
+//! Sources are opened without write/delete sharing and mutations address that handle.
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Fingerprint {
+    pub id: String,
+    pub size: u64,
+    pub modified_ns: u128,
+}
+pub struct RootGuard {
+    pub path: PathBuf,
+    pub fingerprint: Fingerprint,
+    _handles: Vec<File>,
+}
+pub struct ParentGuard {
+    pub path: PathBuf,
+    pub created: Vec<PathBuf>,
+    _handles: Vec<File>,
+}
+pub struct LockedFile {
+    pub file: File,
+    pub fingerprint: Fingerprint,
+}
+// Our streaming copier only handles the default data stream. Refuse files with
+// extra streams rather than silently discarding them during a cross-volume move.
+pub fn ensure_primary_stream_only(file: &File) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::*;
+        for bytes in [4096, 16384, 65536, 262144, 1048576] {
+            let mut buffer = vec![0u64; bytes / 8];
+            if unsafe {
+                GetFileInformationByHandleEx(
+                    file.as_raw_handle(),
+                    FileStreamInfo,
+                    buffer.as_mut_ptr().cast(),
+                    bytes as u32,
+                )
+            } == 0
+            {
+                let error = std::io::Error::last_os_error();
+                if matches!(error.raw_os_error(), Some(122 | 234)) {
+                    continue;
+                }
+                return Err(format!(
+                    "无法确认文件附加数据流，已阻止复制或跨盘移动：{error}"
+                ));
+            }
+            let mut offset = 0;
+            loop {
+                let name_offset = std::mem::offset_of!(FILE_STREAM_INFO, StreamName);
+                if offset + std::mem::size_of::<FILE_STREAM_INFO>() > bytes {
+                    return Err("数据流信息无效".into());
+                }
+                let stream = unsafe {
+                    std::ptr::read_unaligned(
+                        buffer
+                            .as_ptr()
+                            .cast::<u8>()
+                            .add(offset)
+                            .cast::<FILE_STREAM_INFO>(),
+                    )
+                };
+                let length = stream.StreamNameLength as usize;
+                if !length.is_multiple_of(2) || offset + name_offset + length > bytes {
+                    return Err("数据流名称无效".into());
+                }
+                let name = unsafe {
+                    std::slice::from_raw_parts(
+                        buffer
+                            .as_ptr()
+                            .cast::<u8>()
+                            .add(offset + name_offset)
+                            .cast::<u16>(),
+                        length / 2,
+                    )
+                };
+                if String::from_utf16_lossy(name) != "::$DATA" {
+                    return Err(
+                        "文件包含附加数据流，当前版本不复制或跨盘移动此文件，以免丢失数据".into(),
+                    );
+                }
+                if stream.NextEntryOffset == 0 {
+                    return Ok(());
+                }
+                let next = stream.NextEntryOffset as usize;
+                if next < std::mem::size_of::<FILE_STREAM_INFO>() || !next.is_multiple_of(2) {
+                    return Err("数据流位置无效".into());
+                }
+                offset += next;
+            }
+        }
+        Err("文件数据流信息过大，已阻止复制或跨盘移动".into())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = file;
+        Err("文件执行仅支持 Windows".into())
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn open_directory(path: &Path) -> Result<File, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let file = OpenOptions::new()
+        .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|e| format!("无法锁定目录 {}：{e}", path.display()))?;
+    let m = file.metadata().map_err(|e| e.to_string())?;
+    if crate::core::special(&m) || !m.is_dir() {
+        return Err(format!("拒绝非目录或重解析点：{}", path.display()));
+    }
+    Ok(file)
+}
+#[cfg(not(windows))]
+pub(crate) fn open_directory(_path: &Path) -> Result<File, String> {
+    Err("此版本的文件执行仅支持 Windows".into())
+}
+pub fn fingerprint(file: &File) -> Result<Fingerprint, String> {
+    let m = file.metadata().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let id = {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::*;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        format!(
+            "{}:{}:{}",
+            info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
+        )
+    };
+    #[cfg(not(windows))]
+    let id = String::new();
+    Ok(Fingerprint {
+        id,
+        size: m.len(),
+        modified_ns: m
+            .modified()
+            .map_err(|e| e.to_string())?
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_nanos(),
+    })
+}
+pub fn pin_root(path: &Path) -> Result<RootGuard, String> {
+    let path = crate::core::authorized(path)?;
+    let mut handles = vec![];
+    for component in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        handles.push(open_directory(component)?);
+    }
+    let fp = fingerprint(handles.last().ok_or("无效根目录")?)?;
+    // Directory length/mtime changes when children are created; identity alone defines the root.
+    Ok(RootGuard {
+        path,
+        fingerprint: fp,
+        _handles: handles,
+    })
+}
+pub fn normalize_relative(value: &str) -> Result<PathBuf, String> {
+    if !crate::core::safe_relative(value) {
+        return Err("路径必须为授权目录内的有效相对路径".into());
+    }
+    let mut path = PathBuf::new();
+    for part in value.split(['/', '\\']) {
+        path.push(part);
+    }
+    Ok(path)
+}
+pub fn pin_parent(root: &RootGuard, relative: &Path, create: bool) -> Result<ParentGuard, String> {
+    let mut path = root.path.clone();
+    let mut handles = vec![];
+    let mut created = vec![];
+    if relative.is_absolute() {
+        return Err("拒绝绝对相对路径".into());
+    }
+    for part in relative.components() {
+        let std::path::Component::Normal(name) = part else {
+            return Err("拒绝路径越界".into());
+        };
+        path.push(name);
+        match open_directory(&path) {
+            Ok(f) => handles.push(f),
+            Err(error) => {
+                if !create || path.try_exists().map_err(|e| e.to_string())? {
+                    return Err(error);
+                }
+                match fs::create_dir(&path) {
+                    Ok(()) => created.push(path.clone()),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e.to_string()),
+                }
+                handles.push(open_directory(&path)?);
+            }
+        }
+    }
+    Ok(ParentGuard {
+        path,
+        created,
+        _handles: handles,
+    })
+}
+pub fn lock_file(
+    root: &RootGuard,
+    relative: &str,
+    delete_access: bool,
+) -> Result<(ParentGuard, LockedFile), String> {
+    let rel = normalize_relative(relative)?;
+    let parent = pin_parent(root, rel.parent().unwrap_or(Path::new("")), false)?;
+    let path = parent.path.join(rel.file_name().ok_or("文件名为空")?);
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::*;
+        OpenOptions::new()
+            .access_mode(FILE_GENERIC_READ | if delete_access { DELETE } else { 0 })
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)
+            .map_err(|e| format!("文件被占用或无权限 {}：{e}", path.display()))?
+    };
+    #[cfg(not(windows))]
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let m = file.metadata().map_err(|e| e.to_string())?;
+    if crate::core::special(&m) || !m.is_file() {
+        return Err("拒绝符号链接、重解析点或非普通文件".into());
+    }
+    let fp = fingerprint(&file)?;
+    Ok((
+        parent,
+        LockedFile {
+            file,
+            fingerprint: fp,
+        },
+    ))
+}
+pub fn hash_file(file: &mut File) -> Result<String, String> {
+    file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    let mut h = Sha256::new();
+    let mut buffer = [0u8; 128 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        if count == 0 {
+            break;
+        }
+        h.update(&buffer[..count]);
+    }
+    file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", h.finalize()))
+}
+#[cfg(windows)]
+pub fn rename_handle(file: &File, target: &Path) -> Result<(), String> {
+    use std::os::windows::{ffi::OsStrExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let name: Vec<u16> = target.as_os_str().encode_wide().collect();
+    let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    let len = offset + (name.len() + 1) * 2;
+    let mut buffer = vec![0u64; len.div_ceil(8)];
+    // Aligned zeroed storage; filename is exactly FileNameLength bytes, no overwrite flag.
+    unsafe {
+        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+        (*info).Anonymous.ReplaceIfExists = false;
+        (*info).RootDirectory = std::ptr::null_mut();
+        (*info).FileNameLength = (name.len() * 2) as u32;
+        std::ptr::copy_nonoverlapping(
+            name.as_ptr(),
+            buffer.as_mut_ptr().cast::<u8>().add(offset).cast::<u16>(),
+            name.len(),
+        );
+        if SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileRenameInfo,
+            buffer.as_ptr().cast(),
+            len as u32,
+        ) == 0
+        {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+    }
+    Ok(())
+}
+#[cfg(not(windows))]
+pub fn rename_handle(_file: &File, _target: &Path) -> Result<(), String> {
+    Err("文件执行仅支持 Windows".into())
+}
+#[cfg(windows)]
+pub fn delete_handle(file: &File) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&info as *const FILE_DISPOSITION_INFO).cast(),
+            std::mem::size_of_val(&info) as u32,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
+}
+#[cfg(not(windows))]
+pub fn delete_handle(_file: &File) -> Result<(), String> {
+    Err("文件执行仅支持 Windows".into())
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Receipt {
+    pub source: String,
+    pub target: String,
+    pub source_root: String,
+    pub target_root: String,
+    pub source_root_identity: String,
+    pub target_root_identity: String,
+    pub hash: String,
+    pub target_fingerprint: Fingerprint,
+    pub stage: String,
+    pub temporary: Option<String>,
+}
+pub struct Transfer<'a> {
+    pub source_root: &'a RootGuard,
+    pub target_root: &'a RootGuard,
+    pub source: &'a str,
+    pub target: &'a str,
+    pub expected: &'a Fingerprint,
+    pub copy: bool,
+}
+pub fn transfer(
+    request: Transfer<'_>,
+    mut journal: impl FnMut(&Receipt) -> Result<(), String>,
+) -> Result<Receipt, String> {
+    let Transfer {
+        source_root,
+        target_root,
+        source,
+        target,
+        expected,
+        copy,
+    } = request;
+    let (_source_parent, mut source_file) = lock_file(source_root, source, !copy)?;
+    if &source_file.fingerprint != expected {
+        return Err("预览后源文件已变化，请重新生成预览".into());
+    }
+    let same_volume = source_file.fingerprint.id.split(':').next()
+        == target_root.fingerprint.id.split(':').next();
+    if copy || !same_volume {
+        ensure_primary_stream_only(&source_file.file)?;
+    }
+    let target_rel = normalize_relative(target)?;
+    let target_parent = pin_parent(
+        target_root,
+        target_rel.parent().unwrap_or(Path::new("")),
+        true,
+    )?;
+    let target_path = target_parent
+        .path
+        .join(target_rel.file_name().ok_or("目标文件名为空")?);
+    if target_path.try_exists().map_err(|e| e.to_string())? {
+        return Err("目标已存在，禁止覆盖".into());
+    }
+    let hash = hash_file(&mut source_file.file)?;
+    let mut receipt = Receipt {
+        source: source.into(),
+        target: target.into(),
+        source_root: source_root.path.to_string_lossy().into(),
+        target_root: target_root.path.to_string_lossy().into(),
+        source_root_identity: source_root.fingerprint.id.clone(),
+        target_root_identity: target_root.fingerprint.id.clone(),
+        hash,
+        target_fingerprint: source_file.fingerprint.clone(),
+        stage: "renaming".into(),
+        temporary: None,
+    };
+    if !copy && same_volume {
+        journal(&receipt)?;
+        rename_handle(&source_file.file, &target_path)?;
+        receipt.stage = "done".into();
+        journal(&receipt)?;
+        return Ok(receipt);
+    }
+    let temporary = target_parent
+        .path
+        .join(format!(".fileflow-{}.part", uuid::Uuid::new_v4()));
+    #[cfg(windows)]
+    let mut output = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::*;
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .access_mode(FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE)
+            .share_mode(FILE_SHARE_READ)
+            .open(&temporary)
+            .map_err(|e| e.to_string())?
+    };
+    #[cfg(not(windows))]
+    let mut output = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .read(true)
+        .open(&temporary)
+        .map_err(|e| e.to_string())?;
+    let preparation = (|| {
+        std::io::copy(&mut source_file.file, &mut output).map_err(|e| e.to_string())?;
+        output.flush().map_err(|e| e.to_string())?;
+        output.sync_all().map_err(|e| e.to_string())?;
+        if hash_file(&mut output)? != receipt.hash {
+            return Err("复制后的 SHA-256 校验失败，源文件保留".into());
+        }
+        let modified = source_file
+            .file
+            .metadata()
+            .map_err(|e| e.to_string())?
+            .modified()
+            .map_err(|e| e.to_string())?;
+        output
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .map_err(|e| e.to_string())?;
+        output.sync_all().map_err(|e| e.to_string())?;
+        receipt.target_fingerprint = fingerprint(&output)?;
+        receipt.temporary = Some(temporary.to_string_lossy().into());
+        receipt.stage = "publishing".into();
+        journal(&receipt)?;
+        rename_handle(&output, &target_path)?;
+        Ok::<(), String>(())
+    })();
+    if let Err(error) = preparation {
+        let _ = delete_handle(&output);
+        return Err(error);
+    }
+    receipt.temporary = None;
+    receipt.stage = "copied".into();
+    journal(&receipt)?;
+    if !copy {
+        delete_handle(&source_file.file)?;
+        drop(source_file);
+    }
+    receipt.stage = "done".into();
+    journal(&receipt)?;
+    Ok(receipt)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    #[test]
+    fn handle_move_and_copy_are_no_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), b"hello").unwrap();
+        let root = pin_root(dir.path()).unwrap();
+        let fp = {
+            let (_p, f) = lock_file(&root, "a.txt", false).unwrap();
+            f.fingerprint
+        };
+        let receipt = transfer(
+            Transfer {
+                source_root: &root,
+                target_root: &root,
+                source: "a.txt",
+                target: "out/moved.txt",
+                expected: &fp,
+                copy: false,
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(!dir.path().join("a.txt").exists());
+        assert_eq!(
+            fs::read(dir.path().join("out/moved.txt")).unwrap(),
+            b"hello"
+        );
+        let copied = transfer(
+            Transfer {
+                source_root: &root,
+                target_root: &root,
+                source: "out/moved.txt",
+                target: "copy.txt",
+                expected: &receipt.target_fingerprint,
+                copy: true,
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(copied.hash, receipt.hash);
+        assert!(dir.path().join("out/moved.txt").exists());
+        assert!(transfer(
+            Transfer {
+                source_root: &root,
+                target_root: &root,
+                source: "out/moved.txt",
+                target: "copy.txt",
+                expected: &receipt.target_fingerprint,
+                copy: true
+            },
+            |_| Ok(())
+        )
+        .is_err());
+    }
+    #[test]
+    fn pins_block_directory_substitution_and_source_mutation() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("folder")).unwrap();
+        fs::write(dir.path().join("folder/a.txt"), b"a").unwrap();
+        let root = pin_root(dir.path()).unwrap();
+        let (_p, _f) = lock_file(&root, "folder/a.txt", false).unwrap();
+        assert!(fs::rename(dir.path().join("folder"), dir.path().join("other")).is_err());
+        assert!(fs::write(dir.path().join("folder/a.txt"), b"b").is_err());
+    }
+    #[test]
+    fn failed_journal_prevents_source_mutation() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), b"hello").unwrap();
+        let root = pin_root(dir.path()).unwrap();
+        let fp = {
+            let (_p, f) = lock_file(&root, "a.txt", false).unwrap();
+            f.fingerprint
+        };
+        assert!(transfer(
+            Transfer {
+                source_root: &root,
+                target_root: &root,
+                source: "a.txt",
+                target: "b.txt",
+                expected: &fp,
+                copy: false
+            },
+            |_| Err("journal unavailable".into())
+        )
+        .is_err());
+        assert!(dir.path().join("a.txt").exists());
+        assert!(!dir.path().join("b.txt").exists());
+    }
+    #[test]
+    fn native_rename_keeps_exact_unicode_filenames_of_various_lengths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = pin_root(dir.path()).unwrap();
+        for name in [
+            "a",
+            "ab.txt",
+            "三字名.pdf",
+            "归档_😀_资料.txt",
+            "longer-filename-1234567890.dat",
+        ] {
+            fs::write(dir.path().join("source"), b"content").unwrap();
+            let fp = {
+                let (_p, f) = lock_file(&root, "source", false).unwrap();
+                f.fingerprint
+            };
+            transfer(
+                Transfer {
+                    source_root: &root,
+                    target_root: &root,
+                    source: "source",
+                    target: name,
+                    expected: &fp,
+                    copy: false,
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(fs::read(dir.path().join(name)).unwrap(), b"content");
+        }
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 5);
+    }
+    #[test]
+    fn additional_data_streams_are_preserved_by_move_and_block_unsupported_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), b"main").unwrap();
+        fs::write(dir.path().join("a.txt:extra"), b"extra-content").unwrap();
+        let root = pin_root(dir.path()).unwrap();
+        let fp = {
+            let (_p, f) = lock_file(&root, "a.txt", false).unwrap();
+            f.fingerprint
+        };
+        assert!(transfer(
+            Transfer {
+                source_root: &root,
+                target_root: &root,
+                source: "a.txt",
+                target: "copy.txt",
+                expected: &fp,
+                copy: true
+            },
+            |_| Ok(())
+        )
+        .is_err());
+        assert!(!dir.path().join("copy.txt").exists());
+        transfer(
+            Transfer {
+                source_root: &root,
+                target_root: &root,
+                source: "a.txt",
+                target: "moved.txt",
+                expected: &fp,
+                copy: false,
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(dir.path().join("moved.txt:extra")).unwrap(),
+            b"extra-content"
+        );
+    }
+}

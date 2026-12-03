@@ -1,0 +1,11 @@
+export type Root={id:string;path:string;name:string;access?:'readOnly'|'readWrite'};
+export type Profile={id:string;name:string;enabled?:boolean;rootIds:string[];monitorEnabled:boolean;intervalSeconds:number};
+export type Action='recycle'|'move'|'copy'|'rename'|'ignore';
+export type Operation={id:string;source:string;target:string;sourceRootId:string;targetRootId:string;targetRootName:string;rule:string;matchedRules:string[];action:Action;size:number;state:string;reasons:string[];chainId?:string|null;stepIndex?:number;dependsOn?:string|null};
+export type Batch={id:string;rootId:string;profileId:string;profileName:string;scanId:string;createdAt:number;expiresAt:number;status:string;token:string};
+export type Preview={batch:Batch;rows:Operation[];counts:Record<string,number>;total:number;offset:number};
+export type HistoryItem={batch:Batch;counts:Record<string,number>};
+export type AppInfo={version:string;buildTimestamp:string;executable:string;dataDirectory:string;upgradeMode:string};
+export type Call=<T>(command:string,args?:Record<string,unknown>)=>Promise<T>;
+export const actionLabels:Record<Action,string>={recycle:'回收暂存',move:'移动',copy:'复制',rename:'仅重命名',ignore:'忽略'};
+export const stateLabels:Record<string,string>={paused:'已暂停',ready:'就绪',unmatched:'未命中',ignored:'规则忽略',skipped:'无需更改',blocked:'被阻止',conflict:'目标冲突',running:'执行中',done:'成功',failed:'失败',copied:'保留源文件的副本',undone:'已撤销',undoing:'撤销中',preview:'待确认',executing:'执行中',completed:'已完成',cancelled:'已取消',interrupted:'需核对中断任务',partialUndo:'部分撤销'};

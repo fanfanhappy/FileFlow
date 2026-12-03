@@ -1,0 +1,71 @@
+/* Compact cards stay on the overview; the editor has its own scrollable workspace. */
+.rules-card-page>.panel-head{height:auto;min-height:52px;gap:10px;flex-wrap:wrap;padding-block:10px}
+.compact-rule-manage{display:flex;align-items:center;justify-content:flex-end;min-height:30px;padding:0 10px 7px;gap:8px}
+.compact-rule-manage>label{display:flex;align-items:center;gap:6px;margin-right:auto;font-size:11px;color:#52677d;cursor:pointer}
+.compact-rule-manage input{width:13px;height:13px;min-height:0;margin:0;accent-color:#548bce}
+.rule-delete-shortcut{display:inline-flex;gap:4px;border:0;background:transparent;color:#8a6d70;font-size:10px;min-height:25px;padding:3px 7px}
+.rule-delete-shortcut:hover{background:#fbe9e8;color:#b04a43}
+.compact-rule-open{min-height:145px}
+.compact-rule-card.is-selected{outline:2px solid #4f89cf;outline-offset:2px;box-shadow:0 0 0 4px #4f89cf13}
+.rule-batch-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+.rule-batch-actions button{font-size:11px;min-height:28px}
+.rule-danger-button{background:#bc554e!important;border-color:#b84e48!important;color:#fff!important}
+.rule-danger-button:hover{background:#a9433d!important}
+.rule-danger-button:disabled{opacity:.45}
+.rule-delete-list{max-height:210px;overflow:auto;margin:12px 0;padding:10px 15px 10px 30px!important;background:#f6f8fb;border:1px solid #dce4ee;border-radius:5px;color:#42576d}
+.rule-delete-list li{padding:3px 0;overflow-wrap:anywhere}
+.rule-delete-notice{padding:8px 18px;color:#426d53;background:#edf6f0;font-size:11px}
+.rules-card-page .rule-dialog{width:900px;max-width:calc(100vw - 48px);max-height:calc(100vh - 48px);overflow:hidden;border-radius:10px}
+.rule-dialog[open]{display:flex;flex-direction:column}
+.rule-dialog-bar{position:static;flex-shrink:0;padding:13px 20px;background:#f8fafd}
+.rule-editor-title{display:flex;align-items:center;gap:10px;color:#3e5570;font-size:14px;font-weight:600}
+.rule-editor-title>svg{color:var(--rule-ink)}
+.rule-editor-title small{display:block;margin-top:3px;font-size:11px;font-weight:400;color:#7f8d9e}
+.rule-dialog-bar>button{width:30px;height:30px;border-radius:5px}
+.rule-dialog-bar>button:hover{background:#e9eef5;color:#4c6078}
+.rule-dialog .editable-rule-card{flex:1;min-height:0;overflow:auto;background:#f5f7fa;padding:0 20px 16px;scrollbar-gutter:stable}
+.rule-dialog .rule-card-heading{padding:15px 0 12px}
+.rule-dialog .rule-card-heading h3{font-size:14px;color:#364d65}
+.rule-dialog .rule-card-heading>div>span{font-size:11px;color:#748398}
+.rule-dialog .rule-card-heading .rule-card-icon{width:34px;height:34px}
+.rule-dialog .rule-switch{font-size:11px}
+.rule-dialog .rule-mode-tabs{margin:0 0 14px;padding-bottom:9px;gap:6px}
+.rule-dialog .rule-mode-tabs button{font-size:12px;padding:6px 14px;min-height:30px}
+.rule-dialog .rule-mode-tabs button[aria-pressed=true]{background:#e5eefb;color:#376ba9}
+.rule-dialog .rule-editor-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding:0;align-items:start}
+.rule-dialog .rule-editor-basics{grid-column:1/-1;grid-template-columns:minmax(0,1fr) 86px minmax(140px,.65fr);gap:14px;padding:14px 16px;background:#fff;border:1px solid #dce4ee;border-radius:7px}
+.rule-dialog .rule-editor-basics label{margin:0}
+.rule-dialog .rule-card-fields label{font-size:12px;color:#52677e;gap:7px;margin-bottom:13px}
+.rule-dialog .rule-card-fields input,.rule-dialog .rule-card-fields select{height:34px;min-height:34px;font-size:12px;color:#3d536c;background:#fff;border-color:#d2dce8;border-radius:4px;padding:6px 9px}
+.rule-dialog .rule-card-fields input:focus,.rule-dialog .rule-card-fields select:focus,.rule-dialog textarea:focus{outline:2px solid #7ea7db55;border-color:#7ea7db;outline-offset:0}
+.rule-dialog .rule-card-section{border:1px solid #dce4ee;border-radius:7px;padding:16px;margin:0;background:#fff;min-width:0}
+.rule-dialog .rule-card-section h4{font-size:12px;margin:0 0 15px;color:#425c78;gap:7px}
+.rule-dialog .rule-card-section h4 svg{color:var(--rule-ink)}
+.rule-dialog .condition-node{background:#f8fafd;padding:10px;margin-bottom:9px}
+.rule-dialog .condition-node label:last-child{margin-bottom:0}
+.rule-dialog .condition-children{padding-left:8px;margin-top:10px}
+.rule-dialog .condition-children button{font-size:11px}
+.rule-dialog .rule-editor-action>.workflow-check{margin:0 0 14px;font-size:11px}
+.rule-dialog .workflow-check input{width:14px;height:14px;min-height:14px;padding:0}
+.rule-template-details{border-top:1px solid #edf0f5;padding-top:10px;color:#71849a;font-size:11px}
+.rule-template-details summary,.rule-editor-scope summary{cursor:pointer;line-height:1.8}
+.rule-template-details .rule-template-help{margin-top:8px;font-size:11px;color:#657a91;overflow-wrap:anywhere}
+.rule-editor-scope{grid-column:1/-1;background:#fff;border:1px solid #dce4ee;border-radius:7px;padding:11px 16px;color:#516b86;font-size:12px}
+.rule-editor-scope summary span{font-size:11px;color:#8a98a9;margin-left:8px}
+.rule-editor-scope[open]>label{margin-top:12px}
+.rule-editor-scope .rule-root-scope{margin-top:10px;background:#f8fafd}
+.rule-dialog .rule-editor-grid.is-json{display:block}
+.rule-dialog .rule-json-label{margin:0}
+.rule-dialog .rule-card-fields textarea{min-height:330px;resize:vertical;font:12px/1.8 Consolas,monospace;background:#fff;color:#3c556e;padding:14px}
+.rule-dialog .editable-rule-card>.rule-card-fields:last-child{padding:0;margin-top:12px}
+.rule-dialog .rule-test-button{font-size:11px;background:#fff;min-height:30px;margin:0}
+.rule-dialog .rule-test-result{margin-top:10px;max-height:180px;overflow:auto;border-radius:5px}
+.rule-editor-footer{flex-shrink:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:12px 20px;background:#fff;border-top:1px solid #dce4ee;gap:3px 14px}
+.rule-editor-footer .rule-card-feedback{grid-column:1;grid-row:1;padding:0;min-height:20px;font-size:11px;color:#64788e}
+.rule-editor-footer .rule-card-error{max-height:65px;overflow:auto}
+.rule-editor-footer .rule-dialog-note{grid-column:1;grid-row:2;padding:0;background:none;font-size:10px;color:#8694a5}
+.rule-dialog .rule-editor-footer .rule-card-actions{grid-column:2;grid-row:1/span 2;position:static;display:flex;gap:8px;border:0;padding:0;background:none}
+.rule-editor-footer .rule-card-actions button{min-height:34px;font-size:12px;padding:6px 12px}
+.rule-editor-footer .rule-card-actions .primary{order:3}
+.rule-editor-footer .rule-card-actions>button:last-child{order:0;margin:0;border-color:#ead6d3;color:#a66259;background:#fffafa}
+@media(max-width:760px){.rule-dialog{max-width:calc(100vw - 24px);max-height:calc(100vh - 24px)}.rule-dialog .rule-editor-grid{grid-template-columns:1fr}.rule-dialog .rule-editor-basics{grid-template-columns:1fr 80px}.rule-editor-basics>label:last-child{grid-column:1/-1}.rule-editor-footer{grid-template-columns:1fr;padding:10px 14px}.rule-dialog .rule-editor-footer .rule-card-actions{grid-column:1;grid-row:3;margin-top:8px;justify-content:flex-end}.rule-editor-footer .rule-dialog-note{grid-row:2}.rule-dialog .editable-rule-card{padding-inline:14px}.rule-editor-scope summary span{display:block;margin-left:12px}}

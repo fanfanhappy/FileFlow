@@ -1,0 +1,754 @@
+use crate::{core, organizer};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{collections::HashSet, path::Path, sync::atomic::AtomicBool};
+type Result<T> = std::result::Result<T, String>;
+fn sql<T>(r: rusqlite::Result<T>) -> Result<T> {
+    r.map_err(|e| e.to_string())
+}
+fn json<T: Serialize>(v: &T) -> Result<String> {
+    serde_json::to_string(v).map_err(|e| e.to_string())
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Monitor {
+    pub id: String,
+    pub root_id: String,
+    pub profile_id: String,
+    pub state: String,
+    pub interval_seconds: u64,
+    pub stable_seconds: u64,
+    pub recursive: bool,
+    pub excluded: Vec<String>,
+    pub automatic: bool,
+    #[serde(default)]
+    pub approval: String,
+}
+pub fn init(c: &Connection) -> Result<()> {
+    sql(c.execute_batch("CREATE TABLE IF NOT EXISTS folder_monitors(id TEXT PRIMARY KEY,payload TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS folder_observations(monitor_id TEXT NOT NULL REFERENCES folder_monitors(id) ON DELETE CASCADE,path TEXT NOT NULL,signature TEXT NOT NULL,since INTEGER NOT NULL,handled INTEGER NOT NULL,PRIMARY KEY(monitor_id,path));
+    CREATE TABLE IF NOT EXISTS folder_outputs(path TEXT PRIMARY KEY,signature TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS folder_runs(id TEXT PRIMARY KEY,monitor_id TEXT NOT NULL,created INTEGER NOT NULL,payload TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS folder_runs_time ON folder_runs(created DESC);"))?;
+    // A process restart must observe a complete stability window again.
+    sql(c.execute(
+        "UPDATE folder_observations SET since=?1 WHERE handled=0",
+        [core::now()],
+    ))?;
+    Ok(())
+}
+pub fn list(c: &Connection) -> Result<Vec<Monitor>> {
+    let mut q = sql(c.prepare("SELECT payload FROM folder_monitors ORDER BY rowid"))?;
+    let payloads = sql(q.query_map([], |r| r.get::<_, String>(0)))?;
+    payloads
+        .map(|p| serde_json::from_str(&sql(p)?).map_err(|e| e.to_string()))
+        .collect()
+}
+pub fn approval(c: &Connection, m: &Monitor) -> Result<String> {
+    let profile = organizer::profiles(c)?
+        .into_iter()
+        .find(|p| p.id == m.profile_id)
+        .ok_or("方案不存在")?;
+    let mut rules: Vec<_> = organizer::load_rules(c)?
+        .into_iter()
+        .filter(|r| r.settings.profile_id == m.profile_id)
+        .collect();
+    rules.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(
+            json(&(
+                profile,
+                rules,
+                &m.root_id,
+                m.interval_seconds,
+                m.stable_seconds,
+                m.recursive,
+                &m.excluded
+            ))?
+            .as_bytes()
+        )
+    ))
+}
+pub fn save(c: &mut Connection, mut m: Monitor, confirmed: bool) -> Result<()> {
+    if m.id.is_empty()
+        || m.id.len() > 100
+        || !["running", "paused", "stopped"].contains(&m.state.as_str())
+        || !(5..=86400).contains(&m.interval_seconds)
+        || !(5..=86400).contains(&m.stable_seconds)
+        || m.excluded.len() > 100
+    {
+        return Err("监控参数无效：扫描间隔与稳定时间均须为5至86400秒".into());
+    }
+    for x in &mut m.excluded {
+        *x = x
+            .trim()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase();
+        if x.is_empty()
+            || x.len() > 1000
+            || x.split('/').any(|v| {
+                v.is_empty()
+                    || v == "."
+                    || v == ".."
+                    || v.contains(':')
+                    || v.contains('*')
+                    || v.contains('?')
+            })
+            || x.starts_with('/')
+        {
+            return Err("排除目录须为根目录内的相对路径，每行一项，不支持通配符".into());
+        }
+    }
+    let roots = organizer::roots(c)?;
+    let root = roots
+        .iter()
+        .find(|r| r.id == m.root_id)
+        .ok_or("监控目录未授权")?;
+    if list(c)?
+        .iter()
+        .any(|x| x.id != m.id && x.root_id == m.root_id)
+    {
+        return Err("同一授权目录只能配置一项独立监控，请编辑已有监控".into());
+    }
+    if m.automatic {
+        if !confirmed {
+            return Err("请明确确认自动整理授权，保存后将无需逐次确认".into());
+        }
+        if root.access != "readWrite" {
+            return Err("自动整理前请在设置中授予来源目录读写权限".into());
+        }
+    }
+    let hash = approval(c, &m)?;
+    m.approval = if m.automatic { hash } else { String::new() };
+    let tx = sql(c.transaction())?;
+    sql(tx.execute("INSERT INTO folder_monitors VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",params![m.id,json(&m)?]))?;
+    sql(tx.execute(
+        "DELETE FROM folder_observations WHERE monitor_id=?1",
+        [&m.id],
+    ))?;
+    sql(tx.commit())?;
+    Ok(())
+}
+pub fn control(c: &mut Connection, id: &str, state: &str) -> Result<()> {
+    if !["running", "paused", "stopped"].contains(&state) {
+        return Err("监控状态无效".into());
+    }
+    let mut m = list(c)?
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or("监控不存在")?;
+    if state == "running" && m.automatic && approval(c, &m)? != m.approval {
+        return Err("规则或方案已变化，请重新编辑并确认自动整理授权".into());
+    }
+    m.state = state.into();
+    let tx = sql(c.transaction())?;
+    sql(tx.execute(
+        "UPDATE folder_monitors SET payload=?1 WHERE id=?2",
+        params![json(&m)?, id],
+    ))?;
+    // Pauses and downtime never count toward the observation window.
+    sql(tx.execute(
+        "UPDATE folder_observations SET since=?1 WHERE monitor_id=?2 AND handled=0",
+        params![core::now(), id],
+    ))?;
+    sql(tx.commit())?;
+    Ok(())
+}
+pub fn delete(c: &Connection, id: &str, confirmed: bool) -> Result<()> {
+    if !confirmed {
+        return Err("请确认移除监控配置，不会删除文件".into());
+    }
+    sql(c.execute("DELETE FROM folder_monitors WHERE id=?1", [id]))?;
+    Ok(())
+}
+pub fn fingerprint(e: &core::Entry) -> Result<String> {
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(
+            json(&(
+                e.size,
+                e.modified,
+                e.modified_ns,
+                e.created,
+                e.readonly,
+                e.hidden,
+                e.system
+            ))?
+            .as_bytes()
+        )
+    ))
+}
+fn temporary(e: &core::Entry) -> bool {
+    let name = e.name.to_lowercase();
+    [
+        ".crdownload",
+        ".part",
+        ".partial",
+        ".download",
+        ".tmp",
+        ".filepart",
+    ]
+    .iter()
+    .any(|s| name.ends_with(s))
+        || name.starts_with("~$")
+}
+pub fn observe(c: &mut Connection, m: &Monitor, scan: &core::Scan, now: u64) -> Result<core::Scan> {
+    let mut eligible = scan.clone();
+    eligible.entries.clear();
+    let root = organizer::roots(c)?
+        .into_iter()
+        .find(|r| r.id == m.root_id)
+        .ok_or("目录授权已撤销")?;
+    let root_path = core::authorized(Path::new(&root.path))?;
+    let tx = sql(c.transaction())?;
+    let mut seen = HashSet::new();
+    for e in scan.entries.iter().filter(|e| !e.directory) {
+        seen.insert(e.path.clone());
+        let signature = fingerprint(e)?;
+        let previous:Option<(String,u64,bool)>=sql(tx.query_row("SELECT signature,since,handled FROM folder_observations WHERE monitor_id=?1 AND path=?2",params![m.id,e.path],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional())?;
+        let absolute = path_key(&root_path.join(&e.path));
+        let generated: Option<String> = sql(tx
+            .query_row(
+                "SELECT signature FROM folder_outputs WHERE path=?1",
+                [absolute],
+                |r| r.get(0),
+            )
+            .optional())?;
+        let (since, handled) = match previous {
+            Some((old, since, handled)) if old == signature => (since, handled),
+            _ => (now, false),
+        };
+        let handled =
+            handled || temporary(e) || generated.as_ref() == Some(&output_fingerprint(e)?);
+        sql(tx.execute("INSERT INTO folder_observations VALUES(?1,?2,?3,?4,?5) ON CONFLICT(monitor_id,path) DO UPDATE SET signature=excluded.signature,since=excluded.since,handled=excluded.handled",params![m.id,e.path,signature,since,handled]))?;
+        if !handled
+            && !temporary(e)
+            && now.saturating_sub(since) >= m.stable_seconds
+            && e.modified
+                .is_some_and(|modified| modified <= now && now - modified >= m.stable_seconds)
+        {
+            eligible.entries.push(e.clone());
+        }
+    }
+    let paths = {
+        let mut q = sql(tx.prepare("SELECT path FROM folder_observations WHERE monitor_id=?1"))?;
+        let rows = sql(q.query_map([&m.id], |r| r.get::<_, String>(0)))?;
+        sql(rows.collect::<rusqlite::Result<Vec<_>>>())?
+    };
+    for path in paths {
+        if !seen.contains(&path) {
+            sql(tx.execute(
+                "DELETE FROM folder_observations WHERE monitor_id=?1 AND path=?2",
+                params![m.id, path],
+            ))?;
+        }
+    }
+    sql(tx.commit())?;
+    Ok(eligible)
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub id: String,
+    pub monitor_id: String,
+    pub created_at: u64,
+    pub status: String,
+    pub message: String,
+    pub stable_files: usize,
+    pub batch_id: Option<String>,
+    #[serde(default)]
+    pub root_name: String,
+    #[serde(default)]
+    pub root_path: String,
+    #[serde(default)]
+    pub profile_name: String,
+}
+pub fn record(
+    c: &Connection,
+    m: &Monitor,
+    status: &str,
+    message: &str,
+    count: usize,
+    batch: Option<String>,
+) -> Result<()> {
+    let root = organizer::roots(c)?.into_iter().find(|r| r.id == m.root_id);
+    let profile = organizer::profiles(c)?
+        .into_iter()
+        .find(|p| p.id == m.profile_id);
+    let run = Run {
+        root_name: root
+            .as_ref()
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| "已撤销目录".into()),
+        root_path: root.map(|r| r.path).unwrap_or_default(),
+        profile_name: profile
+            .map(|p| p.name)
+            .unwrap_or_else(|| "已删除方案".into()),
+        id: uuid::Uuid::new_v4().to_string(),
+        monitor_id: m.id.clone(),
+        created_at: core::now(),
+        status: status.into(),
+        message: message.into(),
+        stable_files: count,
+        batch_id: batch,
+    };
+    sql(c.execute(
+        "INSERT INTO folder_runs VALUES(?1,?2,?3,?4)",
+        params![run.id, m.id, run.created_at, json(&run)?],
+    ))?;
+    Ok(())
+}
+pub fn runs(c: &Connection) -> Result<Vec<Run>> {
+    let mut q = sql(
+        c.prepare("SELECT payload FROM folder_runs ORDER BY created DESC,rowid DESC LIMIT 200")
+    )?;
+    let rows = sql(q.query_map([], |r| r.get::<_, String>(0)))?;
+    rows.map(|r| serde_json::from_str(&sql(r)?).map_err(|e| e.to_string()))
+        .collect()
+}
+fn mark_handled(c: &Connection, m: &Monitor, scan: &core::Scan) -> Result<()> {
+    for e in &scan.entries {
+        sql(c.execute("UPDATE folder_observations SET handled=1 WHERE monitor_id=?1 AND path=?2 AND signature=?3",params![m.id,e.path,fingerprint(e)?]))?;
+    }
+    Ok(())
+}
+// Uses the ordinary durable preview/execution engine; automatic authority is checked anew on every run.
+pub fn process(c: &mut Connection, m: &Monitor, cancel: &AtomicBool) -> Result<()> {
+    let current = list(c)?
+        .into_iter()
+        .find(|v| v.id == m.id)
+        .ok_or("监控已移除")?;
+    if current.state != "running" || json(&current)? != json(m)? {
+        return Err("监控配置已变化".into());
+    }
+    if m.automatic && (m.approval.is_empty() || approval(c, m)? != m.approval) {
+        return Err("规则或方案已变化，自动整理授权已失效，请重新编辑并确认".into());
+    }
+    let profile = organizer::profiles(c)?
+        .into_iter()
+        .find(|p| p.id == m.profile_id)
+        .ok_or("绑定方案已删除")?;
+    if !profile.enabled {
+        return Err("绑定方案已停用".into());
+    }
+    let root = organizer::roots(c)?
+        .into_iter()
+        .find(|r| r.id == m.root_id)
+        .ok_or("目录授权已撤销")?;
+    let scan = core::scan_monitor(
+        Path::new(&root.path),
+        m.root_id.clone(),
+        cancel,
+        m.recursive,
+        &m.excluded,
+    )?;
+    if scan.cancelled || !scan.warnings.is_empty() {
+        return Err("扫描被取消或部分目录无法读取，本轮不处理文件".into());
+    }
+    let eligible = observe(c, m, &scan, core::now())?;
+    if eligible.entries.is_empty() {
+        return record(c, m, "observing", "未发现新的稳定文件，继续观察", 0, None);
+    }
+    let page = organizer::create_preview(c, &eligible, &m.profile_id)?;
+    let batch_id = page.batch.id.clone();
+    if !m.automatic {
+        mark_handled(c, m, &eligible)?;
+        return record(
+            c,
+            m,
+            "preview",
+            "已生成待确认预览",
+            eligible.entries.len(),
+            Some(batch_id),
+        );
+    }
+    if page.counts.get("blocked").copied().unwrap_or(0) > 0
+        || page.counts.get("conflict").copied().unwrap_or(0) > 0
+        || page.counts.get("ready").copied().unwrap_or(0) > 10000
+    {
+        mark_handled(c, m, &eligible)?;
+        return record(
+            c,
+            m,
+            "review",
+            "存在冲突、权限问题或超过批量上限，请到待确认任务检查",
+            eligible.entries.len(),
+            Some(batch_id),
+        );
+    }
+    let mut rows = vec![];
+    let mut offset = 0;
+    loop {
+        let part = organizer::page(c, &batch_id, offset, 500, "ready")?;
+        let count = part.rows.len();
+        rows.extend(part.rows);
+        offset += count as u64;
+        if count == 0 || offset >= part.total {
+            break;
+        }
+    }
+    let ids: Vec<_> = rows
+        .iter()
+        .filter(|r| r.state == "ready")
+        .map(|r| r.id.clone())
+        .collect();
+    if ids.is_empty() {
+        organizer::discard_preview(c, &batch_id)?;
+        mark_handled(c, m, &eligible)?;
+        return record(
+            c,
+            m,
+            "unmatched",
+            "稳定文件无需处理或未匹配规则",
+            eligible.entries.len(),
+            Some(batch_id),
+        );
+    }
+    // Persist an attempt before the first mutation. A crash cannot silently retry it on restart.
+    mark_handled(c, m, &eligible)?;
+    record(
+        c,
+        m,
+        "executing",
+        "已按预先确认的监控授权开始整理",
+        eligible.entries.len(),
+        Some(batch_id.clone()),
+    )?;
+    // Reserve generated paths before mutation to prevent copy/rename feedback loops, including after a crash.
+    for op in &rows {
+        if let Some(e) = eligible
+            .entries
+            .iter()
+            .find(|e| e.path == op.original_source || e.path == op.source)
+        {
+            if let Some(target) = organizer::roots(c)?
+                .iter()
+                .find(|r| r.id == op.target_root_id)
+            {
+                let path = path_key(&core::authorized(Path::new(&target.path))?.join(&op.target));
+                sql(c.execute("INSERT INTO folder_outputs VALUES(?1,?2) ON CONFLICT(path) DO UPDATE SET signature=excluded.signature",params![path,output_fingerprint(e)?]))?;
+            }
+        }
+    }
+    let result = organizer::execute(c, &batch_id, &page.batch.token, &ids, cancel, |_| {})?;
+    suppress_outputs(c, &rows, cancel)?;
+    let failed = result.counts.get("failed").copied().unwrap_or(0)
+        + result.counts.get("copied").copied().unwrap_or(0);
+    record(
+        c,
+        m,
+        if result.batch.status == "paused" {
+            "paused"
+        } else if result.batch.status == "cancelled" {
+            "cancelled"
+        } else if failed > 0 {
+            "failed"
+        } else {
+            "completed"
+        },
+        &format!(
+            "成功 {} 步，失败 {} 步；可在历史记录撤销",
+            result.counts.get("done").copied().unwrap_or(0),
+            failed
+        ),
+        eligible.entries.len(),
+        Some(batch_id),
+    )
+}
+fn suppress_outputs(
+    c: &Connection,
+    ops: &[organizer::Operation],
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let roots = organizer::roots(c)?;
+    for op in ops {
+        let state: Option<String> = sql(c
+            .query_row("SELECT state FROM operations WHERE id=?1", [&op.id], |r| {
+                r.get(0)
+            })
+            .optional())?;
+        if state.as_deref() != Some("done") {
+            continue;
+        }
+        if let Some(root) = roots.iter().find(|r| r.id == op.target_root_id) {
+            let path = Path::new(&root.path).join(&op.target);
+            if let Ok(scan) =
+                core::scan_selected(Path::new(&root.path), root.id.clone(), &[path], cancel)
+            {
+                for e in scan.entries.iter().filter(|e| !e.directory) {
+                    let absolute =
+                        path_key(&core::authorized(Path::new(&root.path))?.join(&e.path));
+                    sql(c.execute("INSERT INTO folder_outputs VALUES(?1,?2) ON CONFLICT(path) DO UPDATE SET signature=excluded.signature",params![absolute,output_fingerprint(e)?]))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn output_fingerprint(e: &core::Entry) -> Result<String> {
+    json(&(e.size, e.modified_ns))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        time::{Duration, SystemTime},
+    };
+    fn fixture() -> (tempfile::TempDir, Connection, Monitor) {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT,payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
+        organizer::init(&c).unwrap();
+        c.execute(
+            "INSERT INTO roots VALUES('r',?1,'中文目录')",
+            [dir.path().to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        let rule = serde_json::json!({"id":"rule","name":"复制PDF","enabled":true,"priority":100,"condition":{"type":"extension","value":"pdf"},"action":"copy","targetFolder":"备份","renameTemplate":"{name}"});
+        c.execute("INSERT INTO rules VALUES('rule',?1)", [rule.to_string()])
+            .unwrap();
+        let m = Monitor {
+            id: "monitor".into(),
+            root_id: "r".into(),
+            profile_id: "default".into(),
+            state: "running".into(),
+            interval_seconds: 60,
+            stable_seconds: 5,
+            recursive: true,
+            excluded: vec![],
+            automatic: false,
+            approval: String::new(),
+        };
+        (dir, c, m)
+    }
+    fn old_file(path: &Path) {
+        fs::write(path, b"disposable").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new()
+                    .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(3600)),
+            )
+            .unwrap();
+    }
+    fn age(c: &Connection) {
+        c.execute(
+            "UPDATE folder_observations SET since=?1",
+            [core::now() - 10],
+        )
+        .unwrap();
+    }
+    #[test]
+    fn stability_resets_on_changes_missing_files_and_restart() {
+        let (dir, mut c, m) = fixture();
+        old_file(&dir.path().join("视频.pdf"));
+        old_file(&dir.path().join("下载.pdf.crdownload"));
+        save(&mut c, m.clone(), false).unwrap();
+        let scan = core::scan(dir.path(), "r".into(), &AtomicBool::new(false)).unwrap();
+        let now = core::now();
+        assert!(observe(&mut c, &m, &scan, now).unwrap().entries.is_empty());
+        assert_eq!(
+            observe(&mut c, &m, &scan, now + 6).unwrap().entries.len(),
+            1
+        );
+        let mut changed = scan.clone();
+        let e = changed
+            .entries
+            .iter_mut()
+            .find(|e| e.name == "视频.pdf")
+            .unwrap();
+        e.size += 1;
+        assert!(observe(&mut c, &m, &changed, now + 7)
+            .unwrap()
+            .entries
+            .is_empty());
+        age(&c);
+        init(&c).unwrap();
+        assert!(observe(&mut c, &m, &changed, core::now())
+            .unwrap()
+            .entries
+            .is_empty());
+        let mut empty = changed;
+        empty.entries.retain(|e| e.directory);
+        observe(&mut c, &m, &empty, now + 9).unwrap();
+        assert_eq!(
+            c.query_row("SELECT COUNT(*) FROM folder_observations", [], |r| r
+                .get::<_, u64>(0))
+                .unwrap(),
+            0
+        );
+    }
+    #[test]
+    fn scope_prunes_exclusions_and_optional_subfolders() {
+        let (dir, mut c, mut m) = fixture();
+        old_file(&dir.path().join("根.pdf"));
+        fs::create_dir(dir.path().join("排除")).unwrap();
+        old_file(&dir.path().join("排除/秘密.pdf"));
+        fs::create_dir(dir.path().join("包含")).unwrap();
+        old_file(&dir.path().join("包含/文件.pdf"));
+        m.excluded = vec!["排除".into()];
+        save(&mut c, m.clone(), false).unwrap();
+        let scan = core::scan_monitor(
+            dir.path(),
+            "r".into(),
+            &AtomicBool::new(false),
+            true,
+            &m.excluded,
+        )
+        .unwrap();
+        assert!(!scan.entries.iter().any(|e| e.path.contains("排除")));
+        assert!(scan.entries.iter().any(|e| e.name == "文件.pdf"));
+        let shallow =
+            core::scan_monitor(dir.path(), "r".into(), &AtomicBool::new(false), false, &[])
+                .unwrap();
+        assert_eq!(shallow.entries.iter().filter(|e| !e.directory).count(), 1);
+        m.excluded = vec!["../越界".into()];
+        assert!(save(&mut c, m, false).is_err());
+    }
+    #[test]
+    fn automatic_requires_explicit_authority_and_rule_changes_revoke_it() {
+        let (dir, mut c, mut m) = fixture();
+        old_file(&dir.path().join("文件.pdf"));
+        m.automatic = true;
+        assert!(save(&mut c, m.clone(), false).is_err());
+        assert!(save(&mut c, m.clone(), true).is_err());
+        organizer::set_access(&c, "r", "readWrite", true).unwrap();
+        save(&mut c, m, true).unwrap();
+        let m = list(&c).unwrap().remove(0);
+        c.execute(
+            "UPDATE rules SET payload=json_set(payload,'$.name','修改规则')",
+            [],
+        )
+        .unwrap();
+        assert!(process(&mut c, &m, &AtomicBool::new(false))
+            .unwrap_err()
+            .contains("授权已失效"));
+        assert!(control(&mut c, &m.id, "running").is_err());
+        assert!(dir.path().join("文件.pdf").exists());
+        assert!(delete(&c, &m.id, false).is_err());
+        delete(&c, &m.id, true).unwrap();
+        assert!(list(&c).unwrap().is_empty());
+    }
+    #[test]
+    fn automatic_copy_paginates_all_operations_suppresses_feedback_and_is_undoable() {
+        let (dir, mut c, mut m) = fixture();
+        for i in 0..503 {
+            old_file(&dir.path().join(format!("中文{i}.pdf")));
+        }
+        organizer::set_access(&c, "r", "readWrite", true).unwrap();
+        m.automatic = true;
+        save(&mut c, m, true).unwrap();
+        let m = list(&c).unwrap().remove(0);
+        let cancel = AtomicBool::new(false);
+        process(&mut c, &m, &cancel).unwrap();
+        assert!(!dir.path().join("备份").exists());
+        age(&c);
+        process(&mut c, &m, &cancel).unwrap();
+        assert_eq!(fs::read_dir(dir.path().join("备份")).unwrap().count(), 503);
+        let history = organizer::history(&c).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].counts.get("done"), Some(&503));
+        process(&mut c, &m, &cancel).unwrap();
+        age(&c);
+        process(&mut c, &m, &cancel).unwrap();
+        assert!(!dir.path().join("备份/备份").exists());
+        assert_eq!(organizer::history(&c).unwrap().len(), 1);
+        let batch = &history[0].batch;
+        organizer::undo(&mut c, &batch.id, &batch.token, true, |_| {}).unwrap();
+        assert_eq!(fs::read_dir(dir.path().join("备份")).unwrap().count(), 0);
+        assert!(dir.path().join("中文0.pdf").exists());
+    }
+    #[test]
+    fn preview_only_pause_resume_and_conflicts_never_mutate_files() {
+        let (dir, mut c, m) = fixture();
+        old_file(&dir.path().join("文件.pdf"));
+        save(&mut c, m.clone(), false).unwrap();
+        let cancel = AtomicBool::new(false);
+        process(&mut c, &m, &cancel).unwrap();
+        age(&c);
+        control(&mut c, &m.id, "paused").unwrap();
+        assert!(process(&mut c, &m, &cancel).is_err());
+        control(&mut c, &m.id, "running").unwrap();
+        process(&mut c, &m, &cancel).unwrap();
+        assert!(organizer::pending_previews(&c).unwrap().is_empty());
+        age(&c);
+        process(&mut c, &m, &cancel).unwrap();
+        assert_eq!(organizer::pending_previews(&c).unwrap().len(), 1);
+        assert!(!dir.path().join("备份").exists());
+        let mut automatic = m;
+        automatic.automatic = true;
+        organizer::set_access(&c, "r", "readWrite", true).unwrap();
+        save(&mut c, automatic, true).unwrap();
+        let m = list(&c).unwrap().remove(0);
+        fs::create_dir(dir.path().join("备份")).unwrap();
+        fs::write(dir.path().join("备份/文件.pdf"), b"existing unrelated data").unwrap();
+        process(&mut c, &m, &cancel).unwrap();
+        age(&c);
+        process(&mut c, &m, &cancel).unwrap();
+        assert_eq!(
+            fs::read(dir.path().join("备份/文件.pdf")).unwrap(),
+            b"existing unrelated data"
+        );
+        assert!(runs(&c).unwrap().iter().any(|r| r.status == "review"));
+    }
+    #[test]
+    fn undone_moves_are_not_immediately_organized_again() {
+        let (dir, mut c, mut m) = fixture();
+        old_file(&dir.path().join("恢复.pdf"));
+        c.execute(
+            "UPDATE rules SET payload=json_set(payload,'$.action','move')",
+            [],
+        )
+        .unwrap();
+        organizer::set_access(&c, "r", "readWrite", true).unwrap();
+        m.automatic = true;
+        save(&mut c, m, true).unwrap();
+        let m = list(&c).unwrap().remove(0);
+        let cancel = AtomicBool::new(false);
+        process(&mut c, &m, &cancel).unwrap();
+        age(&c);
+        process(&mut c, &m, &cancel).unwrap();
+        assert!(!dir.path().join("恢复.pdf").exists());
+        process(&mut c, &m, &cancel).unwrap(); // Removes the vanished original from observations.
+        let batch = organizer::history(&c).unwrap().remove(0).batch;
+        let undone = organizer::undo(&mut c, &batch.id, &batch.token, true, |_| {}).unwrap();
+        assert_eq!(undone.counts.get("undone"), Some(&1), "{:?}", undone.counts);
+        assert!(dir.path().join("恢复.pdf").exists());
+        process(&mut c, &m, &cancel).unwrap();
+        age(&c);
+        process(&mut c, &m, &cancel).unwrap();
+        assert!(dir.path().join("恢复.pdf").exists());
+        assert_eq!(organizer::history(&c).unwrap().len(), 1);
+    }
+}
+
+pub fn reserve_restored(
+    c: &Connection,
+    root: &Path,
+    path: &str,
+    fingerprint: &crate::secure::Fingerprint,
+) -> Result<()> {
+    let absolute = path_key(&root.join(path));
+    sql(c.execute("INSERT INTO folder_outputs VALUES(?1,?2) ON CONFLICT(path) DO UPDATE SET signature=excluded.signature",params![absolute,json(&(fingerprint.size,Some(fingerprint.modified_ns)))?]))?;
+    Ok(())
+}
+
+fn path_key(path: &Path) -> String {
+    let value = path.to_string_lossy().replace('/', "\\");
+    if let Some(rest) = value.strip_prefix("\\\\?\\UNC\\") {
+        format!("\\\\{rest}").to_lowercase()
+    } else {
+        value
+            .strip_prefix("\\\\?\\")
+            .unwrap_or(&value)
+            .to_lowercase()
+    }
+}

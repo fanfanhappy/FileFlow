@@ -1,0 +1,114 @@
+/* One scale across the shell, cards, forms and dialogs. Toggles keep their pill shape. */
+:root{
+ --ff-radius-control:3px;
+ --ff-radius-surface:5px;
+ --ff-radius-dialog:8px;
+ --ff-control-height:32px;
+ --ff-line:#d9e1e9;
+ --ff-space:16px;
+}
+.workflow-dialog:has(.profile-workspace){width:800px}.profile-workspace{display:grid;grid-template-columns:180px minmax(0,1fr);gap:18px}.profile-workspace .profile-manager-list{display:flex;flex-direction:column;gap:6px;max-height:440px;overflow:auto;align-self:start}.profile-workspace .profile-manager-list button{justify-content:flex-start;display:block;text-align:left;padding:8px 10px}.profile-manager-list small{display:block;color:#8795a5;font-size:10px;margin-top:4px}.profile-manager-content{min-width:0}.profile-manager-tabs{display:flex;gap:5px;border-bottom:1px solid var(--ff-line);padding-bottom:8px}.profile-manager-tabs button[aria-pressed=true]{background:#e4eefc;color:#416fa7}.profile-template{border:1px solid var(--ff-line);padding:12px;border-radius:5px;margin:10px 0;background:#f8fafd}.profile-template p{font-size:11px;color:#71859a}.profile-manager-content .workflow-toolbar{margin:10px 0}.profile-manager-content .workflow-toolbar button{font-size:11px}@media(max-width:760px){.profile-workspace{grid-template-columns:1fr}.profile-workspace .profile-manager-list{max-height:130px}}
+.rule-editor-action>.action-chain-editor{grid-column:1/-1}.action-chain-editor>p,.action-chain-editor>small{font-size:11px;line-height:1.8;color:#6c8097;display:block}.action-step{padding:10px;border:1px solid var(--ff-line);border-radius:3px;margin-bottom:10px;background:#f8fafd}.action-step-title{display:flex;gap:5px;align-items:center;margin-bottom:8px;font-size:11px}.action-step-title>b{margin-right:auto}.action-step-title button{min-height:23px;padding:3px 5px}.action-step p{font-size:11px;color:#806b55;line-height:1.8}.action-chain-editor>button{font-size:11px;margin-bottom:8px}
+.scan-extra{font-size:11px;display:flex;align-items:center;gap:5px;white-space:nowrap;color:#758599}.scan-extra input{width:13px;min-height:13px}
+.rule-test-report{margin-top:12px;border:1px solid var(--ff-line);border-radius:5px;overflow:hidden}.rule-test-report table{table-layout:fixed}.rule-test-report td{white-space:normal;vertical-align:top;overflow-wrap:anywhere;font-size:11px}.rule-test-report th{position:static}.rule-test-report th:first-child{width:25%}.test-explanation{margin:5px 0;font-size:11px}.test-explanation>.test-explanation{margin-left:10px;border-left:2px solid #dbe4ee;padding-left:8px}.test-pass{color:#427b57}.test-fail{color:#aa554b}.rule-test-report .workflow-summary{font-size:11px}.rule-test-report select{max-width:130px}
+.pending-preview-section{padding:12px 16px 18px;border-bottom:1px solid var(--ff-line);background:#f8fafd}
+.pending-preview-section h3{font-size:13px;font-weight:500;color:#435c77}.pending-preview-section h3 small{font-size:11px;color:#7e8fa3;margin-left:10px}
+.pending-preview-section td button{font-size:11px;margin:2px;min-height:28px}
+.duplicate-groups{padding:12px 16px}.duplicate-group{border:1px solid var(--ff-line);border-radius:var(--ff-radius-surface);margin-bottom:12px;overflow:hidden}
+.duplicate-group-head{display:flex;align-items:center;gap:12px;padding:10px 12px;background:#f4f7fb;font-size:12px;flex-wrap:wrap}.duplicate-group-head small{font:10px Consolas,monospace;color:#8394a7;overflow-wrap:anywhere}
+.duplicate-group .duplicate-check{width:40px!important}.duplicate-group td:last-child{width:150px;color:#7a8c9f}.duplicate-group>p{font-size:11px;color:#7a8c9f;padding:0 12px}
+button,input,select,textarea{border-radius:var(--ff-radius-control)}
+button{min-height:var(--ff-control-height)}
+input:not([type=checkbox]),select{min-height:var(--ff-control-height)}
+input[type=checkbox]{accent-color:#4e86c9}
+aside{width:232px}
+.brand{height:62px;padding-inline:20px;font-size:17px}
+aside nav{padding:8px 10px}
+aside nav button{min-height:64px;padding:11px 12px;gap:12px;margin-bottom:5px;border-radius:var(--ff-radius-surface);font-size:16px}
+aside nav button>svg{width:29px;height:29px}
+aside nav small{font-size:11px;margin-top:4px}
+.side-bottom{padding:16px;font-size:11px}
+.side-bottom button{min-height:32px}
+header{height:64px;min-height:64px;padding-inline:20px;gap:8px}
+header select{height:32px}
+header button{width:32px;height:32px;border-radius:var(--ff-radius-control)}
+header svg{width:21px;height:21px}
+.summary{min-height:82px;padding:10px 20px 16px;gap:12px}
+.summary .total{border-radius:var(--ff-radius-surface);padding:8px 12px}
+.summary>div>svg{width:28px;height:28px}
+.toolbar{height:54px;min-height:54px;padding:7px 20px 10px;gap:12px}
+.toolbar>.primary{height:32px;min-height:32px;font-size:14px;min-width:100px}
+.toolbar .tools button{min-height:26px}
+.scan-total strong{font-size:20px}
+.panel-head{padding-inline:18px}
+.workflow-summary{padding:9px 18px;gap:12px}
+.workflow-toolbar{gap:7px}
+.workflow-toolbar button,.workflow-toolbar select{min-height:30px}
+.rules-grid-scroll{padding:12px 18px 18px}
+.rules-grid{gap:12px}
+.rules-grid-caption{padding:9px 18px 0}
+.compact-rule-card,.add-rule-tile{border-radius:var(--ff-radius-surface)}
+.compact-rule-card{overflow:hidden;box-shadow:none}
+.compact-rule-open,.compact-rule-open:hover{border-radius:0}
+.compact-rule-open{min-height:138px;padding:12px;gap:10px}
+.compact-rule-top strong{font-size:12px}
+.compact-rule-card .rule-card-icon,.add-rule-tile>span{border-radius:var(--ff-radius-control)}
+.add-rule-tile{min-height:168px;box-shadow:none}
+.compact-rule-manage{min-height:28px;padding-bottom:6px}
+.compact-rule-controls .rule-switch{min-height:20px;border-radius:0}
+.rule-switch-track{border-radius:20px}
+.rule-switch-track>span{border-radius:50%}
+.rule-enabled-count{border-radius:var(--ff-radius-control)}
+.rule-batch-actions button{min-height:28px}
+.workflow-dialog,.rules-card-page .rule-dialog{border-radius:var(--ff-radius-dialog);border-color:#c8d2de;box-shadow:0 16px 48px #1c2c432e;overflow:hidden}
+.workflow-dialog[open]{display:flex;flex-direction:column}
+.workflow-dialog-title{flex-shrink:0;padding:12px 16px;min-height:48px;background:#f8fafc;color:#3e536b}
+.workflow-dialog-title>button,.rule-dialog-bar>button{width:28px;height:28px;min-height:28px;border-radius:var(--ff-radius-control)}
+.workflow-dialog-content{min-height:0;overflow:auto;padding:14px 18px}
+.workflow-dialog-actions{flex-shrink:0;padding:12px 16px;background:#f8fafc}
+.workflow-dialog-actions>button{min-height:32px}
+.workflow-roots,.rule-delete-list,.workflow-danger,.workflow-dialog-error{border-radius:var(--ff-radius-control)}
+.rules-card-page .rule-dialog{width:900px;max-width:calc(100vw - 48px);max-height:calc(100dvh - 48px)}
+.rule-dialog .rule-dialog-bar{border-top:0;min-height:52px;padding:10px 18px;background:#fff}
+.rule-editor-title{font-size:14px;gap:9px}
+.rule-editor-title small{font-size:11px;margin-top:2px;color:#8190a0}
+.rule-dialog .editable-rule-card{padding:12px 18px 14px;background:#f6f8fa;box-shadow:none}
+.rule-dialog .rule-mode-tabs{margin:0 0 12px;padding-bottom:8px;gap:4px}
+.rule-dialog .rule-mode-tabs button{font-size:12px;min-height:28px;padding:4px 12px;border-radius:var(--ff-radius-control)}
+.rule-dialog .rule-editor-grid{gap:12px}
+.rule-dialog .rule-editor-basics{padding:12px 14px;gap:12px;border-radius:var(--ff-radius-surface);border-color:var(--ff-line)}
+.rule-dialog .rule-editor-basics>label{margin-bottom:0}
+.rule-dialog .rule-card-section{padding:14px;border-radius:var(--ff-radius-surface);border-color:var(--ff-line)}
+.rule-dialog .rule-card-section h4{margin-bottom:12px}
+.rule-dialog .rule-card-fields label{font-size:12px;gap:6px;margin-bottom:10px}
+.rule-dialog .rule-card-fields input:not([type=checkbox]),.rule-dialog .rule-card-fields select{height:32px;min-height:32px;border-radius:var(--ff-radius-control);padding:5px 8px}
+.rule-dialog .condition-node{border-radius:var(--ff-radius-control);padding:9px;background:#f8fafd;border-color:#e2e8ef}
+.rule-dialog .condition-node>label:last-child{margin-bottom:0}
+.rule-dialog .rule-editor-action{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:12px}
+.rule-editor-action>*{grid-column:1/-1}
+.rule-editor-action[data-action=move]>label:nth-of-type(-n+2),.rule-editor-action[data-action=copy]>label:nth-of-type(-n+2){grid-column:auto}
+.rule-dialog .rule-editor-action>.workflow-check{margin:0 0 11px;font-size:11px}
+.rule-dialog .workflow-check input{width:13px;height:13px;min-height:13px}
+.rule-template-details{padding-top:8px}
+.rule-editor-scope{padding:9px 14px;border-radius:var(--ff-radius-surface);border-color:var(--ff-line)}
+.rule-root-scope,.rule-test-result{border-radius:var(--ff-radius-control)}
+.rule-editor-footer{padding:10px 18px;gap:2px 12px;background:#fff}
+.rule-editor-footer .rule-card-actions button{min-height:32px;font-size:12px;padding:5px 11px;border-radius:var(--ff-radius-control)}
+.rule-editor-footer .rule-card-feedback{min-height:18px}
+.rule-editor-footer .rule-dialog-note{font-size:10px;line-height:1.6}
+.rule-dialog .rule-card-fields textarea{border-radius:var(--ff-radius-control)}
+/* Keep scrollbars visually inside rounded frames, including nested forms. */
+*{scrollbar-width:thin;scrollbar-color:#b5c0cd transparent}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#b5c0cd;border:2px solid transparent;background-clip:padding-box;border-radius:5px}
+::-webkit-scrollbar-thumb:hover{background-color:#929faf}
+::-webkit-scrollbar-corner{background:transparent}
+@media(max-width:1150px){aside{width:208px}header{padding-inline:16px}.summary{padding-inline:16px;gap:8px}.toolbar{padding-inline:16px}.workflow-toolbar{gap:6px}}
+@media(max-width:760px){.rules-card-page .rule-dialog{max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}.rule-dialog .rule-editor-action{display:block}.rule-dialog .editable-rule-card{padding-inline:14px}.rule-editor-footer{padding-inline:14px}}
+
+.monitor-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px;margin-bottom:20px}.monitor-card{background:#fff;border:1px solid #d7e0e8;border-left:3px solid #648bb8;border-radius:5px;padding:14px;min-width:0}.monitor-card.paused{border-left-color:#c89e57}.monitor-card.stopped{border-left-color:#9da6b0}.monitor-card-title{display:flex;justify-content:space-between;gap:10px}.monitor-card-title span{color:#778699;font-size:12px}.monitor-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#6b7f91;font-size:12px}.monitor-latest{font-size:12px;color:#64798a}.monitor-error{color:#af4949;font-size:12px}.monitor-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.monitor-authority{background:#fff7e9;border:1px solid #e4d4b1;border-radius:5px;padding:14px;margin-top:14px}.monitor-footnote{font-size:12px;color:#718296;line-height:1.8}.monitor-card p{margin:9px 0}.monitor-card .workflow-toolbar{margin-top:12px}@media(max-width:1050px){.monitor-form-grid{grid-template-columns:1fr}.monitor-cards{grid-template-columns:1fr}}
+
+.folder-monitor-page>.workflow-body{padding:16px;background:#f4f6f9}.folder-monitor-page .settings-section{background:#fff;border:1px solid #d7e0e8;border-radius:5px;padding:14px}.folder-monitor-page .history-table td:first-child,.folder-monitor-page .history-table th:first-child{width:185px}
+
+aside nav{min-height:0;overflow-y:auto;flex:1}

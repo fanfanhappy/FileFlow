@@ -1,0 +1,120 @@
+use super::{commands, BusyGuard, State};
+use fileflow::{core, duplicates, organizer};
+use rusqlite::params;
+use std::{path::Path, sync::atomic::Ordering};
+use tauri::Manager;
+fn report(c: &rusqlite::Connection, id: &str) -> Result<duplicates::Report, String> {
+    let payload: String = c
+        .query_row(
+            "SELECT payload FROM duplicate_reports WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "检测结果不存在或目录已撤销授权")?;
+    serde_json::from_str(&payload).map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub async fn duplicates_start(
+    root_id: String,
+    app: tauri::AppHandle,
+) -> Result<duplicates::Page, String> {
+    let s = app.state::<State>();
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("请先结束当前任务".into());
+    }
+    s.cancel.store(false, Ordering::SeqCst);
+    if let Ok(mut p) = s.duplicate_progress.lock() {
+        *p = Some(Default::default());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = app.state::<State>();
+        let _guard = BusyGuard(&s.busy);
+        let c = commands::open_db(&app)?;
+        let root = organizer::roots(&c)?
+            .into_iter()
+            .find(|r| r.id == root_id)
+            .ok_or("目录未授权")?;
+        let scan = core::scan(Path::new(&root.path), root.id.clone(), &s.cancel)?;
+        let result = duplicates::detect(Path::new(&root.path), &scan, &s.cancel, |p| {
+            if let Ok(mut current) = s.duplicate_progress.lock() {
+                *current = Some(p);
+            }
+        })?;
+        let tx = c.unchecked_transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO scans VALUES(?1,?2,?3,?4)",
+            params![
+                scan.id,
+                scan.root_id,
+                serde_json::to_string(&scan).map_err(|e| e.to_string())?,
+                scan.timestamp
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO duplicate_reports VALUES(?1,?2,?3,?4)",
+            params![
+                result.id,
+                result.root_id,
+                serde_json::to_string(&result).map_err(|e| e.to_string())?,
+                result.created_at
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(duplicates::page(&result, 0))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub fn duplicates_progress(s: tauri::State<State>) -> Option<duplicates::Progress> {
+    s.duplicate_progress.lock().ok()?.clone()
+}
+#[tauri::command]
+pub fn duplicates_cancel(s: tauri::State<State>) {
+    s.cancel.store(true, Ordering::SeqCst);
+}
+#[tauri::command]
+pub async fn duplicates_latest(
+    root_id: String,
+    app: tauri::AppHandle,
+) -> Result<Option<duplicates::Page>, String> {
+    tauri::async_runtime::spawn_blocking(move||{let c=commands::open_db(&app)?;let id:Option<String>=c.query_row("SELECT (SELECT id FROM duplicate_reports WHERE root_id=?1 ORDER BY created DESC,rowid DESC LIMIT 1)",[root_id],|r|r.get(0)).map_err(|e|e.to_string())?;id.map(|id|report(&c,&id).map(|r|duplicates::page(&r,0))).transpose()}).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn duplicates_page(
+    id: String,
+    offset: u64,
+    app: tauri::AppHandle,
+) -> Result<duplicates::Page, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(duplicates::page(
+            &report(&commands::open_db(&app)?, &id)?,
+            offset,
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn duplicates_preview(
+    id: String,
+    selected: Vec<String>,
+    profile_id: String,
+    app: tauri::AppHandle,
+) -> Result<organizer::Page, String> {
+    let s = app.state::<State>();
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("请先结束当前任务".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = app.state::<State>();
+        let _guard = BusyGuard(&s.busy);
+        let mut c = commands::open_db(&app)?;
+        let r = report(&c, &id)?;
+        duplicates::isolation_preview(&mut c, &r, &selected, &profile_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

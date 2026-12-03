@@ -1,0 +1,295 @@
+use crate::{core, organizer, rule_package};
+use rusqlite::{params, Connection};
+use serde::Serialize;
+pub fn duplicate(c: &mut Connection, id: &str) -> Result<String, String> {
+    let mut profile = organizer::profiles(c)?
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or("方案不存在")?;
+    let rules = organizer::load_rules(c)?;
+    profile.id = uuid::Uuid::new_v4().to_string();
+    while profile.name.len() + "（副本）".len() > 150 {
+        profile.name.pop();
+    }
+    profile.name.push_str("（副本）");
+    profile.enabled = false;
+    profile.monitor_enabled = false;
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    organizer::save_profile(&tx, &profile)?;
+    for mut rule in rules.into_iter().filter(|r| r.settings.profile_id == id) {
+        rule.id = uuid::Uuid::new_v4().to_string();
+        rule.settings.profile_id = profile.id.clone();
+        tx.execute(
+            "INSERT INTO rules VALUES(?1,?2)",
+            params![
+                rule.id,
+                serde_json::to_string(&rule).map_err(|e| e.to_string())?
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(profile.id)
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Backup {
+    pub id: String,
+    pub name: String,
+    pub created_at: u64,
+}
+pub fn backup(c: &Connection, id: &str) -> Result<String, String> {
+    let bytes = rule_package::export(c, id)?;
+    let name = organizer::profiles(c)?
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or("方案不存在")?
+        .name;
+    let id = uuid::Uuid::new_v4().to_string();
+    c.execute(
+        "INSERT INTO profile_backups VALUES(?1,?2,?3,?4)",
+        params![id, name, core::now(), bytes],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(id)
+}
+pub fn backups(c: &Connection) -> Result<Vec<Backup>, String> {
+    let mut q=c.prepare("SELECT id,name,created FROM profile_backups ORDER BY created DESC,rowid DESC LIMIT 100").map_err(|e|e.to_string())?;
+    let result = q
+        .query_map([], |r| {
+            Ok(Backup {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                created_at: r.get(2)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string());
+    result
+}
+pub fn restore(c: &mut Connection, id: &str) -> Result<String, String> {
+    let bytes: Vec<u8> = c
+        .query_row(
+            "SELECT payload FROM profile_backups WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "备份不存在")?;
+    rule_package::import_with_suffix(c, &bytes, "（恢复）")
+}
+pub fn delete(c: &mut Connection, id: &str, confirmed: bool) -> Result<(), String> {
+    if id == "default" {
+        return Err("默认方案不能删除".into());
+    }
+    if !confirmed {
+        return Err("请明确确认删除方案及其规则".into());
+    }
+    backup(c, id)?;
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    for r in organizer::load_rules(&tx)?
+        .into_iter()
+        .filter(|r| r.settings.profile_id == id)
+    {
+        tx.execute("DELETE FROM rules WHERE id=?1", [r.id])
+            .map_err(|e| e.to_string())?;
+    }
+    tx.execute("UPDATE batches SET status='discarded' WHERE status='preview' AND json_extract(payload,'$.profileId')=?1",[id]).map_err(|e|e.to_string())?;
+    for table in ["queue", "monitor_state"] {
+        tx.execute(&format!("DELETE FROM {table} WHERE profile_id=?1"), [id])
+            .map_err(|e| e.to_string())?;
+    }
+    tx.execute("DELETE FROM profiles WHERE id=?1", [id])
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+#[derive(Serialize)]
+pub struct Template {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+}
+pub fn templates() -> Vec<Template> {
+    vec![
+        Template {
+            id: "downloads",
+            name: "下载目录整理",
+            description: "图片、文档、压缩包分类；绑定目录并启用后使用",
+        },
+        Template {
+            id: "photos",
+            name: "照片整理",
+            description: "按格式与文件修改年月分类；尚不读取拍摄时间",
+        },
+        Template {
+            id: "office",
+            name: "办公文件整理",
+            description: "Word、Excel、PDF分别归档",
+        },
+        Template {
+            id: "archive",
+            name: "归档与备份",
+            description: "30天未修改的文档归档并复制备份；不含压缩",
+        },
+    ]
+}
+pub fn from_template(c: &mut Connection, id: &str) -> Result<String, String> {
+    let template = templates()
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or("模板不存在")?;
+    let profile = organizer::Profile {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: template.name.into(),
+        enabled: false,
+        root_ids: vec![],
+        monitor_enabled: false,
+        interval_seconds: 60,
+    };
+    let specifications: Vec<(&str, serde_json::Value, &str)> = match id {
+        "downloads" => vec![
+            (
+                "图片分类",
+                serde_json::json!({"type":"fileType","value":"image"}),
+                "图片",
+            ),
+            (
+                "文档分类",
+                serde_json::json!({"type":"fileType","value":"document"}),
+                "文档",
+            ),
+            (
+                "压缩包分类",
+                serde_json::json!({"type":"fileType","value":"archive"}),
+                "压缩包",
+            ),
+        ],
+        "photos" => vec![(
+            "照片按年月分类",
+            serde_json::json!({"type":"fileType","value":"image"}),
+            "照片/{year}/{month}/{ext}",
+        )],
+        "office" => vec![
+            (
+                "Word文档",
+                serde_json::json!({"type":"extensions","values":["doc","docx"]}),
+                "办公/Word",
+            ),
+            (
+                "Excel表格",
+                serde_json::json!({"type":"extensions","values":["xls","xlsx","csv"]}),
+                "办公/Excel",
+            ),
+            (
+                "PDF文档",
+                serde_json::json!({"type":"extension","value":"pdf"}),
+                "办公/PDF",
+            ),
+        ],
+        _ => vec![(
+            "旧文档归档与备份",
+            serde_json::json!({"type":"all","conditions":[{"type":"fileType","value":"document"},{"type":"olderThanDays","value":30}]}),
+            "归档/{year}",
+        )],
+    };
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    organizer::save_profile(&tx, &profile)?;
+    for (name, condition, folder) in specifications {
+        let mut value = serde_json::json!({"id":uuid::Uuid::new_v4().to_string(),"name":name,"enabled":true,"priority":100,"condition":condition,"profileId":profile.id,"action":"move","targetFolder":folder,"renameTemplate":"{name}","conflict":"skip"});
+        if id == "archive" {
+            value["actions"] = serde_json::json!([{"action":"move","targetFolder":folder},{"action":"copy","targetFolder":"备份/{year}/{month}"}]);
+            value["name"] = serde_json::json!("旧文档归档并备份");
+        }
+        if id == "archive" {
+            value["condition"] = serde_json::json!({"type":"all","conditions":[value["condition"].clone(),{"type":"not","condition":{"type":"any","conditions":[{"type":"subdirectory","value":"归档"},{"type":"subdirectory","value":"备份"}]}}]});
+        }
+        let rule: core::Rule = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        core::validate_rule(&rule)?;
+        tx.execute(
+            "INSERT INTO rules VALUES(?1,?2)",
+            params![
+                rule.id,
+                serde_json::to_string(&rule).map_err(|e| e.to_string())?
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(profile.id)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn db() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT REFERENCES roots(id),payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
+        organizer::init(&c).unwrap();
+        c
+    }
+    #[test]
+    fn templates_duplicate_delete_and_backup_restore_are_isolated() {
+        let mut c = db();
+        let id = from_template(&mut c, "downloads").unwrap();
+        let source = organizer::profiles(&c)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == id)
+            .unwrap();
+        assert!(!source.enabled);
+        assert_eq!(organizer::load_rules(&c).unwrap().len(), 3);
+        let copy = duplicate(&mut c, &id).unwrap();
+        let rules = organizer::load_rules(&c).unwrap();
+        assert_eq!(rules.len(), 6);
+        assert_eq!(
+            rules
+                .iter()
+                .filter(|r| r.settings.profile_id == copy)
+                .count(),
+            3
+        );
+        assert!(delete(&mut c, &id, false).is_err());
+        delete(&mut c, &id, true).unwrap();
+        assert_eq!(organizer::load_rules(&c).unwrap().len(), 3);
+        let backups = backups(&c).unwrap();
+        assert_eq!(backups.len(), 1);
+        let restored = restore(&mut c, &backups[0].id).unwrap();
+        let profile = organizer::profiles(&c)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == restored)
+            .unwrap();
+        assert!(!profile.enabled);
+        assert!(profile.root_ids.is_empty());
+        assert!(organizer::load_rules(&c)
+            .unwrap()
+            .iter()
+            .filter(|r| r.settings.profile_id == restored)
+            .all(|r| !r.enabled));
+        assert!(delete(&mut c, "default", true).is_err());
+    }
+    #[test]
+    fn all_templates_validate_and_shared_chains_drop_directory_ids() {
+        let mut c = db();
+        for template in templates() {
+            let id = from_template(&mut c, template.id).unwrap();
+            for r in organizer::load_rules(&c)
+                .unwrap()
+                .iter()
+                .filter(|r| r.settings.profile_id == id)
+            {
+                organizer::validate_rule_scope(&c, r).unwrap();
+            }
+            let data = rule_package::export(&c, &id).unwrap();
+            let restored = rule_package::import(&mut c, &data).unwrap();
+            assert!(
+                !organizer::profiles(&c)
+                    .unwrap()
+                    .into_iter()
+                    .find(|p| p.id == restored)
+                    .unwrap()
+                    .enabled
+            );
+        }
+    }
+}

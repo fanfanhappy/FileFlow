@@ -1,0 +1,494 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use core::{Rule, Scan};
+use fileflow::{core, organizer};
+use rusqlite::{params, Connection};
+use serde::Serialize;
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+};
+use tauri::Manager;
+mod commands;
+mod duplicate_commands;
+mod entrypoints;
+mod input;
+mod monitor_commands;
+mod shell_menu;
+struct State {
+    db: Mutex<Connection>,
+    cancel: AtomicBool,
+    pause: AtomicBool,
+    busy: AtomicBool,
+    progress: Mutex<Option<core::ScanProgress>>,
+    operation_progress: Mutex<Option<organizer::Progress>>,
+    duplicate_progress: Mutex<Option<fileflow::duplicates::Progress>>,
+    pending_drops: Mutex<std::collections::HashMap<String, Vec<PathBuf>>>,
+    pending_proposals: Mutex<std::collections::VecDeque<input::DropProposal>>,
+}
+struct BusyGuard<'a>(&'a AtomicBool);
+fn data_directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("FILEFLOW_DEV_DATA_DIR") {
+        let path = PathBuf::from(path);
+        if !path.is_absolute() {
+            return Err("开发数据目录必须是绝对路径".into());
+        }
+        std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+        return core::authorized(&path);
+    }
+    app.path().app_data_dir().map_err(|e| e.to_string())
+}
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Root {
+    id: String,
+    path: String,
+    name: String,
+}
+fn db_init(c: &Connection) -> Result<(), String> {
+    c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS roots(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,name TEXT NOT NULL); CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY,root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,payload TEXT NOT NULL,timestamp INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS rules(id TEXT PRIMARY KEY,payload TEXT NOT NULL);").map_err(|e|e.to_string())?;
+    organizer::init(c)
+}
+#[tauri::command]
+fn root_list(s: tauri::State<State>) -> Result<Vec<organizer::Root>, String> {
+    let c = s.db.lock().map_err(|e| e.to_string())?;
+    organizer::roots(&c)
+}
+#[tauri::command]
+async fn select_directory(app: tauri::AppHandle) -> Result<Option<Root>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("授权只读扫描目录")
+            .pick_folder()
+        else {
+            return Ok(None);
+        };
+        let p = core::authorized(&path)?;
+        let root = Root {
+            id: uuid::Uuid::new_v4().to_string(),
+            path: p.to_string_lossy().into(),
+            name: p.file_name().unwrap_or_default().to_string_lossy().into(),
+        };
+        let s = app.state::<State>();
+        let c = s.db.lock().map_err(|e| e.to_string())?;
+        c.execute(
+            "INSERT OR IGNORE INTO roots(id,path,name) VALUES(?1,?2,?3)",
+            params![root.id, root.path, root.name],
+        )
+        .map_err(|e| e.to_string())?;
+        let id = c
+            .query_row("SELECT id FROM roots WHERE path=?1", [&root.path], |r| {
+                r.get(0)
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Some(Root { id, ..root }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+fn root_path(s: &State, id: &str) -> Result<PathBuf, String> {
+    s.db.lock()
+        .map_err(|e| e.to_string())?
+        .query_row("SELECT path FROM roots WHERE id=?1", [id], |r| {
+            r.get::<_, String>(0)
+        })
+        .map(PathBuf::from)
+        .map_err(|_| "目录未授权".into())
+}
+#[tauri::command]
+fn root_remove(id: String, s: tauri::State<State>) -> Result<(), String> {
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("请先结束扫描".into());
+    }
+    let _guard = BusyGuard(&s.busy);
+    s.db.lock()
+        .map_err(|e| e.to_string())?
+        .execute("DELETE FROM roots WHERE id=?1", [id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+#[tauri::command]
+async fn scan_start(
+    root_id: String,
+    include_special: Option<bool>,
+    app: tauri::AppHandle,
+) -> Result<Scan, String> {
+    let s = app.state::<State>();
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("已有扫描进行中".into());
+    }
+    s.cancel.store(false, Ordering::SeqCst);
+    if let Ok(mut current) = s.progress.lock() {
+        *current = None;
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let s = app.state::<State>();
+        let _guard = BusyGuard(&s.busy);
+        let result = (|| {
+            let path = root_path(&s, &root_id)?;
+            let scan = core::scan_with_options(
+                &path,
+                root_id,
+                &s.cancel,
+                include_special.unwrap_or(false),
+                |progress| {
+                    if let Ok(mut current) = s.progress.lock() {
+                        *current = Some(progress);
+                    }
+                },
+            )?;
+            let payload = serde_json::to_string(&scan).map_err(|e| e.to_string())?;
+            s.db.lock()
+                .map_err(|e| e.to_string())?
+                .execute(
+                    "INSERT INTO scans VALUES(?1,?2,?3,?4)",
+                    params![scan.id, scan.root_id, payload, scan.timestamp],
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(scan)
+        })();
+        s.busy.store(false, Ordering::SeqCst);
+        result
+    })
+    .await;
+    result.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn scan_progress(root_id: String, s: tauri::State<State>) -> Option<core::ScanProgress> {
+    s.progress
+        .lock()
+        .ok()?
+        .as_ref()
+        .filter(|p| p.root_id == root_id)
+        .cloned()
+}
+#[tauri::command]
+fn scan_cancel(s: tauri::State<State>) {
+    s.cancel.store(true, Ordering::SeqCst);
+}
+#[tauri::command]
+fn scan_latest(root_id: String, s: tauri::State<State>) -> Result<Option<Scan>, String> {
+    let c = s.db.lock().map_err(|e| e.to_string())?;
+    let mut q = c
+        .prepare(
+            "SELECT payload FROM scans WHERE root_id=?1 ORDER BY timestamp DESC,rowid DESC LIMIT 1",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut rows = q.query([root_id]).map_err(|e| e.to_string())?;
+    match rows.next().map_err(|e| e.to_string())? {
+        Some(r) => {
+            let json: String = r.get(0).map_err(|e| e.to_string())?;
+            serde_json::from_str(&json)
+                .map(Some)
+                .map_err(|e| e.to_string())
+        }
+        None => Ok(None),
+    }
+}
+#[tauri::command]
+fn rules_list(s: tauri::State<State>) -> Result<Vec<Rule>, String> {
+    let c = s.db.lock().map_err(|e| e.to_string())?;
+    let mut q = c
+        .prepare("SELECT payload FROM rules ORDER BY rowid")
+        .map_err(|e| e.to_string())?;
+    let rows = q
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    rows.map(|r| serde_json::from_str(&r.map_err(|e| e.to_string())?).map_err(|e| e.to_string()))
+        .collect()
+}
+#[tauri::command]
+fn rule_save(rule: Rule, s: tauri::State<State>) -> Result<(), String> {
+    {
+        let c = s.db.lock().map_err(|e| e.to_string())?;
+        organizer::validate_rule_scope(&c, &rule)?;
+    }
+    s.db.lock()
+        .map_err(|e| e.to_string())?
+        .execute(
+            "INSERT INTO rules VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+            params![
+                rule.id,
+                serde_json::to_string(&rule).map_err(|e| e.to_string())?
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+#[tauri::command]
+fn rule_set_enabled(id: String, enabled: bool, s: tauri::State<State>) -> Result<Rule, String> {
+    let c = s.db.lock().map_err(|e| e.to_string())?;
+    set_rule_enabled(&c, &id, enabled)
+}
+fn set_rule_enabled(c: &Connection, id: &str, enabled: bool) -> Result<Rule, String> {
+    let payload: String = c
+        .query_row("SELECT payload FROM rules WHERE id=?1", [id], |row| {
+            row.get(0)
+        })
+        .map_err(|_| "规则不存在，请刷新后重试".to_string())?;
+    let mut rule: Rule = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+    rule.enabled = enabled;
+    c.execute(
+        "UPDATE rules SET payload=?1 WHERE id=?2",
+        params![serde_json::to_string(&rule).map_err(|e| e.to_string())?, id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(rule)
+}
+#[tauri::command]
+fn rule_delete(id: String, s: tauri::State<State>) -> Result<(), String> {
+    s.db.lock()
+        .map_err(|e| e.to_string())?
+        .execute("DELETE FROM rules WHERE id=?1", [id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+#[tauri::command]
+fn preview_plan(root_id: String, s: tauri::State<State>) -> Result<Vec<core::PlanItem>, String> {
+    let path = core::authorized(&root_path(&s, &root_id)?)?;
+    let scan = scan_latest(root_id, s.clone())?.ok_or("请先扫描目录")?;
+    if scan.cancelled {
+        return Err("请先完成一次完整扫描".into());
+    }
+    core::plan(&scan, &rules_list(s)?, &path)
+}
+fn initialize_database(dir: &std::path::Path) -> Result<Connection, Box<dyn std::error::Error>> {
+    let c = Connection::open(dir.join("fileflow.db"))?;
+    c.busy_timeout(std::time::Duration::from_secs(5))?;
+    let schema: u32 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let tables: u32 = c.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='rules'",
+        [],
+        |r| r.get(0),
+    )?;
+    if schema < 6 && tables > 0 {
+        let backup = dir.join(format!(
+            "fileflow-before-v1.8.0-{}.db",
+            uuid::Uuid::new_v4()
+        ));
+        c.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])?;
+    }
+    db_init(&c).map_err(std::io::Error::other)?;
+    Ok(c)
+}
+fn main() {
+    let launch = match entrypoints::launch() {
+        Ok(Some(launch)) => launch,
+        Ok(None) => return,
+        Err((code, error)) => {
+            eprintln!("FileFlow：{error}");
+            std::process::exit(code);
+        }
+    };
+    tauri::Builder::default()
+        .setup(move |app| {
+            app.manage(launch.lock);
+            let c = initialize_database(&launch.directory)
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+
+            app.manage(State {
+                db: Mutex::new(c),
+                cancel: AtomicBool::new(false),
+                pause: AtomicBool::new(false),
+                busy: AtomicBool::new(false),
+                progress: Mutex::new(None),
+                operation_progress: Mutex::new(None),
+                duplicate_progress: Mutex::new(None),
+                pending_drops: Mutex::new(std::collections::HashMap::new()),
+                pending_proposals: Mutex::new(std::collections::VecDeque::new()),
+            });
+            entrypoints::start(app.handle().clone(), launch.request);
+            input::start_monitor(app.handle().clone());
+            monitor_commands::start(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            root_list,
+            select_directory,
+            root_remove,
+            scan_start,
+            scan_cancel,
+            scan_progress,
+            scan_latest,
+            rules_list,
+            rule_save,
+            rule_set_enabled,
+            rule_delete,
+            preview_plan,
+            commands::root_permissions,
+            monitor_commands::folder_monitor_list,
+            monitor_commands::folder_monitor_save,
+            monitor_commands::folder_monitor_control,
+            monitor_commands::folder_monitor_delete,
+            monitor_commands::folder_monitor_runs,
+            commands::profiles_list,
+            commands::profile_save,
+            commands::profile_delete,
+            commands::profile_duplicate,
+            commands::profile_backup,
+            commands::profile_backups,
+            commands::profile_restore,
+            commands::profile_templates,
+            commands::profile_from_template,
+            commands::preview_create,
+            commands::preview_page,
+            commands::preview_ready_ids,
+            commands::rule_test,
+            commands::plan_execute,
+            commands::operation_pause,
+            commands::plan_resume,
+            commands::batch_retry,
+            commands::exception_list,
+            commands::operation_progress,
+            commands::operation_cancel,
+            commands::history_list,
+            commands::preview_list,
+            commands::preview_resume,
+            commands::preview_regenerate,
+            commands::preview_discard,
+            commands::batch_recover,
+            commands::batch_undo,
+            commands::rule_duplicate,
+            commands::rules_export,
+            commands::rules_import,
+            commands::app_info,
+            duplicate_commands::duplicates_start,
+            duplicate_commands::duplicates_latest,
+            duplicate_commands::duplicates_page,
+            duplicate_commands::duplicates_progress,
+            duplicate_commands::duplicates_cancel,
+            duplicate_commands::duplicates_preview,
+            shell_menu::shell_status,
+            shell_menu::shell_install,
+            shell_menu::shell_remove,
+            input::drop_pending,
+            input::drop_preview,
+            input::drop_dismiss,
+            input::drop_accept,
+            input::queue_list,
+            input::queue_dismiss,
+            input::queue_preview,
+            input::monitor_status
+        ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                input::propose(window.app_handle(), paths.clone());
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("FileFlow failed to start");
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn enabling_updates_only_status_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rules.db");
+        let c = Connection::open(&path).unwrap();
+        db_init(&c).unwrap();
+        let rule:Rule=serde_json::from_value(serde_json::json!({"id":"r","name":"PDF","enabled":true,"priority":100,"condition":{"type":"extension","value":"pdf"},"targetFolder":"docs","renameTemplate":"{stem}.{ext}"})).unwrap();
+        c.execute(
+            "INSERT INTO rules VALUES(?1,?2)",
+            params![rule.id, serde_json::to_string(&rule).unwrap()],
+        )
+        .unwrap();
+        let updated = set_rule_enabled(&c, "r", false).unwrap();
+        let mut expected = serde_json::to_value(&rule).unwrap();
+        expected["enabled"] = false.into();
+        assert_eq!(serde_json::to_value(updated).unwrap(), expected);
+        assert!(set_rule_enabled(&c, "missing", true).is_err());
+        drop(c);
+        let c = Connection::open(path).unwrap();
+        let json: String = c
+            .query_row("SELECT payload FROM rules WHERE id='r'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+            expected
+        );
+    }
+    #[test]
+    #[ignore = "manual scanner performance benchmark; creates 20,000 disposable files"]
+    fn scanner_performance() {
+        let dir = tempfile::tempdir().unwrap();
+        for group in 0..100 {
+            let folder = dir.path().join(format!("group-{group}"));
+            std::fs::create_dir(&folder).unwrap();
+            for file in 0..200 {
+                std::fs::write(folder.join(format!("file-{file}.txt")), b"benchmark").unwrap();
+            }
+        }
+        for run in 1..=3 {
+            let start = std::time::Instant::now();
+            let scan = core::scan(dir.path(), "bench".into(), &AtomicBool::new(false)).unwrap();
+            let traversal = start.elapsed();
+            let start = std::time::Instant::now();
+            let payload = serde_json::to_string(&scan).unwrap();
+            let serialization = start.elapsed();
+            let db_dir = tempfile::tempdir().unwrap();
+            let c = Connection::open(db_dir.path().join(format!("bench-{run}.db"))).unwrap();
+            db_init(&c).unwrap();
+            c.execute("INSERT INTO roots VALUES('bench','path','name')", [])
+                .unwrap();
+            let start = std::time::Instant::now();
+            c.execute("INSERT INTO scans VALUES('scan','bench',?1,1)", [&payload])
+                .unwrap();
+            println!(
+                "run={run} entries={} traversal_ms={} serialize_ms={} sqlite_ms={} json_bytes={}",
+                scan.entries.len(),
+                traversal.as_millis(),
+                serialization.as_millis(),
+                start.elapsed().as_millis(),
+                payload.len()
+            );
+        }
+    }
+    #[test]
+    fn sqlite_persistence() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let c = Connection::open(&path).unwrap();
+        db_init(&c).unwrap();
+        c.execute("INSERT INTO roots VALUES('r','path','name')", [])
+            .unwrap();
+        c.execute("INSERT INTO scans VALUES('s','r','{}',1)", [])
+            .unwrap();
+        drop(c);
+        let c = Connection::open(&path).unwrap();
+        db_init(&c).unwrap();
+        assert_eq!(
+            c.query_row("SELECT COUNT(*) FROM scans", [], |r| r.get::<_, i32>(0))
+                .unwrap(),
+            1
+        );
+        let state = State {
+            db: Mutex::new(Connection::open(&path).unwrap()),
+            cancel: AtomicBool::new(false),
+            pause: AtomicBool::new(false),
+            busy: AtomicBool::new(false),
+            progress: Mutex::new(None),
+            operation_progress: Mutex::new(None),
+            duplicate_progress: Mutex::new(None),
+            pending_drops: Mutex::new(std::collections::HashMap::new()),
+            pending_proposals: Mutex::new(std::collections::VecDeque::new()),
+        };
+        assert!(root_path(&state, "untrusted-id").is_err());
+        c.execute("DELETE FROM roots WHERE id='r'", []).unwrap();
+        assert_eq!(
+            c.query_row("SELECT COUNT(*) FROM scans", [], |r| r.get::<_, i32>(0))
+                .unwrap(),
+            0
+        );
+    }
+}

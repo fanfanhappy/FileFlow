@@ -1,0 +1,1966 @@
+use crate::{
+    core::{self, Action, Conflict, Rule, Scan},
+    rules,
+    secure::{self, Fingerprint, Receipt},
+};
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+type Result<T> = std::result::Result<T, String>;
+fn sql<T>(r: rusqlite::Result<T>) -> Result<T> {
+    r.map_err(|e| e.to_string())
+}
+fn json<T: Serialize + ?Sized>(v: &T) -> Result<String> {
+    serde_json::to_string(v).map_err(|e| e.to_string())
+}
+fn decode<T: serde::de::DeserializeOwned>(s: &str) -> Result<T> {
+    serde_json::from_str(s).map_err(|e| e.to_string())
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "profile_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub root_ids: Vec<String>,
+    #[serde(default)]
+    pub monitor_enabled: bool,
+    #[serde(default = "monitor_interval")]
+    pub interval_seconds: u64,
+}
+fn profile_enabled() -> bool {
+    true
+}
+fn monitor_interval() -> u64 {
+    60
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Root {
+    pub id: String,
+    pub path: String,
+    pub name: String,
+    pub access: String,
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Operation {
+    pub id: String,
+    pub source: String,
+    #[serde(default)]
+    pub original_source: String,
+    pub target: String,
+    pub source_root_id: String,
+    pub target_root_id: String,
+    pub target_root_name: String,
+    pub source_identity: String,
+    pub target_identity: String,
+    pub rule: String,
+    pub matched_rules: Vec<String>,
+    pub action: Action,
+    pub size: u64,
+    pub fingerprint: Option<Fingerprint>,
+    pub state: String,
+    pub reasons: Vec<String>,
+    #[serde(default)]
+    pub depends_on: Option<String>,
+    #[serde(default)]
+    pub chain_id: Option<String>,
+    #[serde(default)]
+    pub step_index: usize,
+    #[serde(default)]
+    pub backup_id: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Batch {
+    pub id: String,
+    pub root_id: String,
+    pub profile_id: String,
+    pub profile_name: String,
+    pub scan_id: String,
+    pub created_at: u64,
+    pub expires_at: u64,
+    pub status: String,
+    pub token: String,
+    pub rules_hash: String,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub batch: Batch,
+    pub rows: Vec<Operation>,
+    pub counts: BTreeMap<String, u64>,
+    pub total: u64,
+    pub offset: u64,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct History {
+    pub batch: Batch,
+    pub counts: BTreeMap<String, u64>,
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub batch_id: String,
+    pub done: u64,
+    pub total: u64,
+    pub state: String,
+}
+
+pub fn init(c: &Connection) -> Result<()> {
+    let schema: u32 = sql(c.query_row("PRAGMA user_version", [], |r| r.get(0)))?;
+    if schema > 6 {
+        return Err("数据库由更新版本创建，请使用更新版本的软件".into());
+    }
+    sql(c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+ CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY,payload TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS root_permissions(root_id TEXT PRIMARY KEY REFERENCES roots(id) ON DELETE CASCADE,access TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY,payload TEXT NOT NULL,status TEXT NOT NULL,created INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY,batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,position INTEGER NOT NULL,state TEXT NOT NULL,payload TEXT NOT NULL,receipt TEXT,undo_receipt TEXT,error TEXT);
+ CREATE INDEX IF NOT EXISTS operations_batch_state ON operations(batch_id,state,position);
+ CREATE INDEX IF NOT EXISTS scans_root_timestamp ON scans(root_id,timestamp DESC);
+ CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY,root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,profile_id TEXT NOT NULL,scan_id TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS monitor_state(root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,profile_id TEXT NOT NULL,checked INTEGER NOT NULL,signature TEXT NOT NULL,error TEXT,PRIMARY KEY(root_id,profile_id));
+ CREATE TABLE IF NOT EXISTS profile_backups(id TEXT PRIMARY KEY,name TEXT NOT NULL,created INTEGER NOT NULL,payload BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS preview_sources(batch_id TEXT PRIMARY KEY REFERENCES batches(id) ON DELETE CASCADE,rules TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS preview_snapshots(id TEXT PRIMARY KEY,payload TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS duplicate_reports(id TEXT PRIMARY KEY,root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,payload TEXT NOT NULL,created INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS duplicate_reports_root_time ON duplicate_reports(root_id,created DESC);
+ PRAGMA user_version=6;"))?;
+    crate::folder_monitor::init(c)?;
+    let profile = Profile {
+        id: "default".into(),
+        name: "默认方案".into(),
+        enabled: true,
+        root_ids: vec![],
+        monitor_enabled: false,
+        interval_seconds: 60,
+    };
+    sql(c.execute(
+        "INSERT OR IGNORE INTO profiles VALUES(?1,?2)",
+        params![profile.id, json(&profile)?],
+    ))?;
+    // An interrupted operation is never retried automatically.
+    sql(c.execute(
+        "UPDATE batches SET status='interrupted' WHERE status IN ('executing','undoing')",
+        [],
+    ))?;
+    Ok(())
+}
+pub fn roots(c: &Connection) -> Result<Vec<Root>> {
+    let mut q=sql(c.prepare("SELECT r.id,r.path,r.name,COALESCE(p.access,'readOnly') FROM roots r LEFT JOIN root_permissions p ON p.root_id=r.id ORDER BY r.rowid"))?;
+    let rows = sql(q.query_map([], |r| {
+        Ok(Root {
+            id: r.get(0)?,
+            path: r.get(1)?,
+            name: r.get(2)?,
+            access: r.get(3)?,
+        })
+    }))?;
+    sql(rows.collect())
+}
+pub fn profiles(c: &Connection) -> Result<Vec<Profile>> {
+    let mut q = sql(c.prepare("SELECT payload FROM profiles ORDER BY rowid"))?;
+    let rows = sql(q.query_map([], |r| r.get::<_, String>(0)))?;
+    rows.map(|s| decode(&sql(s)?)).collect()
+}
+pub fn load_rules(c: &Connection) -> Result<Vec<Rule>> {
+    let mut q = sql(c.prepare("SELECT payload FROM rules ORDER BY rowid"))?;
+    let rows = sql(q.query_map([], |r| r.get::<_, String>(0)))?;
+    rows.map(|s| decode(&sql(s)?)).collect()
+}
+pub fn save_profile(c: &Connection, p: &Profile) -> Result<()> {
+    if p.monitor_enabled && p.root_ids.is_empty() {
+        return Err("启用监听前请选择适用目录".into());
+    }
+    if p.id.is_empty()
+        || p.name.trim().is_empty()
+        || p.name.len() > 150
+        || p.interval_seconds < 30
+        || p.interval_seconds > 86400
+    {
+        return Err("方案名称不能为空，监听间隔为30至86400秒".into());
+    }
+    let roots = roots(c)?;
+    if p.root_ids
+        .iter()
+        .any(|id| !roots.iter().any(|r| &r.id == id))
+    {
+        return Err("方案包含未授权目录".into());
+    }
+    sql(c.execute(
+        "INSERT INTO profiles VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+        params![p.id, json(p)?],
+    ))?;
+    Ok(())
+}
+pub fn validate_rule_scope(c: &Connection, r: &Rule) -> Result<()> {
+    core::validate_rule(r)?;
+    if !profiles(c)?.iter().any(|p| p.id == r.settings.profile_id) {
+        return Err("规则方案不存在".into());
+    }
+    let roots = roots(c)?;
+    for id in r
+        .settings
+        .source_root_ids
+        .iter()
+        .chain(r.settings.target_root_id.iter())
+        .chain(
+            r.settings
+                .actions
+                .iter()
+                .filter_map(|step| step.target_root_id.as_ref()),
+        )
+    {
+        if !roots.iter().any(|r| &r.id == id) {
+            return Err("规则引用了未授权目录".into());
+        }
+    }
+    Ok(())
+}
+pub fn set_access(c: &Connection, id: &str, access: &str, confirmed: bool) -> Result<()> {
+    if !["readOnly", "readWrite"].contains(&access) || !confirmed {
+        return Err("请明确确认目录权限变更".into());
+    }
+    if !roots(c)?.iter().any(|r| r.id == id) {
+        return Err("目录未授权".into());
+    }
+    sql(c.execute("INSERT INTO root_permissions VALUES(?1,?2) ON CONFLICT(root_id) DO UPDATE SET access=excluded.access",params![id,access]))?;
+    Ok(())
+}
+fn rules_hash(c: &Connection, profile: &Profile) -> Result<String> {
+    let bytes = json(&(profile, load_rules(c)?))?;
+    Ok(format!("{:x}", Sha256::digest(bytes.as_bytes())))
+}
+fn target_check(root: &secure::RootGuard, relative: &Path) -> Result<bool> {
+    let mut current = root.path.clone();
+    let mut handles = vec![];
+    let parts = relative.components().collect::<Vec<_>>();
+    for (i, part) in parts.iter().enumerate() {
+        current.push(part);
+        if i + 1 < parts.len() {
+            match secure::open_directory(&current) {
+                Ok(handle) => {
+                    handles.push(handle);
+                    continue;
+                }
+                Err(error) => {
+                    return match std::fs::symlink_metadata(&current) {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                        _ => Err(error),
+                    };
+                }
+            }
+        }
+        match std::fs::symlink_metadata(&current) {
+            Ok(m) => {
+                if core::special(&m) {
+                    return Err("路径含重解析点".into());
+                }
+                if i + 1 < parts.len() && !m.is_dir() {
+                    return Err("目标祖先不是目录".into());
+                }
+                if i + 1 == parts.len() {
+                    return Ok(true);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(true)
+}
+fn folder_path(value: &str) -> Result<PathBuf> {
+    if value.is_empty() || value == "." {
+        Ok(PathBuf::new())
+    } else {
+        secure::normalize_relative(value)
+    }
+}
+fn path_key(identity: &str, path: &Path) -> String {
+    format!(
+        "{}:{}",
+        identity,
+        path.to_string_lossy().replace('/', "\\").to_lowercase()
+    )
+}
+
+pub fn build_operations(
+    c: &Connection,
+    scan: &Scan,
+    profile: &Profile,
+    override_rules: Option<Vec<Rule>>,
+) -> Result<Vec<Operation>> {
+    let ops = build_leaf_operations(c, scan, profile, override_rules, None)?;
+    let mut expanded = vec![];
+    for mut op in ops {
+        if op.state == "conflict"
+            && op.reasons.iter().any(|r| r == "请求备份后替换")
+            && op.chain_id.is_none()
+        {
+            let guard = secure::pin_root(Path::new(
+                &roots(c)?
+                    .into_iter()
+                    .find(|r| r.id == op.target_root_id)
+                    .ok_or("目标目录不存在")?
+                    .path,
+            ))?;
+            match secure::lock_file(&guard, &op.target, false) {
+                Ok((_parent, file)) => {
+                    let chain = uuid::Uuid::new_v4().to_string();
+                    let mut backup = op.clone();
+                    backup.id = uuid::Uuid::new_v4().to_string();
+                    backup.source = op.target.clone();
+                    backup.source_root_id = op.target_root_id.clone();
+                    backup.source_identity = op.target_identity.clone();
+                    backup.size = file.fingerprint.size;
+                    backup.fingerprint = Some(file.fingerprint);
+                    backup.target = format!(
+                        ".FileFlow_覆盖备份/{chain}/{}",
+                        Path::new(&op.target)
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                    );
+                    backup.action = Action::Move;
+                    backup.state = "ready".into();
+                    backup.chain_id = Some(chain.clone());
+                    backup.step_index = 1;
+                    backup.reasons =
+                        vec!["替换前先移动原目标到可撤销备份；必须与后续步骤完整选择".into()];
+                    op.state = "ready".into();
+                    op.chain_id = Some(chain);
+                    op.step_index = 2;
+                    op.backup_id = Some(backup.id.clone());
+                    op.reasons = vec!["仅在原目标成功备份后写入；目标再次出现将拒绝执行".into()];
+                    expanded.push(backup);
+                }
+                Err(error) => {
+                    op.state = "blocked".into();
+                    op.reasons.push(error);
+                }
+            }
+        }
+        expanded.push(op);
+    }
+    if expanded.len() > 100000 {
+        return Err("含覆盖备份的计划超过100000步，请缩小扫描范围".into());
+    }
+    let mut ops = expanded;
+    let mut seen = HashSet::new();
+    let mut bad = HashSet::new();
+    for op in &mut ops {
+        if op.state == "ready" && !seen.insert(path_key(&op.target_identity, Path::new(&op.target)))
+        {
+            op.state = "conflict".into();
+            op.reasons.push("计划内目标冲突".into());
+            if let Some(id) = &op.chain_id {
+                bad.insert(id.clone());
+            }
+        }
+    }
+    for op in &mut ops {
+        if op.chain_id.as_ref().is_some_and(|id| bad.contains(id)) && op.state == "ready" {
+            op.state = "blocked".into();
+            op.reasons.push("同一动作链存在目标冲突".into());
+        }
+    }
+    Ok(ops)
+}
+pub(crate) fn build_leaf_operations(
+    c: &Connection,
+    scan: &Scan,
+    profile: &Profile,
+    override_rules: Option<Vec<Rule>>,
+    virtual_files: Option<&HashMap<String, Fingerprint>>,
+) -> Result<Vec<Operation>> {
+    if !profile.enabled {
+        return Err("该配置方案已停用，请先启用方案".into());
+    }
+    if scan.cancelled {
+        return Err("扫描未完成，请重新扫描".into());
+    }
+    let roots = roots(c)?;
+    let source = roots
+        .iter()
+        .find(|r| r.id == scan.root_id)
+        .ok_or("源目录已撤销授权")?;
+    let source_guard = secure::pin_root(Path::new(&source.path))?;
+    let mut selected = match override_rules {
+        Some(rules) => rules,
+        None => load_rules(c)?,
+    };
+    selected.retain(|r| {
+        r.enabled
+            && r.settings.profile_id == profile.id
+            && (r.settings.source_root_ids.is_empty()
+                || r.settings.source_root_ids.contains(&scan.root_id))
+            && (profile.root_ids.is_empty() || profile.root_ids.contains(&scan.root_id))
+    });
+    for r in &selected {
+        core::validate_rule(r)?;
+    }
+    selected.sort_by_key(|r| std::cmp::Reverse(r.priority));
+    let matchers = selected
+        .iter()
+        .map(|r| rules::Matcher::new(&r.condition))
+        .collect::<Result<Vec<_>>>()?;
+    let mut entries = scan
+        .entries
+        .iter()
+        .filter(|e| !e.directory)
+        .collect::<Vec<_>>();
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut out = vec![];
+    let mut used = HashSet::new();
+    let mut target_guards = HashMap::new();
+    let mut sequence = 0;
+    for e in entries {
+        let matching = selected
+            .iter()
+            .zip(&matchers)
+            .filter(|(_, matcher)| matcher.matches(e))
+            .map(|(rule, _)| rule)
+            .collect::<Vec<_>>();
+        let mut op = Operation {
+            id: uuid::Uuid::new_v4().to_string(),
+            source: e.path.clone(),
+            original_source: e.path.clone(),
+            target: String::new(),
+            source_root_id: source.id.clone(),
+            target_root_id: source.id.clone(),
+            target_root_name: source.name.clone(),
+            source_identity: source_guard.fingerprint.id.clone(),
+            target_identity: source_guard.fingerprint.id.clone(),
+            rule: String::new(),
+            matched_rules: matching.iter().map(|r| r.name.clone()).collect(),
+            action: Action::Ignore,
+            size: e.size,
+            fingerprint: None,
+            state: "unmatched".into(),
+            reasons: vec![],
+            depends_on: None,
+            chain_id: None,
+            step_index: 0,
+            backup_id: None,
+        };
+        if let Some(rule) = matching.first() {
+            sequence += 1;
+            if !rule.settings.actions.is_empty() || rule.settings.action == Action::Recycle {
+                let chain = crate::action_chain::plan(c, scan, e, profile, rule, sequence)?;
+                if out.len() + chain.len() > 100000 {
+                    return Err("预览动作超过100000步，请选择更小的目录".into());
+                }
+                out.extend(chain);
+                continue;
+            }
+            op.rule = rule.name.clone();
+            op.action = rule.settings.action.clone();
+            let result = (|| -> Result<()> {
+                if op.action == Action::Ignore {
+                    op.state = "ignored".into();
+                    return Ok(());
+                }
+                let target_id = if op.action == Action::Rename {
+                    &source.id
+                } else {
+                    rule.settings.target_root_id.as_ref().unwrap_or(&source.id)
+                };
+                let target = roots
+                    .iter()
+                    .find(|r| &r.id == target_id)
+                    .ok_or("目标目录已撤销授权")?;
+                if !target_guards.contains_key(target_id) {
+                    target_guards.insert(
+                        target_id.clone(),
+                        secure::pin_root(Path::new(&target.path))?,
+                    );
+                }
+                let target_guard = &target_guards[target_id];
+                op.target_root_id = target.id.clone();
+                op.target_root_name = target.name.clone();
+                op.target_identity = target_guard.fingerprint.id.clone();
+                let name = rules::render_context(
+                    &rule.rename_template,
+                    e,
+                    sequence,
+                    &rule.name,
+                    &profile.name,
+                    &rule.settings.variables,
+                    rule.settings.original_entry.as_ref(),
+                )?;
+                if !core::safe_relative(&name) || name.contains(['/', '\\']) {
+                    return Err("生成的文件名无效".into());
+                }
+                let normalized_source = secure::normalize_relative(&e.path)?;
+                let mut relative = if op.action == Action::Rename {
+                    normalized_source
+                        .parent()
+                        .unwrap_or(Path::new(""))
+                        .to_path_buf()
+                } else {
+                    folder_path(&rules::render_context(
+                        &rule.target_folder,
+                        e,
+                        sequence,
+                        &rule.name,
+                        &profile.name,
+                        &rule.settings.variables,
+                        rule.settings.original_entry.as_ref(),
+                    )?)?
+                };
+                if rule.settings.preserve_structure && op.action != Action::Rename {
+                    relative.push(normalized_source.parent().unwrap_or(Path::new("")));
+                }
+                relative.push(&name);
+                let virtual_key = format!("{}:{}", source.id, e.path);
+                if let Some(fp) = virtual_files.and_then(|v| v.get(&virtual_key)) {
+                    op.fingerprint = Some(fp.clone());
+                } else {
+                    let (_parent, source_file) = secure::lock_file(&source_guard, &e.path, false)?;
+                    let same_volume = source_file.fingerprint.id.split(':').next()
+                        == target_guard.fingerprint.id.split(':').next();
+                    if op.action == Action::Copy || !same_volume {
+                        secure::ensure_primary_stream_only(&source_file.file)?;
+                    }
+                    if source_file.fingerprint.size != e.size
+                        || source_file.fingerprint.modified_ns / 1_000_000_000
+                            != e.modified.unwrap_or(0) as u128
+                        || e.modified_ns
+                            .is_some_and(|ns| ns != source_file.fingerprint.modified_ns)
+                        || source_file
+                            .file
+                            .metadata()
+                            .map_err(|e| e.to_string())?
+                            .permissions()
+                            .readonly()
+                            != e.readonly
+                    {
+                        return Err("扫描后源文件已变化，请重新扫描".into());
+                    }
+                    op.fingerprint = Some(source_file.fingerprint);
+                }
+                if path_key(&source_guard.fingerprint.id, &normalized_source)
+                    == path_key(&target_guard.fingerprint.id, &relative)
+                {
+                    op.state = "skipped".into();
+                    op.reasons.push("无需更改，源与目标相同".into());
+                    op.target = relative.to_string_lossy().into();
+                    return Ok(());
+                }
+                let exists = target_check(target_guard, &relative)?;
+                let key = path_key(&target_guard.fingerprint.id, &relative);
+                if exists || used.contains(&key) {
+                    if rule.settings.conflict == Conflict::AutoRename {
+                        let stem = Path::new(&name)
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy();
+                        let ext = Path::new(&name)
+                            .extension()
+                            .map(|s| format!(".{}", s.to_string_lossy()))
+                            .unwrap_or_default();
+                        let parent = relative.parent().unwrap_or(Path::new("")).to_path_buf();
+                        let mut found = false;
+                        for n in 2..10002 {
+                            let candidate = parent.join(format!("{stem} ({n}){ext}"));
+                            if !used.contains(&path_key(&target_guard.fingerprint.id, &candidate))
+                                && !target_check(target_guard, &candidate)?
+                            {
+                                relative = candidate;
+                                found = true;
+                                break;
+                            }
+                        }
+                        if !found {
+                            return Err("无法生成无冲突文件名".into());
+                        }
+                    } else {
+                        op.state = "conflict".into();
+                        if exists && rule.settings.conflict == Conflict::BackupReplace {
+                            op.reasons.push("请求备份后替换".into());
+                        }
+                        op.reasons.push(
+                            if exists {
+                                "目标已存在"
+                            } else {
+                                "计划内目标冲突"
+                            }
+                            .into(),
+                        );
+                    }
+                }
+                op.target = relative.to_string_lossy().into();
+                used.insert(path_key(&target_guard.fingerprint.id, &relative));
+                if op.state != "conflict" {
+                    op.state = "ready".into();
+                }
+                if op.action != Action::Copy && source.access != "readWrite" {
+                    op.state = "blocked".into();
+                    op.reasons.push("源目录只有读取权限".into());
+                }
+                if target.access != "readWrite" {
+                    op.state = "blocked".into();
+                    op.reasons.push("目标目录只有读取权限".into());
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                op.state = "blocked".into();
+                op.reasons.push(error);
+            }
+        }
+        out.push(op);
+    }
+    Ok(out)
+}
+pub fn create_preview(c: &mut Connection, scan: &Scan, profile_id: &str) -> Result<Page> {
+    create_custom_preview(c, scan, profile_id, None)
+}
+pub fn create_custom_preview(
+    c: &mut Connection,
+    scan: &Scan,
+    profile_id: &str,
+    rules: Option<Vec<Rule>>,
+) -> Result<Page> {
+    let custom_rules = rules.as_ref().map(json).transpose()?;
+    let profile = profiles(c)?
+        .into_iter()
+        .find(|p| p.id == profile_id)
+        .ok_or("方案不存在")?;
+    let operations = build_operations(c, scan, &profile, rules)?;
+    let batch = Batch {
+        id: uuid::Uuid::new_v4().to_string(),
+        root_id: scan.root_id.clone(),
+        profile_id: profile.id.clone(),
+        profile_name: profile.name.clone(),
+        scan_id: scan.id.clone(),
+        created_at: core::now(),
+        expires_at: core::now() + 900,
+        status: "preview".into(),
+        token: uuid::Uuid::new_v4().to_string(),
+        rules_hash: rules_hash(c, &profile)?,
+    };
+    let tx = sql(c.transaction())?;
+    sql(tx.execute(
+        "INSERT INTO batches VALUES(?1,?2,'preview',?3)",
+        params![batch.id, json(&batch)?, batch.created_at],
+    ))?;
+    if let Some(custom) = custom_rules {
+        sql(tx.execute(
+            "INSERT INTO preview_sources VALUES(?1,?2)",
+            params![batch.id, custom],
+        ))?;
+    }
+    {
+        let mut q = sql(tx.prepare(
+            "INSERT INTO operations(id,batch_id,position,state,payload) VALUES(?1,?2,?3,?4,?5)",
+        ))?;
+        for (i, op) in operations.iter().enumerate() {
+            sql(q.execute(params![op.id, batch.id, i as i64, op.state, json(op)?]))?;
+        }
+    }
+    sql(tx.commit())?;
+    page(c, &batch.id, 0, 200, "all")
+}
+pub fn batch(c: &Connection, id: &str) -> Result<Batch> {
+    let (payload, status): (String, String) = sql(c.query_row(
+        "SELECT payload,status FROM batches WHERE id=?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    ))?;
+    let mut b: Batch = decode(&payload)?;
+    b.status = status;
+    Ok(b)
+}
+fn counts(c: &Connection, id: &str) -> Result<BTreeMap<String, u64>> {
+    let mut q =
+        sql(c.prepare("SELECT state,COUNT(*) FROM operations WHERE batch_id=?1 GROUP BY state"))?;
+    let rows = sql(q.query_map([id], |r| Ok((r.get(0)?, r.get(1)?))))?;
+    sql(rows.collect())
+}
+pub fn page(c: &Connection, id: &str, offset: u64, limit: u64, filter: &str) -> Result<Page> {
+    let batch = batch(c, id)?;
+    let counts = counts(c, id)?;
+    let total = if filter == "all" {
+        counts.values().sum()
+    } else {
+        *counts.get(filter).unwrap_or(&0)
+    };
+    let mut q=sql(c.prepare("SELECT payload,state,error FROM operations WHERE batch_id=?1 AND (?2='all' OR state=?2) ORDER BY position LIMIT ?3 OFFSET ?4"))?;
+    let rows = sql(
+        q.query_map(params![id, filter, limit.min(500), offset], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        }),
+    )?;
+    let rows = rows
+        .map(|row| {
+            let (payload, state, error) = sql(row)?;
+            let mut op: Operation = decode(&payload)?;
+            op.state = state;
+            if let Some(error) = error {
+                op.reasons.push(error);
+            }
+            Ok(op)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Page {
+        batch,
+        rows,
+        counts,
+        total,
+        offset,
+    })
+}
+pub fn history(c: &Connection) -> Result<Vec<History>> {
+    let mut q = sql(c.prepare(
+        "SELECT id FROM batches WHERE status NOT IN ('preview','superseded','discarded') ORDER BY created DESC,rowid DESC LIMIT 100",
+    ))?;
+    let ids = sql(q.query_map([], |r| r.get::<_, String>(0)))?;
+    ids.map(|id| {
+        let id = sql(id)?;
+        Ok(History {
+            batch: batch(c, &id)?,
+            counts: counts(c, &id)?,
+        })
+    })
+    .collect()
+}
+pub fn pending_previews(c: &Connection) -> Result<Vec<History>> {
+    let mut q = sql(c.prepare(
+        "SELECT id FROM batches WHERE status='preview' ORDER BY created DESC,rowid DESC LIMIT 100",
+    ))?;
+    let ids = sql(q.query_map([], |r| r.get::<_, String>(0)))?;
+    ids.map(|id| {
+        let id = sql(id)?;
+        Ok(History {
+            batch: batch(c, &id)?,
+            counts: counts(c, &id)?,
+        })
+    })
+    .collect()
+}
+pub fn resume_preview(c: &mut Connection, id: &str) -> Result<Page> {
+    let b = batch(c, id)?;
+    if b.status != "preview" {
+        return Err("预览已经执行或已丢弃".into());
+    }
+    let profile = profiles(c)?
+        .into_iter()
+        .find(|p| p.id == b.profile_id)
+        .ok_or("方案已删除，请重新生成预览")?;
+    if b.expires_at < core::now() || b.rules_hash != rules_hash(c, &profile)? {
+        return Err("预览已过期或规则已变化；请点击重新生成，重新检查后再确认".into());
+    }
+    if !roots(c)?.iter().any(|r| r.id == b.root_id) {
+        return Err("来源目录已撤销授权".into());
+    }
+    page(c, id, 0, 200, "all")
+}
+pub fn discard_preview(c: &Connection, id: &str) -> Result<()> {
+    if sql(c.execute(
+        "UPDATE batches SET status='discarded' WHERE id=?1 AND status='preview'",
+        [id],
+    ))? != 1
+    {
+        return Err("任务已执行或不再是待确认预览".into());
+    }
+    Ok(())
+}
+pub fn regenerate_preview(c: &mut Connection, id: &str) -> Result<Page> {
+    let b = batch(c, id)?;
+    if b.status != "preview" {
+        return Err("只能重新生成尚未执行的预览".into());
+    }
+    let payload: String = sql(c.query_row(
+        "SELECT payload FROM scans WHERE id=?1 UNION ALL SELECT payload FROM preview_snapshots WHERE id=?1 LIMIT 1",
+        [&b.scan_id],
+        |r| r.get(0),
+    ))?;
+    let scan: Scan = decode(&payload)?;
+    let custom: Option<String> = sql(c.query_row(
+        "SELECT (SELECT rules FROM preview_sources WHERE batch_id=?1)",
+        [id],
+        |r| r.get(0),
+    ))?;
+    let custom = custom.map(|s| decode::<Vec<Rule>>(&s)).transpose()?;
+    let result = create_custom_preview(c, &scan, &b.profile_id, custom)?;
+    sql(c.execute(
+        "UPDATE batches SET status='superseded' WHERE id=?1 AND status='preview'",
+        [id],
+    ))?;
+    Ok(result)
+}
+fn write_receipt(c: &Connection, id: &str, receipt: &Receipt, undo: bool) -> Result<()> {
+    let column = if undo { "undo_receipt" } else { "receipt" };
+    sql(c.execute(
+        &format!("UPDATE operations SET {column}=?1,state=?2 WHERE id=?3"),
+        params![json(receipt)?, if undo { "undoing" } else { "running" }, id],
+    ))?;
+    Ok(())
+}
+fn current_roots(c: &Connection, op: &Operation) -> Result<(secure::RootGuard, secure::RootGuard)> {
+    let roots = roots(c)?;
+    let source = roots
+        .iter()
+        .find(|r| r.id == op.source_root_id)
+        .ok_or("源目录已撤销授权")?;
+    let target = roots
+        .iter()
+        .find(|r| r.id == op.target_root_id)
+        .ok_or("目标目录已撤销授权")?;
+    if target.access != "readWrite" || (op.action != Action::Copy && source.access != "readWrite") {
+        return Err("目录未获写入授权".into());
+    }
+    let a = secure::pin_root(Path::new(&source.path))?;
+    let b = secure::pin_root(Path::new(&target.path))?;
+    if a.fingerprint.id != op.source_identity || b.fingerprint.id != op.target_identity {
+        return Err("授权目录已被替换，请重新授权和预览".into());
+    }
+    Ok((a, b))
+}
+
+pub fn execute(
+    c: &mut Connection,
+    id: &str,
+    token: &str,
+    selected: &[String],
+    cancel: &AtomicBool,
+    progress: impl FnMut(Progress),
+) -> Result<Page> {
+    execute_controlled(c, id, token, selected, cancel, None, progress)
+}
+pub fn execute_controlled(
+    c: &mut Connection,
+    id: &str,
+    token: &str,
+    selected: &[String],
+    cancel: &AtomicBool,
+    pause: Option<&AtomicBool>,
+    mut progress: impl FnMut(Progress),
+) -> Result<Page> {
+    let b = batch(c, id)?;
+    if !["preview", "paused"].contains(&b.status.as_str())
+        || b.token != token
+        || (b.status != "paused" && b.expires_at < core::now())
+    {
+        return Err("预览已过期或已执行，请重新生成".into());
+    }
+    let profile = profiles(c)?
+        .into_iter()
+        .find(|p| p.id == b.profile_id)
+        .ok_or("方案已删除")?;
+    if !profile.enabled {
+        return Err("配置方案已停用，不能执行".into());
+    }
+    if rules_hash(c, &profile)? != b.rules_hash {
+        return Err("规则或方案已修改，请重新生成预览".into());
+    }
+    if selected.is_empty() || selected.len() > 10000 {
+        return Err("每批请选择1至10000项操作".into());
+    }
+    let unique = selected.iter().collect::<HashSet<_>>();
+    if unique.len() != selected.len() {
+        return Err("选择包含重复项".into());
+    }
+    let mut ops = vec![];
+    for item in selected {
+        let payload: String = sql(c.query_row(
+            "SELECT payload FROM operations WHERE id=?1 AND batch_id=?2 AND state='ready'",
+            params![item, id],
+            |r| r.get(0),
+        ))
+        .map_err(|_| "选择含非就绪操作")?;
+        ops.push(decode::<Operation>(&payload)?);
+    }
+    let mut positions = HashMap::new();
+    let mut q =
+        sql(c.prepare("SELECT id,position,payload,state FROM operations WHERE batch_id=?1"))?;
+    let rows = sql(q.query_map([id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    }))?;
+    let selected_chains = ops
+        .iter()
+        .filter_map(|op: &Operation| op.chain_id.clone())
+        .collect::<HashSet<_>>();
+    for row in rows {
+        let (op_id, position, payload, state) = sql(row)?;
+        positions.insert(op_id.clone(), position);
+        let op: Operation = decode(&payload)?;
+        if state == "ready"
+            && op
+                .chain_id
+                .as_ref()
+                .is_some_and(|chain| selected_chains.contains(chain))
+            && !unique.contains(&op_id)
+        {
+            return Err("请完整选择同一文件的动作链；跨页时可使用选择全部就绪项".into());
+        }
+    }
+    drop(q);
+    ops.sort_by_key(|op: &Operation| positions[&op.id]);
+    if b.status == "preview" {
+        sql(c.execute(
+            "UPDATE batches SET payload=json_set(payload,'$.selected',json(?1)) WHERE id=?2",
+            params![json(selected)?, id],
+        ))?;
+    }
+    if sql(c.execute(
+        "UPDATE batches SET status='executing' WHERE id=?1 AND status IN ('preview','paused')",
+        [id],
+    ))? != 1
+    {
+        return Err("任务已在执行".into());
+    }
+    let mut processed = 0;
+    let mut space_paused = false;
+    for (i, op) in ops.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) || pause.is_some_and(|p| p.load(Ordering::Relaxed)) {
+            break;
+        }
+        let space_problem = match space_available(c, op) {
+            Ok(true) => None,
+            Ok(false) => Some("目标磁盘空间不足，任务暂停；释放空间后继续".to_string()),
+            Err(error) => Some(format!("目标空间预检失败，任务暂停：{error}")),
+        };
+        if let Some(error) = space_problem {
+            space_paused = true;
+            sql(c.execute(
+                "UPDATE operations SET error=?1 WHERE id=?2",
+                params![error, op.id],
+            ))?;
+            break;
+        }
+        progress(Progress {
+            batch_id: id.into(),
+            done: i as u64,
+            total: ops.len() as u64,
+            state: "executing".into(),
+        });
+        let result = (|| {
+            let _backup_guard = if let Some(backup) = &op.backup_id {
+                let (state, payload): (String, Option<String>) = sql(c.query_row(
+                    "SELECT state,receipt FROM operations WHERE id=?1 AND batch_id=?2",
+                    params![backup, id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                ))?;
+                if state != "done" {
+                    return Err("原目标未成功备份，拒绝替换".into());
+                }
+                let receipt: Receipt = decode(&payload.ok_or("缺少备份日志")?)?;
+                let root = secure::pin_root(Path::new(&receipt.target_root))?;
+                if root.fingerprint.id != receipt.target_root_identity {
+                    return Err("备份目录身份已变化".into());
+                }
+                let (parent, mut file) = secure::lock_file(&root, &receipt.target, false)?;
+                if file.fingerprint != receipt.target_fingerprint
+                    || secure::hash_file(&mut file.file)? != receipt.hash
+                {
+                    return Err("备份文件已被修改，拒绝替换".into());
+                }
+                Some((root, parent, file))
+            } else {
+                None
+            };
+            let (source, target) = current_roots(c, op)?;
+            let mut expected = op.fingerprint.clone().ok_or("缺少文件指纹")?;
+            if let Some(previous) = &op.depends_on {
+                let (state, payload): (String, Option<String>) = sql(c.query_row(
+                    "SELECT state,receipt FROM operations WHERE id=?1 AND batch_id=?2",
+                    params![previous, id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                ))?;
+                if state != "done" {
+                    return Err("前一步未完成，已停止该文件的后续动作".into());
+                }
+                let receipt: Receipt = decode(&payload.ok_or("前一步缺少执行记录")?)?;
+                expected = receipt.target_fingerprint;
+            }
+            secure::transfer(
+                secure::Transfer {
+                    source_root: &source,
+                    target_root: &target,
+                    source: &op.source,
+                    target: &op.target,
+                    expected: &expected,
+                    copy: op.action == Action::Copy,
+                },
+                |receipt| write_receipt(c, &op.id, receipt, false),
+            )?;
+            Ok::<(), String>(())
+        })();
+        sql(c.execute(
+            "UPDATE operations SET state=?1,error=?2 WHERE id=?3",
+            params![
+                if result.is_ok() { "done" } else { "failed" },
+                result.err(),
+                op.id
+            ],
+        ))?;
+        processed += 1;
+    }
+    let state = if space_paused
+        || (processed < ops.len() && pause.is_some_and(|p| p.load(Ordering::Relaxed)))
+    {
+        "paused"
+    } else if cancel.load(Ordering::Relaxed) {
+        "cancelled"
+    } else {
+        "completed"
+    };
+    sql(c.execute(
+        "UPDATE batches SET status=?1 WHERE id=?2",
+        params![state, id],
+    ))?;
+    progress(Progress {
+        batch_id: id.into(),
+        done: processed as u64,
+        total: ops.len() as u64,
+        state: state.into(),
+    });
+    page(c, id, 0, 200, "all")
+}
+fn receipt_state(receipt: &Receipt) -> Result<&'static str> {
+    let a = secure::pin_root(Path::new(&receipt.source_root))?;
+    let b = secure::pin_root(Path::new(&receipt.target_root))?;
+    if a.fingerprint.id != receipt.source_root_identity
+        || b.fingerprint.id != receipt.target_root_identity
+    {
+        return Err("任务目录身份已变化".into());
+    }
+    let (_p, mut file) = secure::lock_file(&b, &receipt.target, false)?;
+    if file.fingerprint.id != receipt.target_fingerprint.id
+        || secure::hash_file(&mut file.file)? != receipt.hash
+    {
+        return Err("目标文件缺失、被替换或内容已变化，请人工检查".into());
+    }
+    let relative = secure::normalize_relative(&receipt.source)?;
+    let parent = secure::pin_parent(&a, relative.parent().unwrap_or(Path::new("")), false)?;
+    match std::fs::symlink_metadata(
+        parent
+            .path
+            .join(relative.file_name().ok_or("源文件名无效")?),
+    ) {
+        Ok(_) => Ok("copied"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("done"),
+        Err(e) => Err(e.to_string()),
+    }
+}
+fn restore_predecessor_identity(c: &Connection, op: &Operation, fp: &Fingerprint) -> Result<()> {
+    if let Some(previous) = &op.depends_on {
+        let payload: Option<String> = sql(c.query_row(
+            "SELECT receipt FROM operations WHERE id=?1",
+            [previous],
+            |r| r.get(0),
+        ))?;
+        if let Some(payload) = payload {
+            let mut receipt: Receipt = decode(&payload)?;
+            receipt.target_fingerprint = fp.clone();
+            sql(c.execute(
+                "UPDATE operations SET receipt=?1 WHERE id=?2",
+                params![json(&receipt)?, previous],
+            ))?;
+        }
+    }
+    Ok(())
+}
+pub fn recover(c: &Connection, id: &str) -> Result<Page> {
+    let mut q=sql(c.prepare("SELECT id,receipt,undo_receipt,payload FROM operations WHERE batch_id=?1 AND state IN ('running','failed','undoing')"))?;
+    let rows = sql(q.query_map([id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    }))?
+    .collect::<rusqlite::Result<Vec<_>>>();
+    for (op, receipt, undo_receipt, payload) in sql(rows)? {
+        let operation: Operation = decode(&payload)?;
+        if let Err(error) = current_roots(c, &operation) {
+            sql(c.execute(
+                "UPDATE operations SET error=?1 WHERE id=?2",
+                params![error, op],
+            ))?;
+            continue;
+        }
+        if let Some(undo) = undo_receipt {
+            let reverse: Receipt = decode(&undo)?;
+            match receipt_state(&reverse) {
+                Ok("done") => {
+                    restore_predecessor_identity(c, &operation, &reverse.target_fingerprint)?;
+                    sql(c.execute(
+                        "UPDATE operations SET state='undone',error=NULL WHERE id=?1",
+                        [op],
+                    ))?;
+                }
+                _ => {
+                    sql(c.execute("UPDATE operations SET error='撤销未完成，需人工核对，禁止自动重试' WHERE id=?1",[op]))?;
+                }
+            }
+        } else if let Some(receipt) = receipt {
+            match receipt_state(&decode::<Receipt>(&receipt)?) {
+                Ok(state) => {
+                    sql(c.execute(
+                        "UPDATE operations SET state=?1,error=NULL WHERE id=?2",
+                        params![state, op],
+                    ))?;
+                }
+                Err(error) => {
+                    sql(c.execute(
+                        "UPDATE operations SET error=?1 WHERE id=?2",
+                        params![error, op],
+                    ))?;
+                }
+            }
+        }
+    }
+    page(c, id, 0, 200, "all")
+}
+pub fn undo(
+    c: &mut Connection,
+    id: &str,
+    token: &str,
+    confirmed: bool,
+    mut progress: impl FnMut(Progress),
+) -> Result<Page> {
+    let b = batch(c, id)?;
+    if !confirmed
+        || b.token != token
+        || ![
+            "completed",
+            "cancelled",
+            "paused",
+            "interrupted",
+            "partialUndo",
+        ]
+        .contains(&b.status.as_str())
+    {
+        return Err("请先查看历史并明确确认撤销".into());
+    }
+    recover(c, id)?;
+    let mut q=sql(c.prepare("SELECT id,payload,receipt,state FROM operations WHERE batch_id=?1 AND state IN ('done','copied') ORDER BY position DESC"))?;
+    let rows = sql(q.query_map([id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    }))?
+    .collect::<rusqlite::Result<Vec<_>>>();
+    let rows = sql(rows)?;
+    drop(q);
+    sql(c.execute("UPDATE batches SET status='undoing' WHERE id=?1", [id]))?;
+    let mut failed = false;
+    for (i, (op_id, payload, _old_receipt, state)) in rows.iter().enumerate() {
+        progress(Progress {
+            batch_id: id.into(),
+            done: i as u64,
+            total: rows.len() as u64,
+            state: "undoing".into(),
+        });
+        let op: Operation = decode(payload)?;
+        let current_receipt: String = sql(c.query_row(
+            "SELECT receipt FROM operations WHERE id=?1",
+            [op_id],
+            |r| r.get(0),
+        ))?;
+        let receipt: Receipt = decode(&current_receipt)?;
+        let result = (|| {
+            let (source, target) = current_roots(c, &op)?;
+            let (_parent, mut file) = secure::lock_file(&target, &op.target, true)?;
+            if file.fingerprint.id != receipt.target_fingerprint.id
+                || secure::hash_file(&mut file.file)? != receipt.hash
+            {
+                return Err("目标内容或身份已变化，拒绝撤销".into());
+            }
+            if op.action == Action::Copy || state == "copied" {
+                sql(c.execute("UPDATE operations SET state='undoing' WHERE id=?1", [op_id]))?;
+                secure::delete_handle(&file.file)?;
+                drop(file);
+            } else {
+                crate::folder_monitor::reserve_restored(
+                    c,
+                    &source.path,
+                    &op.source,
+                    &receipt.target_fingerprint,
+                )?;
+                drop(file);
+                let reverse_receipt = secure::transfer(
+                    secure::Transfer {
+                        source_root: &target,
+                        target_root: &source,
+                        source: &op.target,
+                        target: &op.source,
+                        expected: &receipt.target_fingerprint,
+                        copy: false,
+                    },
+                    |reverse| write_receipt(c, op_id, reverse, true),
+                )?;
+                restore_predecessor_identity(c, &op, &reverse_receipt.target_fingerprint)?;
+            }
+            Ok::<(), String>(())
+        })();
+        if result.is_err() {
+            failed = true;
+            sql(c.execute(
+                "UPDATE operations SET error=?1 WHERE id=?2",
+                params![result.err(), op_id],
+            ))?;
+        } else {
+            sql(c.execute(
+                "UPDATE operations SET state='undone',error=NULL WHERE id=?1",
+                [op_id],
+            ))?;
+        }
+    }
+    sql(c.execute(
+        "UPDATE batches SET status=?1 WHERE id=?2",
+        params![if failed { "partialUndo" } else { "undone" }, id],
+    ))?;
+    page(c, id, 0, 200, "all")
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::fs;
+    fn fixture(action: &str) -> (tempfile::TempDir, tempfile::TempDir, Connection, Scan) {
+        let root = tempfile::tempdir().unwrap();
+        let db = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("a.pdf"), b"original-content").unwrap();
+        let c = Connection::open(db.path().join("test.db")).unwrap();
+        c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT REFERENCES roots(id),payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
+        init(&c).unwrap();
+        c.execute(
+            "INSERT INTO roots VALUES('root',?1,'test')",
+            [root.path().to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        set_access(&c, "root", "readWrite", true).unwrap();
+        let r:Rule=serde_json::from_value(serde_json::json!({"id":"rule","name":"PDF","enabled":true,"priority":100,"condition":{"type":"extension","value":"pdf"},"targetFolder":"docs","renameTemplate":"new_{stem}.{ext}","action":action})).unwrap();
+        c.execute("INSERT INTO rules VALUES('rule',?1)", [json(&r).unwrap()])
+            .unwrap();
+        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
+        (root, db, c, scan)
+    }
+    #[test]
+    fn insufficient_space_pauses_before_mutation_and_failed_retry_is_preview_only() {
+        let (root, _db, mut c, scan) = fixture("copy");
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let mut oversized = p.rows[0].clone();
+        oversized.size = u64::MAX;
+        c.execute(
+            "UPDATE operations SET payload=?1 WHERE id=?2",
+            params![json(&oversized).unwrap(), oversized.id],
+        )
+        .unwrap();
+        let result = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &[oversized.id],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.batch.status, "paused");
+        assert!(!root.path().join("docs/new_a.pdf").exists());
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(root.path().join("a.pdf"))
+            .unwrap();
+        let done = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &[p.rows[0].id.clone()],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(done.counts["failed"], 1);
+        drop(held);
+        let retry = retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).unwrap();
+        assert_eq!(retry.counts["ready"], 1);
+        assert!(!root.path().join("docs/new_a.pdf").exists());
+    }
+    #[test]
+    fn backup_replace_and_undo_preserve_both_files_and_validate_fingerprints() {
+        let (root, _db, mut c, scan) = fixture("copy");
+        fs::create_dir(root.path().join("docs")).unwrap();
+        fs::write(root.path().join("docs/new_a.pdf"), b"old target contents").unwrap();
+        c.execute(
+            "UPDATE rules SET payload=json_set(payload,'$.conflict','backupReplace')",
+            [],
+        )
+        .unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        assert_eq!(p.counts["ready"], 2);
+        let ids = p.rows.iter().map(|o| o.id.clone()).collect::<Vec<_>>();
+        assert!(execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &ids[1..],
+            &AtomicBool::new(false),
+            |_| {}
+        )
+        .is_err());
+        let done = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &ids,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(done.counts["done"], 2);
+        assert_eq!(
+            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
+            b"original-content"
+        );
+        let result = undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
+        assert_eq!(result.counts["undone"], 2);
+        assert_eq!(
+            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
+            b"old target contents"
+        );
+        assert_eq!(
+            fs::read(root.path().join("a.pdf")).unwrap(),
+            b"original-content"
+        );
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        fs::write(root.path().join("docs/new_a.pdf"), b"changed after preview").unwrap();
+        let ids = p.rows.iter().map(|o| o.id.clone()).collect::<Vec<_>>();
+        let done = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &ids,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(done.counts["failed"], 2);
+        assert_eq!(
+            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
+            b"changed after preview"
+        );
+    }
+    #[test]
+    fn pause_resume_only_runs_original_selection_and_retry_builds_preview() {
+        let (root, _db, mut c, _) = fixture("copy");
+        fs::write(root.path().join("b.pdf"), b"b").unwrap();
+        fs::write(root.path().join("c.pdf"), b"c").unwrap();
+        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let ids = p
+            .rows
+            .iter()
+            .take(2)
+            .map(|o| o.id.clone())
+            .collect::<Vec<_>>();
+        let pause = AtomicBool::new(false);
+        let result = execute_controlled(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &ids,
+            &AtomicBool::new(false),
+            Some(&pause),
+            |_| pause.store(true, Ordering::Relaxed),
+        )
+        .unwrap();
+        assert_eq!(result.batch.status, "paused");
+        assert_eq!(result.counts["done"], 1);
+        let remaining = resume_ids(&c, &p.batch.id).unwrap();
+        assert_eq!(remaining, vec![ids[1].clone()]);
+        let done = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &remaining,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(done.counts["done"], 2);
+        assert!(!root.path().join("docs/new_c.pdf").exists());
+        assert!(retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).is_err());
+        assert!(!root.path().join("docs/new_c.pdf").exists());
+    }
+    #[test]
+    fn moves_copies_and_renames_can_be_undone() {
+        for action in ["move", "copy", "rename", "recycle"] {
+            let (root, _db, mut c, scan) = fixture(action);
+            let p = create_preview(&mut c, &scan, "default").unwrap();
+            assert_eq!(p.counts["ready"], 1);
+            let ids = p.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+            let target = root
+                .path()
+                .join(secure::normalize_relative(&p.rows[0].target).unwrap());
+            let result = execute(
+                &mut c,
+                &p.batch.id,
+                &p.batch.token,
+                &ids,
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap();
+            assert_eq!(
+                result.counts.get("done"),
+                Some(&1),
+                "{action}: {:?}",
+                result.rows
+            );
+            assert_eq!(
+                fs::read(&target).unwrap_or_else(|e| panic!(
+                    "{action}: {target:?}: {e}; root={:?}",
+                    fs::read_dir(root.path())
+                        .unwrap()
+                        .map(|e| e.unwrap().path())
+                        .collect::<Vec<_>>()
+                )),
+                b"original-content"
+            );
+            assert_eq!(root.path().join("a.pdf").exists(), action == "copy");
+            let undo = undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
+            assert_eq!(
+                undo.counts.get("undone"),
+                Some(&1),
+                "{action}: {:?}",
+                undo.rows
+            );
+            assert_eq!(
+                fs::read(root.path().join("a.pdf")).unwrap(),
+                b"original-content"
+            );
+            assert!(!target.exists());
+        }
+    }
+    #[test]
+    fn pending_preview_survives_restart_expires_regenerates_and_discards() {
+        let (_root, db, mut c, scan) = fixture("move");
+        c.execute(
+            "INSERT INTO scans VALUES(?1,?2,?3,?4)",
+            params![scan.id, scan.root_id, json(&scan).unwrap(), scan.timestamp],
+        )
+        .unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        drop(c);
+        let mut c = Connection::open(db.path().join("test.db")).unwrap();
+        init(&c).unwrap();
+        assert_eq!(pending_previews(&c).unwrap()[0].batch.id, p.batch.id);
+        assert_eq!(resume_preview(&mut c, &p.batch.id).unwrap().rows.len(), 1);
+        let mut expired = p.batch.clone();
+        expired.expires_at = 0;
+        c.execute(
+            "UPDATE batches SET payload=?1 WHERE id=?2",
+            params![json(&expired).unwrap(), p.batch.id],
+        )
+        .unwrap();
+        assert!(resume_preview(&mut c, &p.batch.id).is_err());
+        let next = regenerate_preview(&mut c, &p.batch.id).unwrap();
+        assert_ne!(next.batch.id, p.batch.id);
+        assert_eq!(batch(&c, &p.batch.id).unwrap().status, "superseded");
+        discard_preview(&c, &next.batch.id).unwrap();
+        assert!(pending_previews(&c).unwrap().is_empty());
+        assert!(history(&c).unwrap().is_empty());
+    }
+    #[test]
+    fn version_two_migration_preserves_data_and_rejects_future_schema() {
+        let (_root, _db, c, _scan) = fixture("move");
+        c.execute_batch("PRAGMA user_version=2;").unwrap();
+        init(&c).unwrap();
+        assert_eq!(roots(&c).unwrap()[0].access, "readWrite");
+        assert_eq!(load_rules(&c).unwrap().len(), 1);
+        assert_eq!(
+            c.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
+                .unwrap(),
+            6
+        );
+        c.execute_batch("PRAGMA user_version=99;").unwrap();
+        assert!(init(&c).is_err());
+        assert_eq!(
+            c.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
+                .unwrap(),
+            99
+        );
+    }
+    #[test]
+    fn confirmation_and_stale_sources_are_enforced() {
+        let (root, _db, mut c, scan) = fixture("move");
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let ids = vec![p.rows[0].id.clone()];
+        assert!(execute(
+            &mut c,
+            &p.batch.id,
+            "wrong",
+            &ids,
+            &AtomicBool::new(false),
+            |_| {}
+        )
+        .is_err());
+        fs::write(root.path().join("a.pdf"), b"changed-longer").unwrap();
+        let result = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &ids,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.counts.get("failed"), Some(&1));
+        assert_eq!(
+            fs::read(root.path().join("a.pdf")).unwrap(),
+            b"changed-longer"
+        );
+    }
+    #[test]
+    fn targets_created_after_preview_are_never_overwritten() {
+        let (root, _db, mut c, scan) = fixture("move");
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        fs::create_dir(root.path().join("docs")).unwrap();
+        fs::write(root.path().join("docs/new_a.pdf"), b"keep-me").unwrap();
+        let result = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &[p.rows[0].id.clone()],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.counts.get("failed"), Some(&1));
+        assert_eq!(
+            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
+            b"keep-me"
+        );
+        assert!(root.path().join("a.pdf").exists());
+    }
+    #[test]
+    fn undo_refuses_modified_or_occupied_files() {
+        for occupied in [false, true] {
+            let (root, _db, mut c, scan) = fixture("move");
+            let p = create_preview(&mut c, &scan, "default").unwrap();
+            execute(
+                &mut c,
+                &p.batch.id,
+                &p.batch.token,
+                &[p.rows[0].id.clone()],
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap();
+            if occupied {
+                fs::write(root.path().join("a.pdf"), b"other").unwrap();
+            } else {
+                fs::write(root.path().join("docs/new_a.pdf"), b"edited").unwrap();
+            }
+            let result = undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
+            assert_eq!(result.batch.status, "partialUndo");
+            assert!(root.path().join("docs/new_a.pdf").exists());
+        }
+    }
+    #[test]
+    fn rules_changed_and_read_only_roots_block_execution() {
+        let (_root, _db, mut c, scan) = fixture("copy");
+        set_access(&c, "root", "readOnly", true).unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        assert_eq!(p.counts.get("blocked"), Some(&1));
+        set_access(&c, "root", "readWrite", true).unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        c.execute(
+            "UPDATE rules SET payload=json_set(payload,'$.enabled',0)",
+            [],
+        )
+        .unwrap();
+        assert!(execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &[p.rows[0].id.clone()],
+            &AtomicBool::new(false),
+            |_| {}
+        )
+        .is_err());
+    }
+    #[test]
+    fn disabled_profile_blocks_preview_and_existing_execution() {
+        let (_root, _db, mut c, scan) = fixture("move");
+        let preview = create_preview(&mut c, &scan, "default").unwrap();
+        let mut profile = profiles(&c).unwrap().remove(0);
+        profile.enabled = false;
+        save_profile(&c, &profile).unwrap();
+        assert!(create_preview(&mut c, &scan, "default").is_err());
+        assert!(execute(
+            &mut c,
+            &preview.batch.id,
+            &preview.batch.token,
+            &[preview.rows[0].id.clone()],
+            &AtomicBool::new(false),
+            |_| {}
+        )
+        .is_err());
+    }
+    #[test]
+    fn interrupted_atomic_move_is_reconciled_from_identity_and_hash() {
+        let (root, _db, mut c, scan) = fixture("move");
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let op = &p.rows[0];
+        let (a, b) = current_roots(&c, op).unwrap();
+        let result = secure::transfer(
+            secure::Transfer {
+                source_root: &a,
+                target_root: &b,
+                source: &op.source,
+                target: &op.target,
+                expected: op.fingerprint.as_ref().unwrap(),
+                copy: false,
+            },
+            |receipt| {
+                if receipt.stage == "done" {
+                    return Err("simulated interruption".into());
+                }
+                write_receipt(&c, &op.id, receipt, false)
+            },
+        );
+        assert!(result.is_err());
+        drop(a);
+        drop(b);
+        c.execute(
+            "UPDATE batches SET status='interrupted' WHERE id=?1",
+            [&p.batch.id],
+        )
+        .unwrap();
+        let recovered = recover(&c, &p.batch.id).unwrap();
+        assert_eq!(recovered.counts.get("done"), Some(&1));
+        undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
+        assert!(root.path().join("a.pdf").exists());
+    }
+    #[test]
+    fn profiles_scopes_templates_and_auto_rename_are_explainable() {
+        let (root, _db, mut c, scan) = fixture("copy");
+        let mut r = load_rules(&c).unwrap().remove(0);
+        let profile = Profile {
+            id: "work".into(),
+            name: "工作".into(),
+            enabled: true,
+            root_ids: vec!["root".into()],
+            monitor_enabled: false,
+            interval_seconds: 30,
+        };
+        save_profile(&c, &profile).unwrap();
+        assert_eq!(
+            create_preview(&mut c, &scan, "work")
+                .unwrap()
+                .counts
+                .get("unmatched"),
+            Some(&1)
+        );
+        r.settings.profile_id = "work".into();
+        r.settings.source_root_ids = vec!["root".into()];
+        r.settings.conflict = Conflict::AutoRename;
+        r.target_folder = "{profile}/{category}".into();
+        r.rename_template = "{seq:3}_{name}".into();
+        c.execute("UPDATE rules SET payload=?1", [json(&r).unwrap()])
+            .unwrap();
+        fs::create_dir_all(root.path().join("工作/文档")).unwrap();
+        fs::write(root.path().join("工作/文档/001_a.pdf"), b"keep").unwrap();
+        let p = create_preview(&mut c, &scan, "work").unwrap();
+        assert_eq!(p.counts.get("ready"), Some(&1));
+        assert_eq!(p.rows[0].target, "工作\\文档\\001_a (2).pdf");
+        assert_eq!(p.rows[0].matched_rules, vec!["PDF"]);
+        assert_eq!(
+            fs::read(root.path().join("工作/文档/001_a.pdf")).unwrap(),
+            b"keep"
+        );
+    }
+    #[test]
+    fn expiration_cancellation_and_authorization_revocation_are_enforced() {
+        let (root, _db, mut c, scan) = fixture("move");
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let mut b = p.batch.clone();
+        b.expires_at = 0;
+        c.execute(
+            "UPDATE batches SET payload=?1 WHERE id=?2",
+            params![json(&b).unwrap(), b.id],
+        )
+        .unwrap();
+        assert!(execute(
+            &mut c,
+            &b.id,
+            &b.token,
+            &[p.rows[0].id.clone()],
+            &AtomicBool::new(false),
+            |_| {}
+        )
+        .is_err());
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let result = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &[p.rows[0].id.clone()],
+            &AtomicBool::new(true),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.batch.status, "cancelled");
+        assert!(root.path().join("a.pdf").exists());
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        set_access(&c, "root", "readOnly", true).unwrap();
+        let result = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &[p.rows[0].id.clone()],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.counts.get("failed"), Some(&1));
+        assert!(root.path().join("a.pdf").exists());
+    }
+    #[test]
+    fn junction_inserted_after_preview_never_receives_files() {
+        let (root, _db, mut c, scan) = fixture("move");
+        let outside = tempfile::tempdir().unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let result = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(root.path().join("docs"))
+            .arg(outside.path())
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        let result = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &[p.rows[0].id.clone()],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.counts.get("failed"), Some(&1));
+        assert!(root.path().join("a.pdf").exists());
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+        fs::remove_dir(root.path().join("docs")).unwrap();
+    }
+    #[test]
+    fn copy_undo_preserves_source_and_rejects_modified_copy() {
+        let (root, _db, mut c, scan) = fixture("copy");
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &[p.rows[0].id.clone()],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert!(undo(&mut c, &p.batch.id, &p.batch.token, false, |_| {}).is_err());
+        fs::write(root.path().join("docs/new_a.pdf"), b"edited copy").unwrap();
+        let result = undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
+        assert_eq!(result.batch.status, "partialUndo");
+        assert_eq!(
+            fs::read(root.path().join("a.pdf")).unwrap(),
+            b"original-content"
+        );
+        assert_eq!(
+            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
+            b"edited copy"
+        );
+    }
+    #[test]
+    fn cross_volume_move_and_undo_preserve_content_and_modified_time() {
+        let (root, _db, mut c, scan) = fixture("move");
+        let work = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("work");
+        fs::create_dir_all(&work).unwrap();
+        let target = tempfile::tempdir_in(work).unwrap();
+        c.execute(
+            "INSERT INTO roots VALUES('target',?1,'target')",
+            [target.path().to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        set_access(&c, "target", "readWrite", true).unwrap();
+        let mut r = load_rules(&c).unwrap().remove(0);
+        r.settings.target_root_id = Some("target".into());
+        c.execute("UPDATE rules SET payload=?1", [json(&r).unwrap()])
+            .unwrap();
+        let before = fs::metadata(root.path().join("a.pdf"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let result = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &[p.rows[0].id.clone()],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.counts.get("done"), Some(&1), "{:?}", result.rows);
+        assert!(!root.path().join("a.pdf").exists());
+        assert_eq!(
+            fs::read(target.path().join("docs/new_a.pdf")).unwrap(),
+            b"original-content"
+        );
+        let result = undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
+        assert_eq!(result.counts.get("undone"), Some(&1), "{:?}", result.rows);
+        assert_eq!(
+            fs::metadata(root.path().join("a.pdf"))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            before
+        );
+        assert_eq!(
+            fs::read(root.path().join("a.pdf")).unwrap(),
+            b"original-content"
+        );
+        assert!(!target.path().join("docs/new_a.pdf").exists());
+    }
+}
+
+pub fn resume_ids(c: &Connection, id: &str) -> Result<Vec<String>> {
+    if batch(c, id)?.status != "paused" {
+        return Err("任务不处于暂停状态".into());
+    }
+    let payload: String = sql(c.query_row(
+        "SELECT json_extract(payload,'$.selected') FROM batches WHERE id=?1",
+        [id],
+        |r| r.get(0),
+    ))?;
+    let ids: Vec<String> = decode(&payload)?;
+    ids.into_iter()
+        .filter_map(|id| {
+            match c.query_row("SELECT state FROM operations WHERE id=?1", [&id], |r| {
+                r.get::<_, String>(0)
+            }) {
+                Ok(s) if s == "ready" => Some(Ok(id)),
+                Ok(_) => None,
+                Err(e) => Some(Err(e.to_string())),
+            }
+        })
+        .collect()
+}
+pub fn retry_preview(c: &mut Connection, id: &str, cancel: &AtomicBool) -> Result<Page> {
+    let b = batch(c, id)?;
+    if !["completed", "cancelled", "paused", "partialUndo"].contains(&b.status.as_str()) {
+        return Err("当前状态不能重试".into());
+    }
+    let selected: Option<String> = sql(c.query_row(
+        "SELECT json_extract(payload,'$.selected') FROM batches WHERE id=?1",
+        [id],
+        |r| r.get(0),
+    ))?;
+    let selected: Vec<String> = selected
+        .map(|v| decode(&v))
+        .transpose()?
+        .unwrap_or_default();
+    let mut q = sql(c.prepare(
+        "SELECT payload FROM operations WHERE batch_id=?1 AND state IN ('failed','ready')",
+    ))?;
+    let rows = sql(q.query_map([id], |r| r.get::<_, String>(0)))?;
+    let mut ops = rows
+        .map(|v| decode::<Operation>(&sql(v)?))
+        .collect::<Result<Vec<_>>>()?;
+    drop(q);
+    ops.retain(|o| selected.contains(&o.id));
+    if ops.is_empty() {
+        return Err("没有失败或未执行的文件".into());
+    }
+    if ops.iter().any(|o| o.chain_id.is_some()) {
+        return Err("动作链或覆盖备份请先撤销已成功步骤，再重新扫描，避免重复执行".into());
+    }
+    let root = roots(c)?
+        .into_iter()
+        .find(|r| r.id == b.root_id)
+        .ok_or("来源目录已撤销")?;
+    let paths = ops
+        .iter()
+        .map(|o| Path::new(&root.path).join(&o.original_source))
+        .collect::<Vec<_>>();
+    let scan = core::scan_selected(Path::new(&root.path), root.id, &paths, cancel)?;
+    let custom: Option<String> = sql(c.query_row(
+        "SELECT (SELECT rules FROM preview_sources WHERE batch_id=?1)",
+        [id],
+        |r| r.get(0),
+    ))?;
+    create_custom_preview(
+        c,
+        &scan,
+        &b.profile_id,
+        custom.map(|p| decode::<Vec<Rule>>(&p)).transpose()?,
+    )
+}
+
+fn space_available(c: &Connection, op: &Operation) -> Result<bool> {
+    if op.action != Action::Copy
+        && op.source_identity.split(':').next() == op.target_identity.split(':').next()
+    {
+        return Ok(true);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let root = roots(c)?
+            .into_iter()
+            .find(|r| r.id == op.target_root_id)
+            .ok_or("目标未授权")?;
+        let root = core::authorized(Path::new(&root.path))?;
+        let wide: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut available = 0u64;
+        if unsafe {
+            windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut available,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err("无法读取目标磁盘可用空间，本次未执行".into());
+        }
+        Ok(available >= op.size)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = c;
+        Ok(true)
+    }
+}
