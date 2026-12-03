@@ -20,6 +20,8 @@ Tauri 2 + React + TypeScript + Rust + SQLite。本版补齐安全执行与撤销
 
 ## 智能命名、冲突处理和重复建议
 
+第7项的行为、限制和验收位置见 [冲突与异常处理中心](docs/07-冲突与异常处理中心.md)。
+
 规则编辑器的目标文件夹与命名模板配合使用。例如目标文件夹 `Photos/{year}/{month}`，命名模板 `{filename}_{counter}.{extension}`，可生成 `Photos/2026/08/IMG_20260812_001.jpg`。年月日取文件修改时间、本机时区，不是解析文件名或EXIF。`filename` 不含扩展名，`name` 保留完整文件名；`extension` 是扩展名；`created/modified` 输出日期与时间；`parent` 为原始父目录，`subdir` 用于目录层级。动作链中 filename/extension/parent 保留原始含义，旧 name/stem/ext 跟随当前步骤结果。
 
 `counter` 默认3位补零，也支持 `{counter:4}`；每次预览按路径排序编号，不跨任务累计。大小写与替换写法：`{filename|upper}`、`{extension|lower}`、`{filename|replace: :_}`（把空格替换成下划线），可串联 upper/lower/trim/replace 修饰符，序号使用位数格式。自定义变量每行填写 `项目=客户甲`，通过 `{env:项目}` 使用；它们随规则保存，不读取系统进程环境，也不展开嵌套模板。保留原目录结构可勾选现有选项。所有目标保持在授权根内，相对路径不可越界；网络位置须先授权为根目录，真实UNC/断网恢复尚未实测。
