@@ -1,0 +1,55 @@
+/* Keep frequent actions outside the scrollable results, with one vertical owner. */
+.settings-controller.is-directory-group{grid-template-rows:minmax(0,1fr);align-items:stretch;overflow:hidden}
+.settings-controller.is-directory-group>.settings-navigation{align-self:start}
+.settings-controller.is-directory-group>.settings-group-content{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.settings-controller.is-directory-group #setting-directories{display:flex;flex:1;min-height:0;flex-direction:column}
+.settings-controller.is-directory-group #setting-directories>.authorization-center{display:flex;flex-direction:column;flex:1;min-height:0}
+.auth-workspace-header{flex-shrink:0;background:#fff}
+.authorization-center .auth-controls{position:static}
+.authorization-center .auth-filter-bar{align-items:start}
+.auth-directory-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scroll-padding-block:12px;margin:0 -16px -16px;padding:0 16px 16px}
+.auth-directory-scroll:focus-visible{outline:2px solid #8ab0dc;outline-offset:-2px}
+.history-page>.history-filters{flex-shrink:0;margin:0;padding:12px 18px;background:#f3f5f8;border-bottom:1px solid #d6e1ec}
+.tasks-page>.pending-stages{flex-shrink:0;margin:12px 18px 0}
+.workflow-page>.workflow-pager{flex-shrink:0}
+:is(.organizer-page,.history-page,.tasks-page,.duplicates-page,.folder-monitor-page)>.workflow-body{padding-top:0}
+:is(.organizer-page,.history-page,.tasks-page,.duplicates-page,.folder-monitor-page)>.workflow-body>:first-child{margin-top:16px}
+
+/* clip preserves card corners without creating an accidental sticky scroll ancestor. */
+:is(.organizer-page,.history-page,.tasks-page)>.workflow-body .surface-section{overflow:clip}
+:is(.organizer-page,.history-page,.tasks-page)>.workflow-body .record-table-wrap{overflow:visible}
+:is(.organizer-page,.history-page,.tasks-page)>.workflow-body .record-table th{background:#f5f8fc;box-shadow:0 1px #d6e1ec}
+.duplicates-page .duplicate-group{overflow:clip}
+.duplicates-page .duplicate-group .record-table-wrap{overflow:visible}
+.duplicates-page .duplicate-group-head{position:sticky;top:0;z-index:4;background:#f5f8fc;border-bottom:1px solid #d6e1ec}
+.monitor-section-heading{position:sticky;top:0;z-index:4;background:#f3f5f8;padding-block:8px}
+
+/* Record dialogs have fixed context/filters/paging, and only the table scrolls. */
+.workflow-dialog:is(.folder-monitor-records-dialog,.history-detail-dialog)>.workflow-dialog-content{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.folder-monitor-records-dialog .monitor-history-context,.folder-monitor-records-dialog .monitor-records-header,.history-detail-dialog .detail-batch-heading{flex-shrink:0}
+.folder-monitor-records-dialog .monitor-records{display:flex;flex-direction:column;flex:1;min-height:0}
+.folder-monitor-records-dialog .monitor-record-table-wrap,.history-detail-dialog .record-table-wrap{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.folder-monitor-records-dialog .workflow-pager,.history-detail-dialog .workflow-pager{flex-shrink:0}
+.workflow-dialog.folder-monitor-records-dialog .workflow-pager>label{display:flex;flex-direction:row;align-items:center;gap:6px;margin:0}
+.folder-monitor-records-dialog .workflow-pager input[type=checkbox]{width:13px;height:13px;min-height:13px;margin:0}
+.folder-monitor-records-dialog .monitor-record-table th,.history-detail-dialog .record-table th{background:#f5f8fc;box-shadow:0 1px #d6e1ec}
+.rule-dialog .rule-test-report .record-table-wrap{max-height:min(320px,32dvh);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.rule-dialog .rule-test-report th{position:sticky;top:0;z-index:3;background:#f5f8fc;box-shadow:0 1px #d6e1ec}
+
+@media(max-width:1100px){
+ :is(.organizer-page,.history-page,.tasks-page,.duplicates-page,.folder-monitor-page)>.workflow-body>:first-child{margin-top:12px}
+ .authorization-center .auth-advanced-filters{grid-column:auto}
+ .authorization-center .auth-advanced-filters[open]{grid-column:1/-1}
+ .auth-directory-scroll{margin:0 -13px -13px;padding:0 13px 13px}
+ .history-page>.history-filters{padding:10px 12px}
+ .tasks-page>.pending-stages{margin:10px 12px 0}
+}
+@media(max-height:760px){
+ .auth-section-head{margin-bottom:8px;gap:6px}
+ .auth-section-head p{margin-top:3px;line-height:1.45}
+ .auth-overview{padding:7px 10px;margin-bottom:8px}
+ .auth-filter-bar{padding-bottom:7px}
+ .auth-batch-bar{padding-bottom:7px}
+ .folder-monitor-records-dialog .monitor-history-context{margin-bottom:8px;padding-bottom:8px}
+ .folder-monitor-records-dialog .monitor-records-header{padding:8px 12px}
+}

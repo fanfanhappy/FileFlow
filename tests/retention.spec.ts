@@ -44,8 +44,8 @@ test('automatic maintenance and physical compaction need separate explicit confi
  expect((await page.evaluate(()=>(window as any).maintenanceCalls)).some((c:any)=>c.cmd==='maintenance_compact')).toBe(false);
 });
 test('history uses complete totals, searches in the backend and retains partial failure summaries',async({page})=>{
- await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();await expect(page.locator('.batch-count-summary')).toContainText('完成 12 项，失败 3 项');await expect(page.locator('.history-page>.workflow-body>.workflow-pager')).toContainText('210 批');
- await page.locator('.history-page>.workflow-body>.workflow-pager').getByRole('button',{name:'下一页'}).click();await expect.poll(()=>page.evaluate(()=>(window as any).maintenanceCalls.filter((c:any)=>c.cmd==='history_list').at(-1).args.query.offset)).toBe(50);
+ await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();await expect(page.locator('.batch-count-summary')).toContainText('完成 12 项，失败 3 项');await expect(page.locator('.history-page>.workflow-pager')).toContainText('210 批');
+ await page.locator('.history-page>.workflow-pager').getByRole('button',{name:'下一页'}).click();await expect.poll(()=>page.evaluate(()=>(window as any).maintenanceCalls.filter((c:any)=>c.cmd==='history_list').at(-1).args.query.offset)).toBe(50);
  await page.getByRole('textbox',{name:'搜索历史或异常'}).fill('中文报表');await expect(page.locator('.record-title')).toContainText('中文报表');
  const calls=await page.evaluate(()=>(window as any).maintenanceCalls);expect(calls.filter((c:any)=>c.cmd==='history_list').at(-1).args.query.offset).toBe(0);await expect(page.getByRole('combobox',{name:'扫描目录'})).toHaveCount(0);
 });

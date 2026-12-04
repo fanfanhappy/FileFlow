@@ -22,6 +22,16 @@ test.beforeEach(async({page})=>{
   const preview={batch:batch('fresh'),rows:operations,counts:{ready:1,conflict:1,blocked:1,unmatched:1},offset:0,total:4};
   const history=[{batch:batch('h1','completed'),counts:{done:12,failed:0}},{batch:batch('h2','completed'),counts:{done:3,failed:2}},{batch:batch('h3','paused'),counts:{done:1,ready:4}},{batch:batch('h4','interrupted'),counts:{done:2,failed:1}}];
   const duplicates={id:'dups',rootId:'r',createdAt:now-900,cancelled:false,groups:[{hash:'a'.repeat(64),size:524288,files:[{path:'项目甲/'+file.name},{path:'旧备份/项目甲/'+file.name},{path:'重复下载/'+file.name}]}],total:1,offset:0,reclaimableBytes:1048576,warnings:['临时下载.part：暂未纳入检测'],filesHashed:4,bytesHashed:1572864,nameGroupCount:1,nameGroups:[{name:'Report.pdf',files:[{path:'客户甲/Report.pdf',size:100},{path:'客户乙/Report.pdf',size:120}]}]};
+  const longList=new URLSearchParams(location.search).has('long-list');
+  if(longList){
+   roots.push(...Array.from({length:24},(_,i)=>({...roots[0],id:'root-'+i,name:'目录 '+i,path:'D:/示例/目录'+i})));
+   rules.push(...Array.from({length:50},(_,i)=>({...rules[i%3],id:'extra-rule-'+i,name:'分类规则 '+i})));
+   scan.entries.push(...Array.from({length:80},(_,i)=>({...file,path:'文档'+i+'.pdf',name:'文档'+i+'.pdf',parent:''})));
+   operations.push(...Array.from({length:76},(_,i)=>({...operations[i%4],id:'extra-op-'+i,source:'项目/文档'+i+'.pdf'})));
+   preview.total=operations.length;
+   history.push(...Array.from({length:76},(_,i)=>({...history[i%4],batch:batch('history-'+i,'completed')})));
+   duplicates.groups.push(...Array.from({length:25},(_,i)=>({...duplicates.groups[0],hash:i.toString(16).padStart(64,'0')})));duplicates.total=duplicates.groups.length;duplicates.groups[0].files.push(...Array.from({length:27},(_,i)=>({path:'副本目录/'+i+'/'+file.name})));
+  }
   Object.assign(window,{workspaceCalls:[],dialogDrop:false});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
@@ -36,15 +46,18 @@ test.beforeEach(async({page})=>{
    if(cmd==='root_list')return roots;if(cmd==='profiles_list')return profiles;if(cmd==='rules_list')return rules;
    if(cmd==='scan_latest'||cmd==='scan_start')return scan;
    if(cmd==='queue_list')return[{id:'task',rootId:'r',rootName:roots[0].name,profileId:'default',profileName:profiles[0].name,createdAt:now-60,state:'pending'}];
+   if(cmd==='preview_list'&&longList)return Array.from({length:50},(_,i)=>({batch:batch('pending-'+i,'preview',i%2===1),counts:{ready:3}}));
    if(cmd==='preview_list')return[{batch:batch('fresh'),counts:{ready:3}},{batch:batch('expired','preview',true),counts:{ready:0}}];
    if(cmd==='monitor_status')return[{rootId:'r',profileId:'default',checkedAt:now-10,error:null}];
    if(cmd==='preview_create'||cmd==='preview_resume'||cmd==='preview_regenerate'||cmd==='queue_preview')return preview;
    if(cmd==='history_list')return history;if(cmd==='exception_list')return history.slice(1);
-   if(cmd==='preview_page')return{...preview,batch:history.find(h=>h.batch.id===args.id)?.batch||preview.batch,counts:{done:1,failed:1,ready:2},offset:args.offset||0,total:(window as any).pagedHistory?201:preview.total,rows:operations.map((o,i)=>({...o,state:i===0?'done':i===1?'failed':o.state})).slice(0,(window as any).pagedHistory&&args.offset?1:4)};
+   if(cmd==='preview_page')return{...preview,batch:history.find(h=>h.batch.id===args.id)?.batch||preview.batch,counts:{done:1,failed:1,ready:2},offset:args.offset||0,total:(window as any).pagedHistory?201:preview.total,rows:operations.map((o,i)=>({...o,state:i===0?'done':i===1?'failed':o.state})).slice(0,(window as any).pagedHistory&&args.offset?1:longList?operations.length:4)};
    if(cmd==='duplicates_latest'||cmd==='duplicates_start'||cmd==='duplicates_page')return duplicates;
    if(cmd==='app_info')return{version:'1.8.3',buildTimestamp:String(now),executable:'D:\\AI_Work\\FileFlow\\FileFlow.exe',dataDirectory:'C:\\Users\\测试用户\\AppData\\Roaming\\app.fileflow.desktop',upgradeMode:'关闭旧窗口后启动新版，保留独立的数据目录。'};
    if(cmd==='shell_status')return{installed:true,needsUpdate:false,command:null};
+   if(cmd==='folder_monitor_list'&&longList)return Array.from({length:25},(_,i)=>({id:'m'+i,rootId:i?'root-'+(i-1):'r',profileId:'default',state:'running',intervalSeconds:60,stableSeconds:30,recursive:true,excluded:[],automatic:false}));
    if(cmd==='folder_monitor_list')return[{id:'m',rootId:'r',profileId:'default',state:'running',intervalSeconds:30,stableSeconds:15,recursive:true,excluded:[],automatic:false}];
+   if(cmd==='folder_monitor_runs'&&longList)return Array.from({length:80},(_,i)=>({id:'long-run-'+i,monitorId:args.monitorId,createdAt:now-i*60,status:'preview',message:'已生成待确认预览',stableFiles:3,batchId:'fresh',rootName:roots[0].name,profileName:profiles[0].name}));
    if(cmd==='folder_monitor_runs'||cmd==='folder_monitor_latest_runs')return[{id:'run',monitorId:'m',createdAt:now,status:'preview',message:'已生成待确认预览',stableFiles:3,batchId:'fresh',rootName:roots[0].name,profileName:profiles[0].name}];
    if(cmd==='folder_monitor_archives')return[{id:'old-run',monitorId:'removed',createdAt:now,status:'completed',message:'原监控检查完成',stableFiles:1,batchId:null,rootName:'旧下载目录',rootPath:roots[0].path,profileName:profiles[0].name}];
    if(cmd==='profile_backups')return[{id:'b',name:'办公资料归档备份',createdAt:now-86400}];
@@ -195,5 +208,57 @@ test('profile tabs, monitor authority and record filters do not resize their wor
   expect(await dialog.boundingBox()).toEqual(historyBounds);expect(await dialog.locator('.workflow-dialog-actions').boundingBox()).toEqual(historyFooter);
   await dialog.getByRole('button',{name:'上一页',exact:true}).click();await expect(dialog.locator('tbody tr')).toHaveCount(4);expect(await dialog.boundingBox()).toEqual(historyBounds);
   await page.screenshot({path:`work/stable-dialogs/history-${size}.png`,fullPage:true});await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+ }
+});
+
+
+test('long lists keep module actions, table headings, history filters and task stages visible',async({page})=>{
+ await page.goto('/?long-list=1');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');
+ for(const [width,height] of [[1440,1000],[1000,650]]){
+  await page.setViewportSize({width,height});
+  for(const [id,name] of modules.filter(([id])=>['scanner','rules','organizer','monitor','tasks','duplicates','exceptions','history'].includes(id))){
+   await page.getByRole('button',{name,exact:typeof name==='string'}).click();
+   if(id==='organizer')await page.getByRole('button',{name:'生成预览',exact:true}).click();
+   if(id==='duplicates'&&(await page.locator('.duplicate-expand').first().innerText()).startsWith('展开'))await page.locator('.duplicate-expand').first().click();
+   const content=id==='scanner'?page.locator('.table-scroll'):id==='rules'?page.locator('.rules-grid-scroll'):page.locator('.workflow-page:not([hidden])>.workflow-body');
+   const viewport=id==='scanner'?page.locator('.table-options'):id==='rules'?page.locator('.rules-card-page>.panel-head'):page.locator('.workflow-page:not([hidden])>.panel-head');
+   await expect.poll(()=>content.evaluate(el=>el.scrollHeight>el.clientHeight),{message:id+' has long results'}).toBe(true);const before=await viewport.boundingBox();await content.evaluate(el=>{el.scrollTop=0;});await content.hover();await page.mouse.wheel(0,850);
+   await expect.poll(()=>content.evaluate(el=>el.scrollTop),{message:id+' scrolls'}).toBeGreaterThan(50);
+   expect(Math.abs((await viewport.boundingBox())!.y-before!.y),id).toBeLessThan(1);
+   if(['history','exceptions'].includes(id)){
+    await expect(page.getByRole('textbox',{name:'搜索历史或异常'})).toBeInViewport();await expect(page.locator('.workflow-page:not([hidden])>.workflow-pager')).toBeInViewport();
+    const extra=page.locator('.workflow-page:not([hidden])>.history-filters>details>summary');await extra.click();await expect(page.getByLabel('历史开始日期',{exact:true})).toBeInViewport();await extra.click();
+   }
+   if(id==='rules')await expect(page.getByRole('textbox',{name:'搜索规则'})).toBeInViewport();
+   if(id==='duplicates')expect(Math.abs((await page.locator('.duplicate-group-head').first().boundingBox())!.y-(await content.boundingBox())!.y)).toBeLessThan(8);
+   if(id==='tasks'){await expect(page.getByRole('group',{name:'任务处理阶段'})).toBeInViewport();await expect(page.locator('.tasks-page>.workflow-pager')).toBeInViewport();}
+   if(['scanner','organizer','tasks','history','exceptions'].includes(id)){
+    const heading=content.locator('table:visible th').first();
+    const top=(await content.boundingBox())!.y;
+    expect(Math.abs((await heading.boundingBox())!.y-top),id+' sticky columns').toBeLessThan(8);
+   }
+   expect(await content.evaluate(el=>el.scrollWidth<=el.clientWidth+1),id+' width').toBe(true);
+   if(['history','tasks','organizer'].includes(id))await page.screenshot({path:`work/scrolling/${id}-${width}.png`,fullPage:true});
+  }
+ }
+});
+
+test('long record dialogs keep context, filters and paging outside their table scroll',async({page})=>{
+ await page.goto('/?long-list=1');
+ for(const [width,height] of [[1440,1000],[1000,650]]){
+  await page.setViewportSize({width,height});
+  await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();await page.getByRole('button',{name:'查看详情',exact:true}).first().click();
+  const history=page.getByRole('dialog',{name:'操作批次详情',exact:true});const historyTable=history.locator('.record-table-wrap');
+  await historyTable.hover();await page.mouse.wheel(0,900);await expect.poll(()=>historyTable.evaluate(el=>el.scrollTop)).toBeGreaterThan(100);
+  await expect(history.locator('.detail-batch-heading')).toBeInViewport();await expect(history.locator('.workflow-pager')).toBeInViewport();
+  expect(Math.abs((await history.locator('th').first().boundingBox())!.y-(await historyTable.boundingBox())!.y)).toBeLessThan(8);
+  await history.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();await page.getByRole('button',{name:'查看下载资料的运行记录',exact:true}).first().click();
+  const monitor=page.getByRole('dialog',{name:'目录运行记录',exact:true}),table=monitor.locator('.monitor-record-table-wrap');
+  await table.hover();await page.mouse.wheel(0,900);await expect.poll(()=>table.evaluate(el=>el.scrollTop)).toBeGreaterThan(100);
+  await expect(monitor.getByRole('combobox',{name:'筛选运行记录'})).toBeInViewport();await expect(monitor.locator('.workflow-pager')).toBeInViewport();await expect(monitor.locator('.monitor-history-context')).toBeInViewport();
+  const archived=monitor.getByRole('checkbox',{name:'含归档记录',exact:true});expect((await archived.boundingBox())!.height).toBeLessThan(20);await archived.check();await expect.poll(()=>page.evaluate(()=>(window as any).workspaceCalls.filter((c:any)=>c.cmd==='folder_monitor_runs').at(-1)?.args.query.archive)).toBe('all');
+  expect(Math.abs((await monitor.locator('th').first().boundingBox())!.y-(await table.boundingBox())!.y)).toBeLessThan(8);
+  await page.screenshot({path:`work/scrolling/monitor-dialog-${width}.png`,fullPage:true});await monitor.getByRole('button',{name:'关闭',exact:true}).click();
  }
 });

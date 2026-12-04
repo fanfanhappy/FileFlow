@@ -28,6 +28,7 @@ try {
     if (Test-Path -LiteralPath $readmeImages -PathType Container) {
         Copy-Item -LiteralPath $readmeImages -Destination $guideDirectory -Recurse -Force
     }
+    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\滚动布局与固定工具区.md') -Destination $guideDirectory -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.0.0-正式版使用说明.md') -Destination $guideDirectory -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'docs\07-冲突与异常处理中心.md') -Destination $guideDirectory -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'docs\08-重复文件检测.md') -Destination $guideDirectory -Force

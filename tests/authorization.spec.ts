@@ -13,6 +13,7 @@ test.beforeEach(async({page})=>{
    {id:'empty',name:'临时资料',path:'D:\\临时资料',access:'readOnly'},
    {id:'offline',name:'移动硬盘',path:'F:\\移动硬盘',access:'readOnly'}
   ];
+  if(new URLSearchParams(location.search).has('many-roots'))roots.push(...Array.from({length:20},(_,i)=>({id:'sample-'+i,name:'样本目录 '+String(i+1).padStart(2,'0'),path:'D:\\示例资料\\目录'+i,access:'readOnly'})));
   const calls:any[]=[];let audits:any[]=[];
   Object.assign(window,{authorizationCalls:calls,changeAuthorizationBindings:()=>{revision++;}});
   Object.defineProperty(navigator,'clipboard',{value:{writeText:async(text:string)=>{(window as any).copiedPath=text;}}});
@@ -86,19 +87,28 @@ test('directory center and impact dialogs remain readable and bounded at desktop
  }
 });
 
-test('directory filters stick flush to the scroll viewport without exposing cards above',async({page})=>{
- for(const width of [1440,1000]){
-  await page.setViewportSize({width,height:650});
-  const scroll=page.locator('.settings-controller');
-  await scroll.evaluate(el=>{el.scrollTop=250;});
-  await expect.poll(async()=>page.locator('.auth-controls').evaluate(el=>{
-   const viewport=el.closest('.settings-controller')!.getBoundingClientRect();
-   return Math.abs(el.getBoundingClientRect().top-viewport.top);
-  })).toBeLessThan(1);
-  expect(await page.locator('.auth-controls').evaluate(el=>{
-   const box=el.getBoundingClientRect();
-   return [1,4,8].every(offset=>el.contains(document.elementFromPoint(box.left+box.width/2,box.top+offset)));
-  })).toBe(true);
-  await scroll.evaluate(el=>{el.scrollTop=0;});
+test('directory tools remain visible while only the card list scrolls, including expanded compact controls',async({page})=>{
+ await page.goto('/?many-roots=1');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+ await expect(page.locator('.auth-root-card')).toHaveCount(25);
+ for(const [width,height] of [[1440,1000],[1000,650],[1100,700]]){
+  await page.setViewportSize({width,height});
+  const list=page.getByRole('region',{name:'授权目录列表',exact:true}),header=page.locator('.auth-workspace-header');
+  const before=await header.boundingBox();expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+  await list.hover();await page.mouse.wheel(0,900);await expect.poll(()=>list.evaluate(el=>el.scrollTop)).toBeGreaterThan(100);
+  expect(Math.abs((await header.boundingBox())!.y-before!.y)).toBeLessThan(1);
+  await expect(page.getByRole('textbox',{name:'搜索授权目录'})).toBeInViewport();await expect(page.getByRole('button',{name:'授权日志',exact:true})).toBeInViewport();
+  expect(await list.evaluate(el=>el.getBoundingClientRect().top>=document.querySelector('.auth-workspace-header')!.getBoundingClientRect().bottom-1)).toBe(true);
+  expect(await page.locator('.settings-controller').evaluate(el=>el.scrollTop)).toBe(0);
+  await list.focus();await page.keyboard.press('End');await expect.poll(()=>list.evaluate(el=>el.scrollTop)).toBeGreaterThan(100);await expect(page.getByRole('textbox',{name:'搜索授权目录'})).toBeInViewport();
+  await page.screenshot({path:`work/scrolling/directories-default-${width}.png`,fullPage:true});
+  await page.getByRole('checkbox',{name:'选择授权目录：临时资料',exact:true}).check();
+  await page.locator('.auth-advanced-filters>summary').click();
+  expect((await list.boundingBox())!.height).toBeGreaterThan(150);
+  await expect(page.getByRole('combobox',{name:'按绑定筛选目录'})).toBeInViewport();
+  await page.screenshot({path:`work/scrolling/directories-${width}.png`,fullPage:true});
+  await page.getByRole('button',{name:'清除选择',exact:true}).click();await page.locator('.auth-advanced-filters>summary').click();
+  await page.getByRole('textbox',{name:'搜索授权目录'}).fill('移动硬盘');await expect(page.locator('.auth-root-card')).toHaveCount(1);expect(await list.evaluate(el=>el.scrollTop)).toBe(0);
+  await page.getByRole('textbox',{name:'搜索授权目录'}).fill('');
  }
+ expect((await page.evaluate(()=>(window as any).authorizationCalls)).some((c:any)=>c.cmd==='authorization_change')).toBe(false);
 });
