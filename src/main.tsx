@@ -83,6 +83,6 @@ function App(){
  <DuplicatesPanel active={page==='duplicates'} rootId={rootId} profileId={profileId} call={call} onBusy={setTaskBusy} onPreview={p=>{setRootId(p.batch.rootId);setProfileId(p.batch.profileId);setInitialPreview(p);setPage('organizer');}}/>
  <SettingsPanel active={page==='settings'} roots={roots} busy={busy||taskBusy} call={call} onPick={pick} onRootsChange={value=>{setRoots(value);setPlanRevision(v=>v+1);}} onRemove={removeRoot}/>
  {scan&&scan.warnings.length>0&&page==='scanner'&&<details className="warnings"><summary>{scan.warnings.length} 条扫描异常（最多保留 500 条）</summary>{scan.warnings.map((w,i)=><div key={i}>{w}</div>)}</details>}
- <footer><span className={busy?'status-dot busy':'status-dot'}/><span>{message}</span><span className="footer-right">{selected||'文件操作仅在明确授权后执行'}<span>Windows · FileFlow V1.8.5</span></span></footer></main></div>;
+ <footer><span className={busy?'status-dot busy':'status-dot'}/><span>{message}</span><span className="footer-right">{selected||'文件操作仅在明确授权后执行'}<span>Windows · FileFlow V1.8.6</span></span></footer></main></div>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
