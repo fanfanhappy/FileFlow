@@ -1,4 +1,4 @@
-# FileFlow 1.8.8 · Windows
+# FileFlow 1.9.0 · Windows
 
 Tauri 2 + React + TypeScript + Rust + SQLite。本版补齐安全执行与撤销、规则方案、动态命名、拖放待办、目录监听和便携发布流程。完整完成项、验证结果和限制见 [RELEASE_NOTES.md](RELEASE_NOTES.md)。
 
@@ -18,9 +18,11 @@ Tauri 2 + React + TypeScript + Rust + SQLite。本版补齐安全执行与撤销
 
 1.8.8合并完成设置第二、三阶段：八组设置、中文全局搜索、保存/放弃与离开拦截；扫描/新规则/新监控默认值实际生效。增加数据概览、独立配置备份、恢复为停用副本、脱敏诊断和按目录只读空间统计。数据库升级为8，升级前自动备份；没有清空暂存或自动清理功能。见 [全局设置与数据维护](docs/1.8.8-全局设置与数据维护.md)。
 
+1.9.0增加系统托盘与当前登录会话后台监控：可关闭主窗口继续监控，托盘显示/暂停/恢复/明确退出；全局暂停重启后保留。已有关闭偏好保留，须在常规与启动中主动选择托盘。schema升级为9并在升级前备份；尚无开机自启、系统服务和Windows通知。见 [托盘与后台监控](docs/1.9.0-托盘与后台监控.md)。
+
 ## 日常使用
 
-关闭旧窗口后运行项目根目录的 `Start-FileFlow.cmd`，它固定指向当前1.8.8发布目录；也可解压 `FileFlow-1.8.8-windows-x64.zip` 后运行包内 `FileFlow.exe`。Windows 10/11 x64，需要 Microsoft Edge WebView2 Runtime。设置页可核对当前版本，避免误开仍被占用的旧根目录程序。
+明确退出旧版本（若在托盘中运行，请从托盘选择退出）后运行项目根目录的 `Start-FileFlow.cmd`，它固定指向当前1.9.0发布目录；也可解压 `FileFlow-1.9.0-windows-x64.zip` 后运行包内 `FileFlow.exe`。Windows 10/11 x64，需要 Microsoft Edge WebView2 Runtime。设置页可核对当前版本，避免误开仍被占用的旧根目录程序。
 
 1. 选择目录并扫描。默认只有只读权限，可展开树表、查看容量色条和筛选路径。
 2. 规则管理以八色小卡片展示；点击卡片编辑，支持可视化组合条件、动作和目标模板。保存成功返回卡片页；启停开关立即持久化且不提交其他草稿。
@@ -106,7 +108,7 @@ npm run tauri -- dev
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build_release.ps1
-# releases\FileFlow-1.8.8-windows-x64.zip
+# releases\FileFlow-1.9.0-windows-x64.zip
 # 同时更新根目录 FileFlow.exe；若旧程序正在运行则保留旧文件并提示
 ```
 
