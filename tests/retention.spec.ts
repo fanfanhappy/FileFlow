@@ -13,7 +13,7 @@ test.beforeEach(async({page})=>{
    if(cmd==='root_list'||cmd==='rules_list'||cmd==='queue_list'||cmd==='preview_list'||cmd==='monitor_status'||cmd==='authorization_overview')return[];
    if(cmd==='profiles_list')return[{id:'default',name:'默认方案',enabled:true,rootIds:[],monitorEnabled:false,intervalSeconds:60}];
    if(cmd==='scan_latest'||cmd==='drop_pending')return null;if(cmd==='retention_hold'||cmd==='retention_discard')return;
-   if(cmd==='app_info')return{version:'1.12.0',buildTimestamp:'1796371200',executable:'FileFlow.exe',dataDirectory:'data'};
+   if(cmd==='app_info')return{version:'1.0.0',buildTimestamp:'1796371200',executable:'FileFlow.exe',dataDirectory:'data'};
    if(cmd==='shell_status')return{installed:false,needsUpdate:false};if(cmd==='pending_summary')return{discovered:0,ready:0,expired:0};
    if(cmd==='maintenance_overview')return{databaseBytes:100000,databaseWalBytes:4096,schemaVersion:10,historyBatches:10,pendingPreviews:2,scanSnapshots:20,profiles:1,rules:1,profileBackups:0,monitors:0,backups:[],backupIssues:0,backupListLimited:false};
    if(cmd==='retention_inventory')return inventory();
