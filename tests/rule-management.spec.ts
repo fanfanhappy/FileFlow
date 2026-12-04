@@ -111,7 +111,16 @@ test('optional naming variables stay compact and persist through save without re
  const variables=advanced.getByRole('textbox');
  await expect(variables).toBeVisible();
  const bounds=await variables.boundingBox();expect(bounds!.height).toBeLessThan(120);
+ await variables.fill('没有等号的变量');
+ await editor.getByLabel('规则名称',{exact:true}).click();
+ await editor.getByRole('combobox',{name:'处理动作',exact:true}).selectOption('recycle');
+ await expect(advanced).toHaveCount(1);
+ await editor.getByRole('button',{name:'验证并保存',exact:true}).click();
+ await expect(editor.getByRole('alert')).toContainText('自定义变量格式');
  await variables.fill('项目=客户甲\n批次=冬季');
+ await editor.getByLabel('规则名称',{exact:true}).click();
+ await editor.getByRole('combobox',{name:'处理动作',exact:true}).selectOption('move');
+ await advanced.locator(':scope > summary').click();
  await editor.getByLabel('规则名称',{exact:true}).click();
  await editor.getByRole('button',{name:'验证并保存',exact:true}).click();
  await expect(editor).not.toBeVisible();
