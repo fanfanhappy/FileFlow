@@ -1,0 +1,90 @@
+import {test,expect} from '@playwright/test';
+
+test.use({timezoneId:'Asia/Hong_Kong'});
+test.beforeEach(async({page})=>{
+ await page.addInitScript(()=>{
+  const now=Math.floor(Date.now()/1000);
+  const roots=[{id:'r',name:'下载资料',path:'D:\\FileFlow_Test\\项目资料与下载文件\\输入',access:'readWrite'},{id:'backup',name:'办公归档',path:'E:\\工作文档\\2026年度\\客户项目与归档备份',access:'readOnly'}];
+  const profiles=[{id:'default',name:'办公资料分类归档',enabled:true,rootIds:['r'],monitorEnabled:false,intervalSeconds:60}];
+  const rules=[['PDF合同归档','pdf'],['图片分类','jpg'],['压缩包整理','zip']].map(([name,value],i)=>({id:'rule-'+i,name,enabled:true,priority:100-i,condition:{type:'extension',value},action:'copy',profileId:'default',sourceRootIds:[],targetRootId:'backup',targetFolder:'归档/2026',renameTemplate:'{name}',conflict:'skip',preserveStructure:false,actions:[],variables:{}}));
+  const file={path:'项目甲/合同_年度采购协议_客户确认终稿.pdf',parent:'项目甲',name:'合同_年度采购协议_客户确认终稿.pdf',extension:'pdf',directory:false,size:524288,files:1,modified:now,readonly:false,category:'文档',categories:{文档:524288}};
+  const folder={...file,path:'项目甲',parent:'',name:'项目甲',directory:true};
+  const scan={id:'scan',rootId:'r',entries:[{...folder,path:'',name:roots[0].name,size:525312,files:2,categories:{文档:525312}},folder,file,{...file,path:'说明.txt',parent:'',name:'说明.txt',size:1024,categories:{文档:1024}}],timestamp:now-600,warnings:[],skipped:0,cancelled:false};
+  const batch=(id:string,status='preview',expired=false)=>({id,rootId:'r',profileId:'default',profileName:profiles[0].name,scanId:'scan',token:'test-only',status,createdAt:now-1200,expiresAt:expired?0:now+900});
+  const operations=[
+   {id:'o1',source:file.path,target:'文档归档/2026/项目甲/'+file.name,action:'copy',state:'ready',reasons:[]},
+   {id:'o2',source:'报表/项目预算_修订版.xlsx',target:'财务归档/项目预算_修订版.xlsx',action:'move',state:'conflict',reasons:['目标文件已存在；当前策略为跳过，原文件保留。']},
+   {id:'o3',source:'资料/只读授权目录下的合同.pdf',target:'合同归档/合同.pdf',action:'rename',state:'blocked',reasons:['目标目录只有只读权限，请先检查授权目录。']},
+   {id:'o4',source:'使用说明.txt',target:'',action:'ignore',state:'unmatched',reasons:['没有匹配规则，不执行文件操作。']}
+  ].map(o=>({...o,sourceRootId:'r',targetRootId:'backup',targetRootName:roots[1].name,rule:rules[0].name,matchedRules:[rules[0].name],size:file.size}));
+  const preview={batch:batch('fresh'),rows:operations,counts:{ready:1,conflict:1,blocked:1,unmatched:1},offset:0,total:4};
+  const history=[{batch:batch('h1','completed'),counts:{done:12,failed:0}},{batch:batch('h2','completed'),counts:{done:3,failed:2}},{batch:batch('h3','paused'),counts:{done:1,ready:4}},{batch:batch('h4','interrupted'),counts:{done:2,failed:1}}];
+  const duplicates={id:'dups',rootId:'r',createdAt:now-900,cancelled:false,groups:[{hash:'a'.repeat(64),size:524288,files:[{path:'项目甲/'+file.name},{path:'旧备份/项目甲/'+file.name},{path:'重复下载/'+file.name}]}],total:1,offset:0,reclaimableBytes:1048576,warnings:['临时下载.part：暂未纳入检测'],filesHashed:4,bytesHashed:1572864,nameGroupCount:1,nameGroups:[{name:'Report.pdf',files:[{path:'客户甲/Report.pdf',size:100},{path:'客户乙/Report.pdf',size:120}]}]};
+  Object.assign(window,{workspaceCalls:[]});
+  Object.defineProperty(window,'isTauri',{value:true});
+  Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   (window as any).workspaceCalls.push({cmd,args});
+   if(cmd==='root_list')return roots;if(cmd==='profiles_list')return profiles;if(cmd==='rules_list')return rules;
+   if(cmd==='scan_latest'||cmd==='scan_start')return scan;
+   if(cmd==='queue_list')return[{id:'task',rootId:'r',rootName:roots[0].name,profileId:'default',profileName:profiles[0].name,createdAt:now-60,state:'pending'}];
+   if(cmd==='preview_list')return[{batch:batch('fresh'),counts:{ready:3}},{batch:batch('expired','preview',true),counts:{ready:0}}];
+   if(cmd==='monitor_status')return[{rootId:'r',profileId:'default',checkedAt:now-10,error:null}];
+   if(cmd==='preview_create'||cmd==='preview_resume'||cmd==='preview_regenerate'||cmd==='queue_preview')return preview;
+   if(cmd==='history_list')return history;if(cmd==='exception_list')return history.slice(1);
+   if(cmd==='preview_page')return{...preview,batch:history.find(h=>h.batch.id===args.id)?.batch||preview.batch,counts:{done:1,failed:1,ready:2},rows:operations.map((o,i)=>({...o,state:i===0?'done':i===1?'failed':o.state}))};
+   if(cmd==='duplicates_latest'||cmd==='duplicates_start'||cmd==='duplicates_page')return duplicates;
+   if(cmd==='app_info')return{version:'1.8.3',buildTimestamp:String(now),executable:'D:\\AI_Work\\FileFlow\\FileFlow.exe',dataDirectory:'C:\\Users\\测试用户\\AppData\\Roaming\\app.fileflow.desktop',upgradeMode:'关闭旧窗口后启动新版，保留独立的数据目录。'};
+   if(cmd==='shell_status')return{installed:true,needsUpdate:false,command:null};
+   if(cmd==='folder_monitor_list')return[{id:'m',rootId:'r',profileId:'default',state:'running',intervalSeconds:30,stableSeconds:15,recursive:true,excluded:[],automatic:false}];
+   if(cmd==='folder_monitor_runs')return[{id:'run',monitorId:'m',createdAt:now,status:'preview',message:'已生成待确认预览',stableFiles:3,batchId:'fresh',rootName:roots[0].name,profileName:profiles[0].name}];
+   if(cmd==='profile_backups')return[{id:'b',name:'办公资料归档备份',createdAt:now-86400}];
+   if(cmd==='profile_templates')return[{id:'office',name:'办公文件整理',description:'Word、Excel、PDF分类归档'}];
+   throw Error('Presentation fixture forbids '+cmd);
+  }}});
+ });
+ await page.goto('/');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');
+});
+
+const modules=[
+ ['scanner','文件扫描 分析目录与存储空间'],['rules','规则管理 自定义文件整理规则'],
+ ['organizer','文件整理 检查整理前后的变化'],['monitor','文件夹监控 稳定检测与自动整理'],
+ ['tasks',/^待确认任务/],['duplicates','重复文件 内容校验与安全隔离'],
+ ['exceptions','异常中心 冲突、失败与暂停任务'],['history','历史记录 扫描记录与操作日志'],['settings','设置与授权目录']
+] as const;
+
+test('all modules present bounded layouts and reserve scan controls for the scanner',async({page})=>{
+ for(const [size,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){
+  await page.setViewportSize({width,height});
+  for(const [id,name] of modules){
+   await page.getByRole('button',{name,exact:typeof name==='string'}).click();
+   if(id==='organizer')await page.getByRole('button',{name:'生成预览',exact:true}).click();
+   if(id==='scanner'){await expect(page.locator('.summary')).toBeVisible();await expect(page.locator('.toolbar')).toBeVisible();}
+   else{await expect(page.locator('.summary')).toHaveCount(0);await expect(page.locator('.toolbar')).toHaveCount(0);}
+   const workspace=page.locator('.workflow-page:not([hidden]) > .workflow-body');
+   if(await workspace.count())expect(await workspace.evaluate(el=>el.scrollWidth<=el.clientWidth),id+' horizontal layout').toBe(true);
+   await page.screenshot({path:`work/workspaces/${id}-${size}.png`,fullPage:true});
+  }
+ }
+ const writes=await page.evaluate(()=>(window as any).workspaceCalls.filter((c:any)=>['plan_execute','batch_undo','plan_resume','root_permissions','shell_install','shell_remove'].includes(c.cmd)));
+ expect(writes).toEqual([]);
+});
+
+test('history details, rule editor and profile manager fit compact dialogs with separate confirmations',async({page})=>{
+ await page.setViewportSize({width:1000,height:650});
+ await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();
+ await page.getByRole('button',{name:'查看详情',exact:true}).first().click();
+ const details=page.getByRole('dialog',{name:'操作批次详情',exact:true});
+ await expect(details.getByRole('button',{name:'撤销本批次…',exact:true})).toBeVisible();
+ await expect(details.getByText('原位置',{exact:true}).first()).toBeVisible();
+ await page.screenshot({path:'work/workspaces/history-detail-compact.png',fullPage:true});
+ await details.getByRole('button',{name:'关闭',exact:true}).click();
+ await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();
+ await page.locator('.compact-rule-card').first().getByRole('button',{name:/^编辑规则/}).click();
+ const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await expect(editor.getByRole('button',{name:'验证并保存',exact:true})).toBeVisible();
+ await page.screenshot({path:'work/workspaces/rule-editor-compact.png',fullPage:true});
+ await editor.getByRole('button',{name:'关闭编辑',exact:true}).click();
+ await page.getByRole('button',{name:'管理方案',exact:true}).click();
+ const profiles=page.getByRole('dialog',{name:'管理规则方案',exact:true});
+ await expect(profiles.getByRole('button',{name:'保存方案',exact:true})).toBeVisible();
+ await page.screenshot({path:'work/workspaces/profiles-compact.png',fullPage:true});
+});

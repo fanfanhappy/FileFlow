@@ -61,6 +61,8 @@ test('multiple monitor states and long paths fit wide and compact desktop layout
  await expect(cards.locator('.monitor-path').first()).toHaveText('D:\\AI_Work\\FileFlow_Test\\下载资料与待整理文件\\输入');
  await expect(cards.locator('.monitor-path').nth(2)).toHaveText('\\\\家庭存储\\共享照片\\2026');
  await page.setViewportSize({width:1440,height:1000});
+ const cardBounds=await cards.locator('.monitor-card').evaluateAll(elements=>elements.map(el=>el.getBoundingClientRect().top));
+ expect(new Set(cardBounds).size).toBe(1);
  await page.screenshot({path:'work/monitor-layout-wide.png',fullPage:true});
  await page.setViewportSize({width:1000,height:650});
  await expect.poll(()=>page.locator('.monitor-workspace').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);

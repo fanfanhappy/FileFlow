@@ -8,7 +8,7 @@
 .monitor-section-heading h3,.monitor-records-header h3{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#34495d;margin:0}
 .monitor-section-heading h3>span,.monitor-records-header h3>span{font-size:10px;font-weight:500;color:#697d91;background:#e7edf3;padding:1px 6px;border-radius:3px;line-height:1.7}
 .monitor-section-heading>p{display:flex;gap:9px;font-size:11px;color:#768697;margin:0}
-.folder-monitor-page .monitor-cards{grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;margin:0 0 18px}
+.folder-monitor-page .monitor-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;margin:0 0 18px}
 .folder-monitor-page .monitor-card{padding:0;background:#fff;border:1px solid #ccd8e3;border-top:3px solid #529878;border-radius:5px;box-shadow:0 2px 5px #243e5910;overflow:hidden;min-width:0}
 .folder-monitor-page .monitor-card.paused{border-top-color:#c3943c}
 .folder-monitor-page .monitor-card.stopped{border-top-color:#99a6b3}

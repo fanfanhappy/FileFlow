@@ -70,7 +70,8 @@ test('write access requires confirmation; compound rule and monitored profile sa
  await expect(permissions.getByRole('button',{name:'确认变更'})).toBeDisabled();
  expect(await page.evaluate(()=>(window as any).grants)).toBe(0);
  await permissions.getByRole('checkbox').check();await permissions.getByRole('button',{name:'确认变更'}).click();
- await expect(page.getByText('读取与写入：手动操作须确认，自动监控另行授权')).toBeVisible();
+ await expect(page.getByText('读写授权',{exact:true})).toBeVisible();
+ await expect(page.getByText('手动操作仍须确认，自动监控另行授权',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'规则管理'}).click();await page.getByRole('button',{name:'管理方案'}).click();
  const scheme=page.getByRole('dialog',{name:'管理规则方案',exact:true});
  await scheme.getByRole('button',{name:'＋ 新建方案'}).click();await scheme.getByLabel('方案名称',{exact:true}).fill('发票方案');
