@@ -1,3 +1,4 @@
+import {Select} from './Select';
 import {useEffect,useState} from 'react';
 import {Folder,History,ShieldCheck,Settings2,Pause,Play,Square,Trash2,Eye,Zap,ChevronRight,Info,Clock3,RefreshCw,Plus,Archive} from 'lucide-react';
 import {useRecordLease} from './RecordLease';
@@ -106,7 +107,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,onPick,o
  <Modal open={!!selectedHistory} title="目录运行记录" layout="workspace" description="按目录独立查看检查结果、预览及执行记录" className="folder-monitor-records-dialog folder-monitor-page" busy={busy} onClose={()=>setSelectedHistory(null)} actions={<>{selectedHistory?.archived&&<button disabled={busy} onClick={()=>{setSelectedHistory(null);setArchiveOpen(true);}}>返回已移除监控</button>}<button disabled={busy||historyLoading} onClick={()=>setHistoryRevision(v=>v+1)}>刷新记录</button><button disabled={busy} onClick={()=>setSelectedHistory(null)}>关闭</button></>}>
   {selectedHistory&&<><div className="monitor-history-context"><Folder size={20}/><div><strong>{selectedHistory.name}</strong><p>{selectedHistory.path||'原目录路径未记录'}</p><small>{selectedHistory.archived?'最后方案':'当前方案'}：{selectedHistory.profileName}</small></div>{selectedHistory.archived||!items.some(m=>m.id===selectedHistory.id)?<StatusBadge status="archived"/>:<StatusBadge status={items.find(m=>m.id===selectedHistory.id)?.state||'stopped'}/>}</div>
    <section className="monitor-records" aria-label="该目录的运行记录">
-    <div className="monitor-records-header"><div><h3><History size={17}/>运行记录 <span>{runTotal}</span></h3><p>按目录检索全部记录 · 每页50条 · 执行与撤销见历史记录</p></div><label className="monitor-record-filter">显示<select aria-label="筛选运行记录" value={runFilter} onChange={e=>{setRunFilter(e.target.value as RunFilter);setRunOffset(0);}}>{filters.map(f=><option key={f.value} value={f.value}>{f.label}（{countFor(f.value)}）</option>)}</select></label></div>
+    <div className="monitor-records-header"><div><h3><History size={17}/>运行记录 <span>{runTotal}</span></h3><p>按目录检索全部记录 · 每页50条 · 执行与撤销见历史记录</p></div><label className="monitor-record-filter">显示<Select aria-label="筛选运行记录" value={runFilter} onChange={e=>{setRunFilter(e.target.value as RunFilter);setRunOffset(0);}}>{filters.map(f=><option key={f.value} value={f.value}>{f.label}（{countFor(f.value)}）</option>)}</Select></label></div>
     {historyError&&<div className="error" role="alert">{historyError}</div>}
     {historyLoading&&<div className="monitor-record-loading" role="status">正在读取此目录的记录…</div>}
     <div className="monitor-record-table-wrap"><table className="monitor-record-table"><colgroup><col className="run-time-col"/><col className="run-state-col"/><col className="run-count-col"/><col/><col className="run-action-col"/></colgroup><thead><tr><th>检查时间</th><th>状态</th><th>稳定文件</th><th>处理结果</th><th>操作</th></tr></thead><tbody>{visibleRuns.map(r=><tr key={r.id} data-run-id={r.id} data-tone={tone(r.status)}>
@@ -129,8 +130,8 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,onPick,o
  <Modal open={!!draft} title="设置文件夹监控" layout="workspace" description="先选择目录与方案，再设置扫描和处理方式" className="monitor-settings-dialog" busy={busy} onClose={()=>setDraft(null)} actions={<><button disabled={busy} onClick={()=>setDraft(null)}>取消</button><button className="primary" disabled={busy||!draft?.rootId||!draft?.profileId||(draft?.automatic&&!confirmed)} onClick={()=>void save()}>{draft?.automatic?'确认授权并保存':'保存监控'}</button></>}>
  {draft&&<>
   <section className="dialog-section"><h3><span>01</span>监控范围</h3><div className="monitor-form-grid">
-   <label>监控目录<select value={draft.rootId} disabled={busy} onChange={e=>{setDraft({...draft,rootId:e.target.value});setConfirmed(false);}}>{roots.map(r=><option key={r.id} value={r.id}>{r.path}</option>)}</select></label>
-   <label>绑定方案<select value={draft.profileId} disabled={busy} onChange={e=>{setDraft({...draft,profileId:e.target.value});setConfirmed(false);}}>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}{p.enabled===false?'（已停用）':''}</option>)}</select></label>
+   <label>监控目录<Select value={draft.rootId} disabled={busy} onChange={e=>{setDraft({...draft,rootId:e.target.value});setConfirmed(false);}}>{roots.map(r=><option key={r.id} value={r.id}>{r.path}</option>)}</Select></label>
+   <label>绑定方案<Select value={draft.profileId} disabled={busy} onChange={e=>{setDraft({...draft,profileId:e.target.value});setConfirmed(false);}}>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}{p.enabled===false?'（已停用）':''}</option>)}</Select></label>
   </div></section>
   <section className="dialog-section"><h3><span>02</span>扫描与稳定性</h3><div className="monitor-form-grid">
    <label>定期扫描间隔（秒）<input type="number" min="5" max="86400" value={draft.intervalSeconds} onChange={e=>{setDraft({...draft,intervalSeconds:Number(e.target.value)});setConfirmed(false);}}/></label>

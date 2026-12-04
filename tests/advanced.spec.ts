@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {installSettingsFixture} from './settings-fixture';
+import {openPickerMetrics} from '../tools/select_geometry.mjs';
 test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 test('visual advanced condition and tester show unmatched reasons without executing',async({page})=>{
  await page.addInitScript(()=>{Object.defineProperty(window,'isTauri',{value:true});Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
@@ -11,7 +12,8 @@ test('visual advanced condition and tester show unmatched reasons without execut
  await page.goto('/');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');await page.getByRole('button',{name:'规则管理'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByRole('combobox',{name:'文件属性',exact:true}).selectOption('createdPeriod');await editor.getByRole('combobox',{name:'选项',exact:true}).selectOption('month');
  await editor.getByRole('button',{name:'试算当前扫描目录',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('invoice.pdf');await expect(editor.locator('.rule-test-report')).toContainText('不执行');await editor.getByText('查看条件判断',{exact:true}).click();await expect(editor.locator('.test-fail')).toContainText('不满足');
- await editor.getByRole('combobox',{name:'测试结果筛选',exact:true}).selectOption('unmatched');await expect(editor.locator('.rule-test-report')).toContainText('创建时间不在区间');
+ const filter=editor.getByRole('combobox',{name:'测试结果筛选',exact:true});await filter.click();expect((await openPickerMetrics(page)).rect.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);await page.keyboard.press('Escape');
+ await filter.selectOption('unmatched');await expect(editor.locator('.rule-test-report')).toContainText('创建时间不在区间');
 });
 
 test('long rule test results scroll inside the report while filters, paging and save stay visible',async({page})=>{

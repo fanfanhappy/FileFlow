@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {openPickerMetrics} from '../tools/select_geometry.mjs';
 import {settingsFixture,installEntryFixture} from './settings-fixture';
 test.use({timezoneId:'Asia/Hong_Kong'});
 test.beforeEach(async({page})=>{
@@ -77,6 +78,7 @@ test('maintenance backup, safe restore, draft defaults and area statistics are s
  await page.getByRole('button',{name:'检查并恢复',exact:true}).click();const restore=page.getByRole('dialog',{name:'确认恢复配置副本',exact:true});await expect(restore.getByRole('button',{name:'确认恢复为新方案',exact:true})).toBeDisabled();
  await restore.getByRole('checkbox',{name:/将备份中的全局默认值/}).check();await restore.getByRole('checkbox',{name:/我确认恢复为停用的新方案/}).check();await restore.getByRole('button',{name:'确认恢复为新方案',exact:true}).click();await expect(restore).not.toBeVisible();
  expect((await page.evaluate(()=>(window as any).readSavedSettings())).values.previewTtlMinutes).toBe(15);await expect(page.locator('.settings-savebar')).toBeVisible();await page.getByRole('button',{name:'保存设置',exact:true}).click();expect((await page.evaluate(()=>(window as any).readSavedSettings())).values.previewTtlMinutes).toBe(20);
+ const areaRoot=page.getByRole('combobox',{name:'维护统计授权目录',exact:true});await areaRoot.click();expect((await openPickerMetrics(page)).rect.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);await page.keyboard.press('Escape');
  await page.getByRole('button',{name:'统计此目录空间',exact:true}).click();await expect(page.getByText('10 KB',{exact:true})).toBeVisible();await expect(page.getByRole('button',{name:/清空|永久删除/})).toHaveCount(0);
  await page.getByRole('button',{name:'导出脱敏诊断',exact:true}).click();const calls=await page.evaluate(()=>(window as any).settingsCalls);expect(calls.some((c:any)=>['plan_execute','batch_undo','root_permissions','authorization_change'].includes(c.cmd))).toBe(false);
 });

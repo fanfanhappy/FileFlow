@@ -112,7 +112,9 @@
 .rule-dialog .rule-editor-scope{padding:10px 16px}
 .rule-dialog .condition-node{background:#f8fafd;border-color:#e0e7f0;padding:10px;margin:0}
 .rule-dialog .condition-children{margin-top:10px}
-.rule-dialog .condition-child{margin-bottom:10px}
+.rule-dialog .condition-child{margin-bottom:10px;padding-right:0}
+.rule-dialog .condition-child>.condition-node{padding-inline:8px 0;border-width:0 0 0 1px;border-radius:0;background:transparent}
+.rule-dialog .condition-child>.condition-node>label:first-child{padding-right:24px}
 .rule-dialog .rule-editor-test{flex-shrink:0;border:1px solid #d9e3ed;border-radius:5px;background:#fff;padding:13px 16px;margin-top:14px}
 .rule-editor-test-head{display:flex;align-items:center;gap:14px;justify-content:space-between;flex-wrap:wrap}
 .rule-editor-test-head strong{display:block;font-size:12px;color:#4a6785}

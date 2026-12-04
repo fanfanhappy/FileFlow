@@ -1,0 +1,37 @@
+/* Keep single-choice menus inside the WebView, including modal dialogs.
+   Older runtimes retain the functional native select; no JS/ARIA replacement. */
+@supports (appearance:base-select) and selector(::picker(select)) {
+ select:not([multiple]):where(:not([size]),[size="1"]),
+ select:not([multiple]):where(:not([size]),[size="1"])::picker(select){appearance:base-select}
+ select:not([multiple]):where(:not([size]),[size="1"]){
+  min-inline-size:0;max-inline-size:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;align-items:center;gap:8px;cursor:pointer;
+ }
+ select.ff-select>button.ff-select-button{all:unset;display:flex;flex:1;min-inline-size:0;max-inline-size:100%;font:inherit;color:inherit}
+ select.ff-select selectedcontent{display:block;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ select::picker-icon{color:#758aa2;flex-shrink:0;font-size:11px}
+ select:open{border-color:#7ea7db;outline:2px solid #7ea7db55;outline-offset:0}
+ select:disabled{cursor:default}
+ select:not([multiple]):where(:not([size]),[size="1"])::picker(select){
+  box-sizing:border-box;position-area:block-end span-inline-end;
+  position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;
+  /* At most half the viewport leaves room to flip even at its midpoint. */
+  max-block-size:min(300px,calc((100dvh - 64px)/2));
+  inline-size:anchor-size(width);min-inline-size:0;max-inline-size:calc(100dvw - 16px);
+  margin:4px 0;padding:4px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  border:1px solid #cbd8e7;border-radius:5px;background:#fff;color:#3d5771;
+  box-shadow:0 5px 18px #263e5926;font:inherit;line-height:1.5;white-space:normal;
+ }
+ select:not([multiple]):where(:not([size]),[size="1"]) option{
+  min-inline-size:0;min-block-size:30px;padding:6px 8px;gap:8px;border-radius:3px;
+  white-space:normal;overflow-wrap:anywhere;line-height:1.5;
+ }
+ select option::checkmark{flex-shrink:0;color:#477dd0}
+ select option:checked{background:#eaf1fc;color:#2c62a9;font-weight:600}
+ select option:where(:hover,:focus-visible){background:#f0f5fc;outline:2px solid #86abdc;outline-offset:-2px}
+ select option:disabled{color:#9da8b5;background:transparent;outline:none}
+ @media(forced-colors:active){
+  select::picker(select){border-color:ButtonText}
+  select option:checked{background:Highlight;color:HighlightText}
+  select option::checkmark{color:HighlightText}
+ }
+}

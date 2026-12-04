@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
+import {openPickerMetrics} from '../tools/select_geometry.mjs';
 import {settingsFixture,entryFixture} from './settings-fixture';
 async function mount(page:Page,surface=false){
  await page.addInitScript(({settings,entry,surface})=>{
@@ -61,6 +62,7 @@ test('four bookmarks have distinct schemes and colours, enforce the limit and ke
  await expect(page.locator('.bookmark-config')).toHaveCount(4);await expect(page.getByRole('button',{name:'添加书签',exact:true})).toBeDisabled();
  expect(await page.locator('.bookmark-config').evaluateAll(els=>new Set(els.map(el=>el.className)).size)).toBe(4);
  await page.getByRole('button',{name:'配置书签 2',exact:true}).click();expect(await page.getByRole('combobox',{name:'书签 2 绑定方案',exact:true}).locator('option').count()).toBe(1);
+ for(const select of await page.locator('.bookmark-config-form select:enabled').all()){await select.click();const {rect}=await openPickerMetrics(page);expect(rect.top).toBeGreaterThanOrEqual(0);expect(rect.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);await page.keyboard.press('Escape');}
  await page.getByRole('textbox',{name:'书签简称'}).fill('办公');await page.getByRole('button',{name:'配置书签 1',exact:true}).click();await expect(page.getByText('请先保存当前书签，或放弃本次修改后再切换。',{exact:true})).toBeVisible();await page.evaluate(()=>(window as any).emitEntry('fileflow:dropzone-changed',null));await expect(page.getByRole('textbox',{name:'书签简称'})).toHaveValue('办公');await page.getByRole('combobox',{name:'书签停靠边'}).selectOption('left');await page.getByRole('radio',{name:'紫色',exact:true}).check();await page.getByRole('button',{name:'保存书签',exact:true}).click();
  await expect(page.locator('.bookmark-config-form')).toHaveCount(0);
  for(const [name,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){await page.setViewportSize({width,height});await page.locator('#setting-dropzone').scrollIntoViewIfNeeded();expect(await page.locator('.settings-controller').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await page.screenshot({path:`work/bookmarks/settings-${name}.png`,fullPage:true});}

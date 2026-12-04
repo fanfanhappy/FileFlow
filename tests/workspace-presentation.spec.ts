@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {installSettingsFixture} from './settings-fixture';
+import {openPickerMetrics} from '../tools/select_geometry.mjs';
 test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 
 test.use({timezoneId:'Asia/Hong_Kong'});
@@ -74,6 +75,41 @@ const modules=[
  ['tasks',/^待处理/],['duplicates','重复文件 内容校验与安全隔离'],
  ['exceptions','异常中心 冲突、失败与暂停任务'],['history','历史记录 扫描记录与操作日志'],['settings','设置与授权目录']
 ] as const;
+
+test('module filters, authorization tools, monitor records and input proposals open bounded menus above their scroll containers',async({page})=>{
+ test.setTimeout(60000);
+ async function inspect(scope:any){
+  const selects=scope.locator('select:visible:enabled');await expect(selects.first()).toBeVisible();
+  for(const select of await selects.all()){
+   await select.click();const {rect,scrollWidth,clientWidth}=await openPickerMetrics(page),viewport=page.viewportSize()!;
+   expect(rect.top).toBeGreaterThanOrEqual(0);expect(rect.left).toBeGreaterThanOrEqual(0);
+   expect(rect.bottom).toBeLessThanOrEqual(viewport.height);expect(rect.right).toBeLessThanOrEqual(viewport.width);
+   expect(scrollWidth).toBeLessThanOrEqual(clientWidth+1);await page.keyboard.press('Escape');
+  }
+ }
+ for(const [width,height] of [[1440,1000],[1000,650]]){
+  await page.setViewportSize({width,height});
+  for(const [id,name] of modules.filter(([id])=>['rules','organizer','exceptions','history'].includes(id))){
+   await page.getByRole('button',{name,exact:true}).click();
+   if(id==='organizer')await page.getByRole('button',{name:'生成预览',exact:true}).click();
+   if(id==='history'||id==='exceptions')await page.locator('.history-page:visible .history-filters summary').click();
+   await inspect(page.locator(id==='rules'?'.rules:visible':'.workflow-page:visible'));
+  }
+  await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();
+  await page.getByRole('button',{name:'查看下载资料的运行记录',exact:true}).click();
+  let dialog=page.getByRole('dialog',{name:'目录运行记录',exact:true});await inspect(dialog);await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
+  await page.locator('.auth-advanced-filters>summary').click();await inspect(page.locator('.settings-page'));
+  await page.getByRole('button',{name:'授权日志',exact:true}).click();dialog=page.getByRole('dialog',{name:'目录授权日志',exact:true});
+  await inspect(dialog);await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  for(const group of ['常规与启动','扫描与预览','执行与安全']){await page.getByRole('button',{name:'设置分组：'+group,exact:true}).click();await inspect(page.locator('.settings-page'));}
+  await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
+  dialog=page.getByRole('dialog',{name:'编辑规则',exact:true});await dialog.getByRole('checkbox',{name:'使用多个动作，按顺序处理',exact:true}).check();await inspect(dialog);
+  await dialog.getByRole('button',{name:'关闭编辑',exact:true}).click();
+  await page.evaluate(()=>{(window as any).dialogDrop=true;});dialog=page.getByRole('dialog',{name:'选择整理方案',exact:true});
+  await inspect(dialog);await dialog.getByRole('button',{name:'取消',exact:true}).click();
+ }
+});
 
 test('all modules present bounded layouts and reserve scan controls for the scanner',async({page})=>{
  for(const [size,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){

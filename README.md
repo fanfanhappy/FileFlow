@@ -113,7 +113,7 @@ flowchart LR
 | 项目 | 要求或说明 |
 | --- | --- |
 | 操作系统 | Windows 10／11，x64 |
-| 运行依赖 | Microsoft Edge WebView2 Runtime |
+| 运行依赖 | Microsoft Edge WebView2 Runtime（建议保持最新） |
 | 安装方式 | ZIP 解压运行，无需部署开发环境 |
 | 界面语言 | 简体中文 |
 | 数据位置 | 当前 Windows 用户的应用数据目录，可在设置中查看 |
