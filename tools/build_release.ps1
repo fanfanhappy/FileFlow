@@ -23,6 +23,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectPath 'RELEASE_NOTES.md') -Destination (Join-Path $releasePath 'RELEASE_NOTES.md') -Force
     $guideDirectory=Join-Path $releasePath 'docs'
     New-Item -ItemType Directory -Path $guideDirectory -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.12.0-界面减负与记录维护.md') -Destination $guideDirectory -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.11.0-侧边投递书签.md') -Destination $guideDirectory -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.10.0-快速投递与系统入口.md') -Destination $guideDirectory -Force
     & (Join-Path $PSScriptRoot 'build_modern_menu.ps1') -OutputDirectory $releasePath -SkipBuild:$SkipBuild -CertificateThumbprint $CertificateThumbprint
