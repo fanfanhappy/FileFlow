@@ -330,16 +330,38 @@ pub fn operation_cancel(s: tauri::State<State>) {
     s.cancel.store(true, Ordering::SeqCst);
 }
 #[tauri::command]
-pub async fn history_list(app: tauri::AppHandle) -> Result<Vec<organizer::History>, String> {
-    tauri::async_runtime::spawn_blocking(move || organizer::history(&open_db(&app)?))
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn history_list(
+    query: Option<fileflow::history_query::Query>,
+    app: tauri::AppHandle,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = open_db(&app)?;
+        if let Some(q) = query {
+            serde_json::to_value(fileflow::history_query::page(&c, &q, false)?)
+                .map_err(|e| e.to_string())
+        } else {
+            serde_json::to_value(organizer::history(&c)?).map_err(|e| e.to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub async fn preview_list(app: tauri::AppHandle) -> Result<Vec<organizer::History>, String> {
-    tauri::async_runtime::spawn_blocking(move || organizer::pending_previews(&open_db(&app)?))
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn preview_list(
+    query: Option<fileflow::history_query::Query>,
+    app: tauri::AppHandle,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = open_db(&app)?;
+        if let Some(q) = query {
+            serde_json::to_value(fileflow::history_query::previews(&c, &q)?)
+                .map_err(|e| e.to_string())
+        } else {
+            serde_json::to_value(organizer::pending_previews(&c)?).map_err(|e| e.to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn preview_resume(id: String, app: tauri::AppHandle) -> Result<organizer::Page, String> {
@@ -523,16 +545,18 @@ pub async fn batch_retry(id: String, app: tauri::AppHandle) -> Result<organizer:
 }
 
 #[tauri::command]
-pub fn exception_list(s: tauri::State<State>) -> Result<Vec<organizer::History>, String> {
+pub fn exception_list(
+    query: Option<fileflow::history_query::Query>,
+    s: tauri::State<State>,
+) -> Result<serde_json::Value, String> {
     let c = s.db.lock().map_err(|e| e.to_string())?;
-    let mut rows = organizer::history(&c)?;
-    rows.extend(organizer::pending_previews(&c)?);
-    rows.retain(|r| {
-        ["paused", "cancelled", "interrupted", "partialUndo"].contains(&r.batch.status.as_str())
-            || ["failed", "blocked", "conflict", "copied"]
-                .iter()
-                .any(|k| r.counts.get(*k).copied().unwrap_or(0) > 0)
-    });
-    rows.sort_by_key(|r| std::cmp::Reverse(r.batch.created_at));
-    Ok(rows)
+    let legacy = query.is_none();
+    let q = query.unwrap_or_default();
+    let page = fileflow::history_query::page(&c, &q, true)?;
+    (if legacy {
+        serde_json::to_value(page.items)
+    } else {
+        serde_json::to_value(page)
+    })
+    .map_err(|e| e.to_string())
 }

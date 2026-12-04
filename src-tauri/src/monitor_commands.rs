@@ -9,17 +9,25 @@ pub fn folder_monitor_list(s: tauri::State<State>) -> Result<Vec<fm::Monitor>, S
 #[tauri::command]
 pub fn folder_monitor_runs(
     monitor_id: Option<String>,
+    query: Option<fileflow::run_query::Query>,
     s: tauri::State<State>,
-) -> Result<Vec<fm::Run>, String> {
+) -> Result<serde_json::Value, String> {
     let c = s.db.lock().map_err(|e| e.to_string())?;
-    match monitor_id {
-        Some(id) => fm::runs_for(&c, &id),
-        None => fm::runs(&c),
-    }
+    let value = if let (Some(id), Some(q)) = (&monitor_id, query) {
+        serde_json::to_value(fileflow::run_query::page(&c, id, &q)?)
+    } else {
+        serde_json::to_value(match monitor_id {
+            Some(id) => fm::runs_for(&c, &id)?,
+            None => fm::runs(&c)?,
+        })
+    };
+    value.map_err(|e| e.to_string())
 }
 #[tauri::command]
-pub fn folder_monitor_latest_runs(s: tauri::State<State>) -> Result<Vec<fm::Run>, String> {
-    fm::latest_runs(&*s.db.lock().map_err(|e| e.to_string())?)
+pub fn folder_monitor_latest_runs(
+    s: tauri::State<State>,
+) -> Result<Vec<fileflow::run_query::Latest>, String> {
+    fileflow::run_query::latest(&*s.db.lock().map_err(|e| e.to_string())?)
 }
 #[tauri::command]
 pub fn folder_monitor_archives(s: tauri::State<State>) -> Result<Vec<fm::Run>, String> {

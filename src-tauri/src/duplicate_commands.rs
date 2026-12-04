@@ -51,6 +51,7 @@ pub async fn duplicates_start(
             ],
         )
         .map_err(|e| e.to_string())?;
+        fileflow::retention::tag_scan(&tx, &scan.id, "duplicates", "full")?;
         tx.execute(
             "INSERT INTO duplicate_reports VALUES(?1,?2,?3,?4)",
             params![

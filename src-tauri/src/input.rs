@@ -209,7 +209,7 @@ pub async fn drop_accept(
                 .ok_or("根目录不存在")?;
             let scan =
                 core::scan_selected(Path::new(&root.path), root_id.clone(), &paths, &s.cancel)?;
-            store_scan(&mut c, &scan)?;
+            store_scan(&mut c, &scan, "selected")?;
             enqueue(&c, &root_id, &profile.id, &scan.id)?;
         }
         Ok(count)
@@ -217,7 +217,11 @@ pub async fn drop_accept(
     .await
     .map_err(|e| e.to_string())?
 }
-fn store_scan(c: &mut rusqlite::Connection, scan: &core::Scan) -> Result<(), String> {
+fn store_scan(
+    c: &mut rusqlite::Connection,
+    scan: &core::Scan,
+    purpose: &str,
+) -> Result<(), String> {
     c.execute(
         "INSERT INTO scans VALUES(?1,?2,?3,?4)",
         params![
@@ -228,6 +232,16 @@ fn store_scan(c: &mut rusqlite::Connection, scan: &core::Scan) -> Result<(), Str
         ],
     )
     .map_err(|e| e.to_string())?;
+    fileflow::retention::tag_scan(
+        c,
+        &scan.id,
+        purpose,
+        if purpose == "selected" {
+            &scan.id
+        } else {
+            "full"
+        },
+    )?;
     Ok(())
 }
 fn enqueue(c: &rusqlite::Connection, root: &str, profile: &str, scan: &str) -> Result<(), String> {
@@ -265,10 +279,20 @@ pub struct QueueItem {
     pub state: String,
 }
 #[tauri::command]
-pub fn queue_list(s: tauri::State<State>) -> Result<Vec<QueueItem>, String> {
+pub fn queue_list(
+    query: Option<fileflow::history_query::Query>,
+    s: tauri::State<State>,
+) -> Result<serde_json::Value, String> {
+    let legacy = query.is_none();
+    let query = query.unwrap_or_default();
+    if query.offset > 10_000_000 {
+        return Err("页码超出范围".into());
+    }
+    let limit = query.limit.unwrap_or(100).clamp(10, 200);
+    let offset = query.offset;
     let c = s.db.lock().map_err(|e| e.to_string())?;
     let profiles = organizer::profiles(&c)?;
-    let mut q=c.prepare("SELECT q.id,q.root_id,r.name,q.profile_id,q.created,q.state FROM queue q JOIN roots r ON r.id=q.root_id WHERE q.state='pending' ORDER BY q.created DESC LIMIT 100").map_err(|e|e.to_string())?;
+    let mut q=c.prepare(&format!("SELECT q.id,q.root_id,r.name,q.profile_id,q.created,q.state FROM queue q JOIN roots r ON r.id=q.root_id WHERE q.state='pending' ORDER BY q.created DESC,q.id DESC LIMIT {limit} OFFSET {offset}")).map_err(|e|e.to_string())?;
     let rows = q
         .query_map([], |r| {
             Ok(QueueItem {
@@ -282,16 +306,29 @@ pub fn queue_list(s: tauri::State<State>) -> Result<Vec<QueueItem>, String> {
             })
         })
         .map_err(|e| e.to_string())?;
-    rows.map(|r| {
-        let mut item = r.map_err(|e| e.to_string())?;
-        item.profile_name = profiles
-            .iter()
-            .find(|p| p.id == item.profile_id)
-            .map(|p| p.name.clone())
-            .unwrap_or("已删除的方案".into());
-        Ok(item)
-    })
-    .collect()
+    let items: Vec<QueueItem> = rows
+        .map(|r| {
+            let mut item = r.map_err(|e| e.to_string())?;
+            item.profile_name = profiles
+                .iter()
+                .find(|p| p.id == item.profile_id)
+                .map(|p| p.name.clone())
+                .unwrap_or("已删除的方案".into());
+            Ok(item)
+        })
+        .collect::<Result<_, String>>()?;
+    let total: u64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM queue WHERE state='pending'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if legacy {
+        serde_json::to_value(items).map_err(|e| e.to_string())
+    } else {
+        Ok(serde_json::json!({"items":items,"total":total,"offset":offset,"limit":limit}))
+    }
 }
 #[tauri::command]
 pub fn queue_dismiss(id: String, s: tauri::State<State>) -> Result<(), String> {
@@ -399,7 +436,7 @@ pub fn start_monitor(app: tauri::AppHandle) {
                         let signature = monitor_signature(&scan)?;
                         let previous:Option<String>=c.query_row("SELECT signature FROM monitor_state WHERE root_id=?1 AND profile_id=?2",params![root_id,profile.id],|r|r.get(0)).ok();
                         if previous.as_ref() != Some(&signature) {
-                            store_scan(&mut c, &scan)?;
+                            store_scan(&mut c, &scan, "legacy-monitor")?;
                             enqueue(&c, root_id, &profile.id, &scan.id)?;
                             let _ = app.emit("fileflow:queue-updated", ());
                         }

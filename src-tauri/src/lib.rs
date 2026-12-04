@@ -14,3 +14,8 @@ pub mod secure;
 pub mod settings;
 
 pub mod background;
+
+pub mod history_query;
+pub mod retention;
+
+pub mod run_query;

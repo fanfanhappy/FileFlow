@@ -30,8 +30,11 @@ pub fn init(c: &Connection) -> Result<()> {
     CREATE TABLE IF NOT EXISTS folder_observations(monitor_id TEXT NOT NULL REFERENCES folder_monitors(id) ON DELETE CASCADE,path TEXT NOT NULL,signature TEXT NOT NULL,since INTEGER NOT NULL,handled INTEGER NOT NULL,PRIMARY KEY(monitor_id,path));
     CREATE TABLE IF NOT EXISTS folder_outputs(path TEXT PRIMARY KEY,signature TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS folder_runs(id TEXT PRIMARY KEY,monitor_id TEXT NOT NULL,created INTEGER NOT NULL,payload TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS monitor_record_state(monitor_id TEXT PRIMARY KEY,signature TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS monitor_important(monitor_id TEXT PRIMARY KEY,run_id TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS folder_runs_time ON folder_runs(created DESC);
     CREATE INDEX IF NOT EXISTS folder_runs_monitor_time ON folder_runs(monitor_id,created DESC);"))?;
+    sql(c.execute_batch("INSERT OR IGNORE INTO monitor_important SELECT monitor_id,id FROM (SELECT monitor_id,id,ROW_NUMBER() OVER(PARTITION BY monitor_id ORDER BY created DESC,id DESC) AS n FROM folder_runs WHERE NOT EXISTS(SELECT 1 FROM monitor_important i WHERE i.monitor_id=folder_runs.monitor_id) AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.status') NOT IN ('observing','fallback') ELSE 0 END) WHERE n=1;INSERT OR IGNORE INTO monitor_important SELECT DISTINCT monitor_id,'' FROM folder_runs;"))?;
     // A process restart must observe a complete stability window again.
     sql(c.execute(
         "UPDATE folder_observations SET since=?1 WHERE handled=0",
@@ -163,6 +166,7 @@ pub fn delete(c: &Connection, id: &str, confirmed: bool) -> Result<()> {
         return Err("请确认移除监控配置，不会删除文件".into());
     }
     sql(c.execute("DELETE FROM folder_monitors WHERE id=?1", [id]))?;
+    sql(c.execute("DELETE FROM monitor_record_state WHERE monitor_id=?1", [id]))?;
     Ok(())
 }
 pub fn fingerprint(e: &core::Entry) -> Result<String> {
@@ -256,6 +260,12 @@ pub struct Run {
     pub id: String,
     pub monitor_id: String,
     pub created_at: u64,
+    #[serde(default)]
+    pub first_at: u64,
+    #[serde(default)]
+    pub last_at: u64,
+    #[serde(default)]
+    pub observations: u64,
     pub status: String,
     pub message: String,
     pub stable_files: usize,
@@ -275,6 +285,39 @@ pub fn record(
     count: usize,
     batch: Option<String>,
 ) -> Result<()> {
+    let now = core::now();
+    let signature = format!(
+        "{:x}",
+        Sha256::digest(json(&(m, status, message, count, &batch))?.as_bytes())
+    );
+    if status == "observing" && batch.is_none() {
+        let previous:Option<(String,String)>=sql(c.query_row("SELECT r.payload,s.signature FROM folder_runs r JOIN monitor_record_state s ON s.monitor_id=r.monitor_id WHERE r.monitor_id=?1 ORDER BY r.created DESC,r.rowid DESC LIMIT 1",[&m.id],|r|Ok((r.get(0)?,r.get(1)?))).optional())?;
+        if let Some((payload, old_signature)) = previous {
+            if signature == old_signature {
+                if let Ok(mut run) = serde_json::from_str::<Run>(&payload) {
+                    if run.status == "observing"
+                        && run.created_at <= now
+                        && now - run.created_at < 86400
+                    {
+                        run.first_at = if run.first_at == 0 {
+                            run.created_at
+                        } else {
+                            run.first_at
+                        };
+                        run.last_at = now;
+                        run.created_at = now;
+                        run.observations = run.observations.max(1).saturating_add(1);
+                        sql(c.execute(
+                            "UPDATE folder_runs SET created=?1,payload=?2 WHERE id=?3",
+                            params![now, json(&run)?, run.id],
+                        ))?;
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+    sql(c.execute("INSERT INTO monitor_record_state VALUES(?1,?2) ON CONFLICT(monitor_id) DO UPDATE SET signature=excluded.signature",params![m.id,signature]))?;
     let root = organizer::roots(c)?.into_iter().find(|r| r.id == m.root_id);
     let profile = organizer::profiles(c)?
         .into_iter()
@@ -290,7 +333,10 @@ pub fn record(
             .unwrap_or_else(|| "已删除方案".into()),
         id: uuid::Uuid::new_v4().to_string(),
         monitor_id: m.id.clone(),
-        created_at: core::now(),
+        created_at: now,
+        first_at: now,
+        last_at: now,
+        observations: 1,
         status: status.into(),
         message: message.into(),
         stable_files: count,
@@ -300,6 +346,9 @@ pub fn record(
         "INSERT INTO folder_runs VALUES(?1,?2,?3,?4)",
         params![run.id, m.id, run.created_at, json(&run)?],
     ))?;
+    if !matches!(status, "observing" | "fallback") {
+        sql(c.execute("INSERT INTO monitor_important VALUES(?1,?2) ON CONFLICT(monitor_id) DO UPDATE SET run_id=excluded.run_id",params![m.id,run.id]))?;
+    }
     Ok(())
 }
 pub fn runs(c: &Connection) -> Result<Vec<Run>> {
@@ -564,6 +613,33 @@ mod tests {
             [core::now() - 10],
         )
         .unwrap();
+    }
+    #[test]
+    fn repeated_observation_is_one_span_and_errors_and_recovery_stay_separate() {
+        let (_dir, mut c, m) = fixture();
+        save(&mut c, m.clone(), false).unwrap();
+        for _ in 0..1000 {
+            record(&c, &m, "observing", "没有新文件", 0, None).unwrap();
+        }
+        assert_eq!(runs_for(&c, &m.id).unwrap().len(), 1);
+        assert_eq!(runs_for(&c, &m.id).unwrap()[0].observations, 1000);
+        record(&c, &m, "error", "权限不足", 0, None).unwrap();
+        record(&c, &m, "completed", "恢复检查", 0, None).unwrap();
+        record(&c, &m, "observing", "没有新文件", 0, None).unwrap();
+        let latest = crate::run_query::latest(&c).unwrap();
+        assert_eq!(latest[0].important.as_ref().unwrap().message, "恢复检查");
+        let page = crate::run_query::page(
+            &c,
+            &m.id,
+            &crate::run_query::Query {
+                filter: "attention".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].status, "error");
+        assert_eq!(runs_for(&c, &m.id).unwrap().len(), 4);
     }
     #[test]
     fn directory_records_have_independent_limits_summaries_and_removed_archives() {

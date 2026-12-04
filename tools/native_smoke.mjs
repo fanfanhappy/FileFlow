@@ -277,7 +277,7 @@ try{
  await unsavedSettings.getByRole('button',{name:'留在设置',exact:true}).click();await page.getByRole('button',{name:'放弃修改',exact:true}).click();assert.equal((await invoke('settings_get')).values.startupPage,'scanner');
  await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();
  await page.getByRole('button',{name:'立即备份配置',exact:true}).click();await until(async()=>await page.getByRole('button',{name:'检查并恢复',exact:true}).count());
- const maintenanceInfo=await invoke('maintenance_overview');assert.equal(maintenanceInfo.schemaVersion,9);assert.ok(maintenanceInfo.databaseBytes>0);assert.equal(maintenanceInfo.backups.length,1);
+ const maintenanceInfo=await invoke('maintenance_overview');assert.equal(maintenanceInfo.schemaVersion,10);assert.ok(maintenanceInfo.databaseBytes>0);assert.equal(maintenanceInfo.backups.length,1);
  const configBackupId=maintenanceInfo.backups[0].id,configBackupPath=path.join(data,'configuration-backups',configBackupId+'.fileflow.json');
  const backupText=await fs.readFile(configBackupPath,'utf8');assert.ok(!backupText.includes('disposable-original-content'));const storedConfig=JSON.parse(backupText);assert.equal(storedConfig.content.settings.previewTtlMinutes,10);
  const oldProfileIds=new Set((await invoke('profiles_list')).map(p=>p.id));

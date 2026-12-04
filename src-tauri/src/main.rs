@@ -18,6 +18,7 @@ mod dropzone;
 mod duplicate_commands;
 mod entrypoints;
 mod input;
+mod lifecycle_commands;
 mod maintenance_commands;
 mod modern_menu;
 mod monitor_commands;
@@ -174,6 +175,16 @@ async fn scan_start(
                     params![scan.id, scan.root_id, payload, scan.timestamp],
                 )
                 .map_err(|e| e.to_string())?;
+            fileflow::retention::tag_scan(
+                &*s.db.lock().map_err(|e| e.to_string())?,
+                &scan.id,
+                "full",
+                if include_special {
+                    "include-special"
+                } else {
+                    "regular"
+                },
+            )?;
             Ok(scan)
         })();
         s.busy.store(false, Ordering::SeqCst);
@@ -299,7 +310,7 @@ fn initialize_database(dir: &std::path::Path) -> Result<Connection, Box<dyn std:
         [],
         |r| r.get(0),
     )?;
-    if schema < 9 && tables > 0 {
+    if schema < 10 && tables > 0 {
         let backup = dir.join(format!(
             "fileflow-before-v{}-{}.db",
             env!("CARGO_PKG_VERSION"),
@@ -338,6 +349,7 @@ fn main() {
                 pending_proposals: Mutex::new(std::collections::VecDeque::new()),
                 authorization_cache: Mutex::new(fileflow::authorization::InventoryCache::default()),
             });
+            lifecycle_commands::start(app.handle());
             desktop::start(app.handle());
             dropzone::start(app.handle());
             entrypoints::start(app.handle().clone(), launch.request);
@@ -368,6 +380,16 @@ fn main() {
                     settings_commands::settings_get,
                     settings_commands::settings_set,
                     settings_commands::settings_reset,
+                    lifecycle_commands::pending_summary,
+                    lifecycle_commands::retention_inventory,
+                    lifecycle_commands::retention_prepare,
+                    lifecycle_commands::retention_discard,
+                    lifecycle_commands::retention_execute,
+                    lifecycle_commands::retention_policy,
+                    lifecycle_commands::retention_hold,
+                    lifecycle_commands::retention_pin,
+                    lifecycle_commands::history_archive,
+                    lifecycle_commands::maintenance_compact,
                     maintenance_commands::maintenance_overview,
                     maintenance_commands::maintenance_areas,
                     maintenance_commands::maintenance_backup,
