@@ -53,7 +53,7 @@ test('directory search, filters and path actions preserve full Chinese and UNC p
  await cards.getByRole('button',{name:'打开目录：家庭照片',exact:true}).click();
  const opened=await page.evaluate(()=>(window as any).authorizationCalls.filter((c:any)=>c.cmd==='authorization_open'));expect(opened[0].args).toEqual({id:'unc'});
  await page.getByRole('textbox',{name:'搜索授权目录'}).fill('');await page.getByRole('combobox',{name:'按权限筛选目录'}).selectOption('readWrite');await expect(cards).toHaveCount(2);
- await page.getByRole('combobox',{name:'按权限筛选目录'}).selectOption('all');await page.getByRole('combobox',{name:'按绑定筛选目录'}).selectOption('monitored');await expect(cards).toHaveCount(1);await expect(cards).toContainText('下载资料');
+ await page.getByRole('combobox',{name:'按权限筛选目录'}).selectOption('all');await page.locator('.auth-advanced-filters>summary').click();await page.getByRole('combobox',{name:'按绑定筛选目录'}).selectOption('monitored');await expect(cards).toHaveCount(1);await expect(cards).toContainText('下载资料');
  await page.getByRole('combobox',{name:'按绑定筛选目录'}).selectOption('all');await page.getByRole('combobox',{name:'按可用状态筛选目录'}).selectOption('unavailable');await expect(cards).toHaveCount(1);await expect(cards).toContainText('移动硬盘');await expect(cards.getByRole('button',{name:'打开目录：移动硬盘',exact:true})).toBeDisabled();
 });
 

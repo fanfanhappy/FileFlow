@@ -1,12 +1,13 @@
 import {useEffect,useState} from 'react';
 import {Folder,History,ShieldCheck,Settings2,Pause,Play,Square,Trash2,Eye,Zap,ChevronRight,Info,Clock3,RefreshCw,Plus,Archive} from 'lucide-react';
+import {useRecordLease} from './RecordLease';
 import {Modal} from './Modal';
 import type {Call,Root,Profile,Preview} from './domain';
 import type {SettingsValues} from './settings';
 import './folder-monitor.css';
 
 type Monitor={id:string;rootId:string;profileId:string;state:string;intervalSeconds:number;stableSeconds:number;recursive:boolean;excluded:string[];automatic:boolean;approval?:string};
-type Run={id:string;monitorId:string;createdAt:number;status:string;message:string;stableFiles:number;batchId:string|null;rootName?:string;rootPath?:string;profileName?:string};
+type Run={id:string;monitorId:string;createdAt:number;status:string;message:string;stableFiles:number;batchId:string|null;rootName?:string;rootPath?:string;profileName?:string;firstAt?:number;lastAt?:number;observations?:number;important?:Run|null};
 type HistorySelection={id:string;name:string;path:string;profileName:string;archived?:boolean};
 
 type RunFilter='all'|'attention'|'pending'|'completed'|'observing';
@@ -42,17 +43,18 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,onPick,o
  const [items,setItems]=useState<Monitor[]>([]),[runs,setRuns]=useState<Run[]>([]),[draft,setDraft]=useState<Monitor|null>(null),[excluded,setExcluded]=useState(''),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[removing,setRemoving]=useState<Monitor|null>(null);
  const [selectedHistory,setSelectedHistory]=useState<HistorySelection|null>(null),[historyRows,setHistoryRows]=useState<Run[]>([]),[historyLoading,setHistoryLoading]=useState(false),[historyError,setHistoryError]=useState(''),[historyRevision,setHistoryRevision]=useState(0);
  const [archiveOpen,setArchiveOpen]=useState(false),[archived,setArchived]=useState<Run[]>([]),[archiveLoading,setArchiveLoading]=useState(false),[archiveError,setArchiveError]=useState('');
- const [runFilter,setRunFilter]=useState<RunFilter>('all');
+ const [runFilter,setRunFilter]=useState<RunFilter>('all'),[runOffset,setRunOffset]=useState(0),[runTotal,setRunTotal]=useState(0),[runCounts,setRunCounts]=useState<Record<string,number>>({}),[includeArchived,setIncludeArchived]=useState(false);
+ useRecordLease(call,'monitor',selectedHistory?.id,active);
  async function refresh(){try{const [m,r]=await Promise.all([call<Monitor[]>('folder_monitor_list'),call<Run[]>('folder_monitor_latest_runs')]);setItems(m);setRuns(r);}catch(e){setError(String(e));}}
  useEffect(()=>{if(!active)return;void refresh();const timer=setInterval(()=>void refresh(),5000);return()=>clearInterval(timer);},[active]);
- function openHistory(selection:HistorySelection){setHistoryRows([]);setHistoryError('');setRunFilter('all');setSelectedHistory(selection);}
+ function openHistory(selection:HistorySelection){setHistoryRows([]);setHistoryError('');setRunFilter('all');setRunOffset(0);setIncludeArchived(false);setSelectedHistory(selection);}
  useEffect(()=>{if(!active){setSelectedHistory(null);setArchiveOpen(false);}},[active]);
  useEffect(()=>{
   if(!selectedHistory)return;
   let live=true,pending=false;const id=selectedHistory.id;setHistoryLoading(true);setHistoryError('');
-  async function load(){if(pending)return;pending=true;try{const rows=await call<Run[]>('folder_monitor_runs',{monitorId:id});if(live)setHistoryRows(rows.filter(r=>r.monitorId===id));}catch(e){if(live)setHistoryError(String(e));}finally{pending=false;if(live)setHistoryLoading(false);}}
+  async function load(){if(pending)return;pending=true;try{const value=await call<Run[]|{items:Run[];total:number;counts:Record<string,number>}>('folder_monitor_runs',{monitorId:id,query:{filter:runFilter,archive:includeArchived?'all':'',offset:runOffset,limit:50}});if(live){const rows=Array.isArray(value)?value:value.items;setHistoryRows(rows.filter(r=>r.monitorId===id));setRunTotal(Array.isArray(value)?rows.length:value.total);setRunCounts(Array.isArray(value)?{}:value.counts);}}catch(e){if(live)setHistoryError(String(e));}finally{pending=false;if(live)setHistoryLoading(false);}}
   void load();const timer=setInterval(()=>void load(),5000);return()=>{live=false;clearInterval(timer);};
- },[selectedHistory?.id,historyRevision]);
+ },[selectedHistory?.id,historyRevision,runFilter,runOffset,includeArchived]);
  useEffect(()=>{
   if(!archiveOpen)return;let live=true;setArchiveLoading(true);setArchiveError('');
   void call<Run[]>('folder_monitor_archives').then(rows=>{if(live)setArchived(rows);}).catch(e=>{if(live)setArchiveError(String(e));}).finally(()=>{if(live)setArchiveLoading(false);});
@@ -64,7 +66,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,onPick,o
  async function save(){if(!draft)return;await action(async()=>{await call('folder_monitor_save',{monitor:{...draft,excluded:excluded.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)},confirmed});setDraft(null);});}
  const selectedRoot=roots.find(r=>r.id===draft?.rootId);
  const visibleRuns=runFilter==='all'?historyRows:historyRows.filter(r=>runGroup(r.status)===runFilter);
- const countFor=(filter:RunFilter)=>filter==='all'?historyRows.length:historyRows.filter(r=>runGroup(r.status)===filter).length;
+ const countFor=(filter:RunFilter)=>Object.keys(runCounts).length?Object.entries(runCounts).filter(([s])=>filter==='all'||runGroup(s)===filter).reduce((n,[,c])=>n+c,0):filter==='all'?historyRows.length:historyRows.filter(r=>runGroup(r.status)===filter).length;
  return <><section className="workflow-page folder-monitor-page" hidden={!active}>
   <div className="panel-head"><b>文件夹监控</b><div className="workflow-toolbar">
    <button disabled={busy} onClick={()=>setArchiveOpen(true)}><Archive size={14}/>已移除监控</button>
@@ -79,25 +81,20 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,onPick,o
    <section className="monitor-directory-section" aria-label="监控目录">
     <div className="monitor-section-heading"><h3>监控目录 <span>{items.length}</span></h3><p>{items.filter(m=>m.state==='running').length} 个监控中<span>·</span>{items.filter(m=>m.state==='paused').length} 个已暂停</p></div>
     <div className="monitor-cards">{items.map(m=>{
-     const root=roots.find(r=>r.id===m.rootId),profile=profiles.find(p=>p.id===m.profileId),latest=runs.find(r=>r.monitorId===m.id);
+     const root=roots.find(r=>r.id===m.rootId),profile=profiles.find(p=>p.id===m.profileId),latest=runs.find(r=>r.monitorId===m.id),important=latest?.important||(latest&&!['observing','fallback'].includes(latest.status)?latest:null);
      return <article className={`monitor-card ${m.state}`} key={m.id} data-monitor-id={m.id} aria-label={`监控：${root?.name||'授权目录已移除'}`}>
       <button className="monitor-card-open" aria-label={`查看${root?.name||'此目录'}的运行记录`} onClick={()=>openHistory({id:m.id,name:root?.name||latest?.rootName||'授权目录已移除',path:displayPath(root?.path||latest?.rootPath),profileName:profile?.name||latest?.profileName||'方案已删除'})}>
       <div className="monitor-card-header"><span className="monitor-folder-icon"><Folder size={19}/></span><div className="monitor-card-identity"><b>{root?.name||'授权目录已移除'}</b><p className="monitor-path" title={displayPath(root?.path)}>{displayPath(root?.path)||m.rootId}</p></div><StatusBadge status={m.state}/></div>
       <div className="monitor-plan"><span>规则方案</span><strong title={profile?.name}>{profile?.name||'方案已删除'}</strong><span className={`monitor-mode ${m.automatic?'automatic':'preview'}`}>{m.automatic?<Zap size={12}/>:<Eye size={12}/>}{m.automatic?'已授权自动整理':'仅生成预览'}</span></div>
-      <dl className="monitor-config">
-       <div><dt>扫描间隔</dt><dd>{m.intervalSeconds}<small> 秒</small></dd></div>
-       <div><dt>稳定时间</dt><dd>{m.stableSeconds}<small> 秒</small></dd></div>
-       <div><dt>扫描范围</dt><dd>{m.recursive?'含子目录':'仅当前层'}</dd></div>
-       <div><dt>排除目录</dt><dd title={m.excluded.join('、')||'未排除任何目录'}>{m.excluded.length}<small> 项</small></dd></div>
-      </dl>
-      <div className={`monitor-latest-box tone-${tone(latest?.status||'observing')}`}><div className="monitor-latest-label"><Clock3 size={12}/><span>最近记录</span>{latest&&<time dateTime={new Date(latest.createdAt*1000).toISOString()}>{runTime(latest.createdAt)}</time>}</div><p className="monitor-latest" title={latest?.message}>{latest?.message||'等待首次检查，运行结果将显示在这里。'}</p></div>
+      <span className="monitor-card-check-time">{latest?`最近检查 ${runTime(latest.lastAt||latest.createdAt)}${(latest.observations||0)>1?` · 连续观察 ${latest.observations} 次`:''}`:'等待首次检查'}</span>
+      <div className={`monitor-latest-box tone-${tone(important?.status||'observing')}`}><div className="monitor-latest-label"><Clock3 size={12}/><span>最近重要结果</span>{important&&<time dateTime={new Date(important.createdAt*1000).toISOString()}>{runTime(important.createdAt)}</time>}</div><p className="monitor-latest" title={important?.message}>{important?.message||'暂无处理事件，普通检查会持续更新。'}</p></div>
       <span className="monitor-record-entry"><History size={14}/><strong>运行记录</strong><span>点击查看此目录</span><ChevronRight size={14}/></span>
       </button>
       <div className="monitor-card-actions">
        <button className="monitor-toggle" disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:m.state==='running'?'paused':'running'}))}>{m.state==='running'?<Pause size={13}/>:<Play size={13}/>}{m.state==='running'?'暂停':'恢复监控'}</button>
        <button disabled={busy} onClick={()=>edit(m)}><Settings2 size={13}/>设置</button>
-       {m.state!=='stopped'&&<button disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:'stopped'}))}><Square size={12}/>关闭监控</button>}
-       <button className="monitor-remove" disabled={busy} onClick={()=>setRemoving(m)}><Trash2 size={13}/>移除</button>
+       <details className="monitor-card-more"><summary>更多操作</summary>{m.state!=='stopped'&&<button disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:'stopped'}))}><Square size={12}/>关闭监控</button>}
+       <button className="monitor-remove" disabled={busy} onClick={()=>setRemoving(m)}><Trash2 size={13}/>移除</button></details>
       </div>
      </article>;
     })}</div>
@@ -109,7 +106,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,onPick,o
  <Modal open={!!selectedHistory} title="目录运行记录" layout="workspace" description="按目录独立查看检查结果、预览及执行记录" className="folder-monitor-records-dialog folder-monitor-page" busy={busy} onClose={()=>setSelectedHistory(null)} actions={<>{selectedHistory?.archived&&<button disabled={busy} onClick={()=>{setSelectedHistory(null);setArchiveOpen(true);}}>返回已移除监控</button>}<button disabled={busy||historyLoading} onClick={()=>setHistoryRevision(v=>v+1)}>刷新记录</button><button disabled={busy} onClick={()=>setSelectedHistory(null)}>关闭</button></>}>
   {selectedHistory&&<><div className="monitor-history-context"><Folder size={20}/><div><strong>{selectedHistory.name}</strong><p>{selectedHistory.path||'原目录路径未记录'}</p><small>{selectedHistory.archived?'最后方案':'当前方案'}：{selectedHistory.profileName}</small></div>{selectedHistory.archived||!items.some(m=>m.id===selectedHistory.id)?<StatusBadge status="archived"/>:<StatusBadge status={items.find(m=>m.id===selectedHistory.id)?.state||'stopped'}/>}</div>
    <section className="monitor-records" aria-label="该目录的运行记录">
-    <div className="monitor-records-header"><div><h3><History size={17}/>运行记录 <span>{historyRows.length}</span></h3><p>此目录卡片的最近200条 · 执行详情及撤销可在历史记录查看</p></div><label className="monitor-record-filter">显示<select aria-label="筛选运行记录" value={runFilter} onChange={e=>setRunFilter(e.target.value as RunFilter)}>{filters.map(f=><option key={f.value} value={f.value}>{f.label}（{countFor(f.value)}）</option>)}</select></label></div>
+    <div className="monitor-records-header"><div><h3><History size={17}/>运行记录 <span>{runTotal}</span></h3><p>按目录检索全部记录 · 每页50条 · 执行与撤销见历史记录</p></div><label className="monitor-record-filter">显示<select aria-label="筛选运行记录" value={runFilter} onChange={e=>{setRunFilter(e.target.value as RunFilter);setRunOffset(0);}}>{filters.map(f=><option key={f.value} value={f.value}>{f.label}（{countFor(f.value)}）</option>)}</select></label></div>
     {historyError&&<div className="error" role="alert">{historyError}</div>}
     {historyLoading&&<div className="monitor-record-loading" role="status">正在读取此目录的记录…</div>}
     <div className="monitor-record-table-wrap"><table className="monitor-record-table"><colgroup><col className="run-time-col"/><col className="run-state-col"/><col className="run-count-col"/><col/><col className="run-action-col"/></colgroup><thead><tr><th>检查时间</th><th>状态</th><th>稳定文件</th><th>处理结果</th><th>操作</th></tr></thead><tbody>{visibleRuns.map(r=><tr key={r.id} data-run-id={r.id} data-tone={tone(r.status)}>
@@ -118,6 +115,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,onPick,o
      <td><p className="run-message">{r.message}</p>{r.rootPath&&displayPath(r.rootPath)!==selectedHistory.path&&<small className="run-record-profile">当时目录：{displayPath(r.rootPath)}</small>}{r.profileName&&<small className="run-record-profile">方案：{r.profileName}</small>}</td>
      <td>{r.batchId?(['preview','review'].includes(r.status)?<button className="run-preview-action" disabled={busy} onClick={()=>void inspectRun(r)}>检查预览<ChevronRight size={12}/></button>:<button disabled={busy} onClick={()=>{setSelectedHistory(null);onHistory();}}>历史记录<ChevronRight size={12}/></button>):<span className="run-no-action">—</span>}</td>
     </tr>)}</tbody></table></div>
+    <div className="workflow-pager"><label><input type="checkbox" checked={includeArchived} onChange={e=>{setIncludeArchived(e.target.checked);setRunOffset(0);}}/>含归档记录</label><span>{runTotal?runOffset+1:0}–{Math.min(runOffset+historyRows.length,runTotal)} / {runTotal}</span><button disabled={historyLoading||!runOffset} onClick={()=>setRunOffset(Math.max(0,runOffset-50))}>上一页</button><button disabled={historyLoading||runOffset+historyRows.length>=runTotal} onClick={()=>setRunOffset(runOffset+50)}>下一页</button></div>
     {!historyLoading&&!historyError&&!visibleRuns.length&&<div className="monitor-record-empty"><History size={22}/><p>{historyRows.length?'此分类暂无运行记录':'该目录暂无运行记录'}</p>{runFilter!=='all'&&<button onClick={()=>setRunFilter('all')}>查看全部记录</button>}</div>}
    </section></>}
  </Modal>

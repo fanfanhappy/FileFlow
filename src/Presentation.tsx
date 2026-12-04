@@ -25,6 +25,7 @@ export function displayPath(path=''){
  return path.startsWith('\\\\?\\')?path.slice(4):path;
 }
 export function PathLine({value,label}:{value:string;label?:string}){
+ if(value.length>100)return <details className="path-line path-disclosure"><summary title={value}>{label&&<small>{label}</small>}{value.slice(0,30)}…{value.slice(-45)}</summary><span>{value}</span></details>;
  return <div className="path-line" title={value}>{label&&<small>{label}</small>}<span>{value||'—'}</span></div>;
 }
 export function SectionHeading({title,count,description,actions}:{title:string;count?:number;description?:string;actions?:ReactNode}){

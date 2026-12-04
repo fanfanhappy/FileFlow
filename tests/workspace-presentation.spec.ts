@@ -58,7 +58,7 @@ test.beforeEach(async({page})=>{
 const modules=[
  ['scanner','文件扫描 分析目录与存储空间'],['rules','规则管理 自定义文件整理规则'],
  ['organizer','文件整理 检查整理前后的变化'],['monitor','文件夹监控 稳定检测与自动整理'],
- ['tasks',/^待确认任务/],['duplicates','重复文件 内容校验与安全隔离'],
+ ['tasks',/^待处理/],['duplicates','重复文件 内容校验与安全隔离'],
  ['exceptions','异常中心 冲突、失败与暂停任务'],['history','历史记录 扫描记录与操作日志'],['settings','设置与授权目录']
 ] as const;
 
@@ -123,7 +123,7 @@ test('configuration, record and confirmation dialogs preserve hierarchy and fixe
   await expect(dialog.getByRole('button',{name:'确认授权并保存',exact:true})).toBeDisabled();
   await inspect('设置文件夹监控','monitor-authority');
   await dialog.getByRole('button',{name:'取消',exact:true}).click();
-  await page.locator('.monitor-card').getByRole('button',{name:'移除',exact:true}).click();
+  if(!await page.locator('.monitor-card-more').evaluate(el=>(el as HTMLDetailsElement).open))await page.locator('.monitor-card-more>summary').click();await page.locator('.monitor-card').getByRole('button',{name:'移除',exact:true}).click();
   dialog=await inspect('移除监控配置','monitor-remove');await dialog.getByRole('button',{name:'取消',exact:true}).click();
   await page.getByRole('button',{name:'已移除监控',exact:true}).click();
   dialog=await inspect('已移除的监控','monitor-archives');await dialog.locator('.monitor-archive-list button').click();

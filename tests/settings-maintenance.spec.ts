@@ -86,7 +86,7 @@ test('global forms, search, save bar and maintenance fit wide and compact settin
   await page.setViewportSize({width,height});
   await page.getByRole('button',{name:'设置分组：扫描与预览',exact:true}).click();await page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true}).fill('20');await expect(page.getByRole('button',{name:'保存设置',exact:true})).toBeInViewport();
   expect(await page.locator('.settings-controller').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await page.screenshot({path:`work/settings-center/defaults-${size}.png`,fullPage:true});await page.getByRole('button',{name:'放弃修改',exact:true}).click();
-  await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();await expect(page.locator('.maintenance-metrics')).toBeVisible();await page.screenshot({path:`work/settings-center/maintenance-${size}.png`,fullPage:true});
+  await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();if(!await page.locator('#setting-maintenanceOverview').evaluate(el=>(el as HTMLDetailsElement).open))await page.locator('#setting-maintenanceOverview>summary').click();await expect(page.locator('.maintenance-metrics')).toBeVisible();await page.screenshot({path:`work/settings-center/maintenance-${size}.png`,fullPage:true});
   await page.locator('#setting-configurationBackups').scrollIntoViewIfNeeded();await page.screenshot({path:`work/settings-center/maintenance-actions-${size}.png`,fullPage:true});
  }
 });

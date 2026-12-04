@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Database,Archive,FolderOpen,RefreshCw,Download,Upload,ShieldCheck} from 'lucide-react';
+import {RetentionPanel} from './RetentionPanel';
 import {Modal} from './Modal';
 import type {Call,Root} from './domain';
 import type {SettingsValues} from './settings';
@@ -25,10 +26,11 @@ export function MaintenancePanel({active,roots,call,busy,onLoadDefaults,onRestor
  const areaNames:Record<string,string>={overwrite:'覆盖备份',recycle:'回收暂存',duplicates:'重复隔离'};
  return <div className="maintenance-panel" hidden={!active}>
   {error&&<div className="workflow-dialog-error" role="alert">{error}</div>}{notice&&<div className="settings-success" role="status">{notice}</div>}
-  <section className="settings-section" id="setting-maintenanceOverview"><div className="settings-card-title"><h3><Database size={17}/>应用数据概览</h3><button disabled={locked||loading} onClick={()=>void action(reload)}><RefreshCw size={13}/>刷新概览</button></div><p>只统计应用记录。文件备份和暂存容量按下方所选授权目录单独统计。</p>
+  <RetentionPanel active={active} call={call} busy={locked} onWorking={onWorking}/>
+  <details className="settings-section" id="setting-maintenanceOverview"><summary>更多应用数据统计</summary><div className="settings-card-title"><h3><Database size={17}/>应用数据概览</h3><button disabled={locked||loading} onClick={()=>void action(reload)}><RefreshCw size={13}/>刷新概览</button></div><p>只统计应用记录。文件备份和暂存容量按下方所选授权目录单独统计。</p>
    {loading&&!overview?<p role="status">正在读取应用数据…</p>:<div className="maintenance-metrics">{[['数据库',bytes(overview?.databaseBytes)],['写入日志 WAL',bytes(overview?.databaseWalBytes)],['历史批次',overview?.historyBatches??'—'],['待确认预览',overview?.pendingPreviews??'—'],['扫描快照',overview?.scanSnapshots??'—'],['方案 / 规则',overview?`${overview.profiles} / ${overview.rules}`:'—']].map(([name,value])=><div key={name}><span>{name}</span><strong>{value}</strong></div>)}</div>}
    <div className="settings-inline-actions"><button disabled={locked} onClick={()=>void action(async()=>{await call('maintenance_open',{location:'data',rootId:null});})}><FolderOpen size={13}/>打开数据目录</button><span>数据库版本 {overview?.schemaVersion??'—'} · 单方案备份 {overview?.profileBackups??'—'} 份</span></div>
-  </section>
+  </details>
   <section className="settings-section" id="setting-configurationBackups"><h3><Archive size={17}/>配置备份与恢复</h3><p>备份已保存的全局默认值、全部方案、规则和自定义变量，不包含文件内容、操作历史、撤销凭据、目录写入权限或监控授权。恢复创建停用副本，已有方案不覆盖。</p>
    <div className="settings-inline-actions"><button className="button-accent" disabled={locked} onClick={()=>void action(async()=>{await call('maintenance_backup');setNotice('已创建本地配置备份。建议另行导出一份保存在其他位置。');await reload();})}>立即备份配置</button><button disabled={locked} onClick={()=>void action(async()=>{if(await call<boolean>('maintenance_export',{diagnostic:false}))setNotice('已导出独立配置备份。请妥善保管其中的方案与自定义变量。');})}><Download size={13}/>导出独立配置</button><button disabled={locked} onClick={()=>void prepare()}><Upload size={13}/>从文件恢复…</button><button disabled={locked} onClick={()=>void action(async()=>{await call('maintenance_open',{location:'configBackups',rootId:null});})}>打开备份目录</button><button disabled={locked} onClick={onManageProfiles}>管理单方案备份</button></div>
    {!!overview?.backupIssues&&<p className="settings-maintenance-warning">有 {overview.backupIssues} 份备份未通过读取或校验，未列入可恢复列表；原文件保留。</p>}{overview?.backupListLimited&&<p className="settings-maintenance-warning">备份列表已达到检查或显示上限，可打开备份目录选择其他文件恢复。</p>}<div className="configuration-backup-list">{overview?.backups.map(b=><article key={b.id}><div><strong>{new Date(b.createdAt*1000).toLocaleString('zh-CN',{hour12:false})}</strong><small>{b.profiles} 个方案 · {b.rules} 条规则 · {bytes(b.bytes)}</small></div><button disabled={locked} onClick={()=>void prepare(b.id)}>检查并恢复</button></article>)}</div>{overview&&!overview.backups.length&&<div className="settings-empty-note">尚无本地配置备份。点击“立即备份配置”保存第一份。</div>}<small className="settings-muted">最多检查最近100份候选备份，显示50份有效备份。本地备份位于应用数据目录；独立导出的副本可在数据库丢失后重新导入。导出使用新文件名，不覆盖已有文件。</small>

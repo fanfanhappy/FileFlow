@@ -43,7 +43,7 @@ test('restored snapshots show time, successful refresh clears history marker and
  await page.evaluate(()=>{(window as any).nextScan='fail';});
  await page.getByRole('button',{name:'扫描',exact:true}).click();
  await expect(page.getByRole('alert')).toContainText('读取目录失败');await expect(status).toContainText('历史快照');
- expect((await status.textContent())?.replace('历史快照','扫描结果')).toBe(refreshedTime);
+ await expect(status).toContainText('文件可能已变化');expect(refreshedTime).toContain('本次扫描：');expect(refreshedTime).not.toContain('文件可能已变化');
  await page.reload();await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');
  await expect(status).toContainText('历史快照');
  await page.setViewportSize({width:1000,height:650});

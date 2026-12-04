@@ -19,6 +19,7 @@ export const settingsCatalog=[
  {key:'monitorRecursive',group:'monitor',title:'新监控默认扫描子文件夹',aliases:'递归 子目录'},
  {key:'monitorExcluded',group:'monitor',title:'新监控默认排除目录',aliases:'排除 模板 临时目录'},
  {key:'monitorInfo',group:'monitor',title:'通知与后台行为',aliases:'通知 托盘 后台 关闭窗口 自启'},
+ {key:'recordRetention',group:'maintenance',title:'记录与缓存维护',aliases:'清理 保留 策略 归档 自动维护 心跳 收缩 回收 空间 快照'},
  {key:'maintenanceOverview',group:'maintenance',title:'应用数据概览',aliases:'数据库 历史 快照 大小 空间 schema'},
  {key:'configurationBackups',group:'maintenance',title:'配置备份与恢复',aliases:'备份 恢复 导入 导出 backup'},
  {key:'storageAreas',group:'maintenance',title:'文件备份与暂存空间',aliases:'覆盖备份 回收 暂存 重复隔离 容量'},

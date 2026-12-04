@@ -16,8 +16,8 @@ test('pending preview can be resumed after page reload and explicitly regenerate
    throw Error(cmd);
   }}});
  });
- await page.goto('/');await page.reload();await page.getByRole('button',{name:/^待确认任务/}).click();
- await expect(page.getByText('已过期，需重新生成',{exact:true})).toBeVisible();
+ await page.goto('/');await page.reload();await page.getByRole('button',{name:/^待处理/}).click();
+ await page.getByRole('button',{name:/^已过期/}).click();await expect(page.getByText('已过期，需重新生成',{exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'继续检查',exact:true})).toBeDisabled();
  expect(await page.evaluate(()=>(window as any).resumes)).toEqual([]);
  await page.getByRole('button',{name:'重新生成',exact:true}).click();await expect(page.getByText('方案：默认方案',{exact:true})).toBeVisible();
