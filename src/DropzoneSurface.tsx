@@ -1,29 +1,40 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {getCurrentWindow} from '@tauri-apps/api/window';
-import {ArrowDownToLine,FolderOpen,GripVertical,X,CheckCircle2,LoaderCircle,ShieldCheck} from 'lucide-react';
+import {ArrowDownToLine,Bookmark as BookmarkIcon,Check,AlertCircle,LoaderCircle,Settings2,EyeOff,FolderOpen} from 'lucide-react';
 import './dropzone.css';
-export type DropzoneStatus={visible:boolean;profileId:string|null;profiles:{id:string;name:string;enabled:boolean}[];state:string;message:string;count:number;requestId:string|null};
-function readable(error:unknown){return String(error).replace(/^Error:\s*/,'');}
+export type BookmarkConfig={id:string;profileId:string|null;shortName:string;monitor:string|null;edge:'left'|'right'|'top';color:'blue'|'mint'|'amber'|'violet';position:number;visible:boolean};
+export type BookmarkStatus=BookmarkConfig&{expanded:boolean;state:string;message:string;count:number;requestId:string|null;unread:boolean;attentionCount?:number};
+export type DropzoneStatus={visible:boolean;profileId:string|null;profiles:{id:string;name:string;enabled:boolean}[];state:string;message:string;count:number;requestId:string|null;bookmarkId?:string;bookmarks?:BookmarkStatus[];monitors?:string[]};
+export const bookmarkColors=[['blue','蓝色'],['mint','青绿'],['amber','琥珀'],['violet','紫色']] as const;
+export function bookmarkItems(s:DropzoneStatus):BookmarkStatus[]{return s.bookmarks||[{id:'1',profileId:s.profileId,shortName:'',monitor:null,edge:'right',color:'blue',position:24,visible:true,expanded:false,state:s.state,message:s.message,count:s.count,requestId:s.requestId,unread:false}];}
+export function bookmarkConfig(b:BookmarkConfig):BookmarkConfig {const {id,profileId,shortName,monitor,edge,color,position,visible}=b;return{id,profileId,shortName,monitor,edge,color,position,visible};}
+function readable(e:unknown){return String(e).replace(/^Error:\s*/,'');}
 export function DropzoneSurface(){
- const [status,setStatus]=useState<DropzoneStatus|null>(null),[hover,setHover]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
- async function refresh(){setStatus(await invoke<DropzoneStatus>('dropzone_status'));}
- useEffect(()=>{document.documentElement.dataset.surface='dropzone';let live=true;const stops:(()=>void)[]=[];
-  const update=()=>void invoke<DropzoneStatus>('dropzone_status').then(v=>{if(live)setStatus(v);}).catch(e=>{if(live)setError(readable(e));});update();
-  void listen('fileflow:dropzone-changed',update).then(stop=>{if(live)stops.push(stop);else stop();});
-  void listen('fileflow:configuration-changed',update).then(stop=>{if(live)stops.push(stop);else stop();});
-  try{void getCurrentWindow().onDragDropEvent(event=>{setHover(event.payload.type==='enter'||event.payload.type==='over');if(event.payload.type==='drop')void submit(event.payload.paths);}).then(stop=>{if(live)stops.push(stop);else stop();});}catch{/* Browser presentation has no native drag-drop window. */}
-  return()=>{live=false;stops.forEach(stop=>stop());};
+ const [status,setStatus]=useState<DropzoneStatus|null>(null),[expanded,setExpanded]=useState(false),[dragging,setDragging]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[menu,setMenu]=useState(false);
+ const timer=useRef<ReturnType<typeof setTimeout>|null>(null),alive=useRef(true),wanted=useRef(false),queue=useRef(Promise.resolve()),drag=useRef(false),hold=useRef(0),inside=useRef(false);
+ function clearTimer(){if(timer.current)clearTimeout(timer.current);timer.current=null;}
+ function expand(value:boolean){clearTimer();if(wanted.current===value)return;wanted.current=value;queue.current=queue.current.catch(()=>{}).then(async()=>{if(!alive.current)return;await invoke('dropzone_expand',{expanded:wanted.current});if(alive.current)setExpanded(wanted.current);}).catch(e=>{if(alive.current)setError(readable(e));});}
+ function laterCollapse(delay=550){clearTimer();timer.current=setTimeout(()=>{if(Date.now()<hold.current){laterCollapse(hold.current-Date.now());return;}if(!inside.current&&!drag.current){setMenu(false);expand(false);}},delay);}
+ function enter(){inside.current=true;clearTimer();if(!expanded)timer.current=setTimeout(()=>expand(true),300);}
+ function leave(){inside.current=false;laterCollapse();}
+ async function submit(paths:string[]){hold.current=Date.now()+2800;expand(true);setBusy(true);setError('');try{setStatus(await invoke<DropzoneStatus>('dropzone_submit',{paths}));}catch(e){setError(readable(e));}finally{setBusy(false);drag.current=false;setDragging(false);laterCollapse(2800);}}
+ useEffect(()=>{let live=true;alive.current=true;document.documentElement.dataset.surface='dropzone';const stops:(()=>void)[]=[];
+  const resize=()=>{const value=window.innerWidth>120;setExpanded(value);wanted.current=value;};window.addEventListener('resize',resize);stops.push(()=>window.removeEventListener('resize',resize));
+  const update=()=>void invoke<DropzoneStatus>('dropzone_status').then(s=>{if(live){setStatus(s);const b=bookmarkItems(s).find(b=>b.id===(s.bookmarkId||'1'));if(b){setExpanded(b.expanded);wanted.current=b.expanded;}}}).catch(e=>{if(live)setError(readable(e));});update();
+  for(const name of ['fileflow:dropzone-changed','fileflow:configuration-changed'])void listen(name,update).then(stop=>live?stops.push(stop):stop());
+  try{void getCurrentWindow().onDragDropEvent(e=>{if(!live)return;if(e.payload.type==='enter'||e.payload.type==='over'){drag.current=true;setDragging(true);expand(true);}else if(e.payload.type==='leave'){drag.current=false;setDragging(false);laterCollapse();}else if(e.payload.type==='drop')void submit(e.payload.paths);}).then(stop=>live?stops.push(stop):stop());}catch{/* Browser presentation uses matching event payloads. */}
+  return()=>{live=false;alive.current=false;clearTimer();stops.forEach(stop=>stop());};
  },[]);
- async function submit(paths:string[]){setBusy(true);setError('');try{setStatus(await invoke<DropzoneStatus>('dropzone_submit',{paths}));}catch(e){setError(readable(e));}finally{setBusy(false);setHover(false);}}
- async function choose(profileId:string){setBusy(true);setError('');try{setStatus(await invoke<DropzoneStatus>('dropzone_configure',{profileId,visible:null}));}catch(e){setError(readable(e));}finally{setBusy(false);}}
- async function hide(){try{await invoke('dropzone_configure',{visible:false,profileId:null});}catch(e){setError(readable(e));}}
- const usable=status?.profiles.some(p=>p.id===status.profileId&&p.enabled),processing=busy||status?.state==='processing';
- return <div className={`floating-drop ${hover?'is-hover':''} ${error?'has-error':''}`}>
-  <div className="floating-title" data-tauri-drag-region><GripVertical size={13} aria-hidden="true"/><span data-tauri-drag-region>FileFlow <b>投递</b></span><button aria-label="显示主窗口" title="打开主窗口检查预览" onClick={()=>void invoke('desktop_action',{action:'show'}).catch(e=>setError(readable(e)))}><FolderOpen size={14}/></button><button aria-label="收起悬浮投递" title="收起，可从托盘重新打开" onClick={()=>void hide()}><X size={14}/></button></div>
-  <select aria-label="投递使用方案" disabled={busy||!status} value={status?.profileId||''} onChange={e=>void choose(e.target.value)}>{!usable&&<option value={status?.profileId||''}>{status?'请选择已启用方案':'正在读取方案…'}</option>}{status?.profiles.filter(p=>p.enabled).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
-  <div className={`floating-target ${usable?'':'is-unavailable'}`} aria-label="文件投递区域"><ArrowDownToLine size={22}/><div><strong>{hover?'松开以生成预览':usable?'拖入文件或文件夹':'先选择整理方案'}</strong><small>只预览 · 执行仍需确认</small></div></div>
-  <div className={`floating-result ${error?'error-text':''}`} role={error?'alert':'status'} title={error||status?.message}>{error?<ShieldCheck size={12}/>:processing?<LoaderCircle size={12} className="rule-saving"/>:status?.state==='ready'?<CheckCircle2 size={12}/>:<ShieldCheck size={12}/>}<span>{error||status?.message||'正在连接 FileFlow…'}{!error&&!!status?.count&&` · ${status.count} 项`}</span>{error&&<button aria-label="刷新投递状态" onClick={()=>{setError('');void refresh().catch(e=>setError(readable(e)));}}>刷新</button>}</div>
+ const b=status?bookmarkItems(status).find(b=>b.id===(status.bookmarkId||'1')):null,p=status?.profiles.find(p=>p.id===b?.profileId),unavailable=!p?'方案已删除':!p.enabled?'方案已停用':'',short=b?.shortName||Array.from(p?.name||'投递').slice(0,2).join(''),working=busy||b?.state==='processing';
+ async function open(){setMenu(false);try{if(unavailable)await invoke('desktop_action',{action:'bookmarks'});else await invoke('dropzone_open');}catch(e){setError(readable(e));}}
+ function context(){expand(true);setMenu(true);}
+ return <div className={`floating-drop bookmark-surface edge-${b?.edge||'right'} tone-${b?.color||'blue'} ${expanded?'is-expanded':''} ${dragging?'is-dragging':''} ${unavailable||error?'has-error':''} ${b?.attentionCount?'needs-attention':''}`}
+  onPointerEnter={enter} onPointerLeave={leave} onContextMenu={e=>{e.preventDefault();context();}} onKeyDown={e=>{if(e.key==='Escape'){setMenu(false);inside.current=false;expand(false);}if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();context();}}}>
+  <button className="bookmark-trigger" aria-label={`投递书签：${p?.name||'方案不可用'}`} title={p?.name||unavailable} onClick={()=>void open()} onFocus={()=>{inside.current=true;expand(true);}} onBlur={()=>{inside.current=false;laterCollapse();}}><BookmarkIcon size={15}/><span>{short}</span><i className={`bookmark-dot ${b?.unread?'is-unread':''}`} aria-label={unavailable||error?'不可用':b?.unread?'有待查看结果':'就绪'}>{unavailable||error?<AlertCircle size={9}/>:working?<LoaderCircle size={9}/>:b?.unread?<Check size={9}/>:null}</i></button>
+  {expanded&&<div className="bookmark-detail">
+   {menu?<div className="bookmark-menu" role="menu" aria-label="书签操作"><button role="menuitem" onClick={()=>void invoke('desktop_action',{action:'bookmarks'}).catch(e=>setError(readable(e)))}><Settings2 size={13}/>方案、外观与位置</button><button role="menuitem" onClick={()=>void open()}><FolderOpen size={13}/>查看本次投递</button><button role="menuitem" onClick={()=>void invoke('dropzone_hide').catch(e=>setError(readable(e)))}><EyeOff size={13}/>隐藏此书签</button></div>:<button className="bookmark-content" onClick={()=>void open()} aria-label={unavailable?'管理不可用方案':'查看本次投递'}><strong title={p?.name}>{p?.name||'方案已删除'}</strong><span className="bookmark-prompt">{unavailable||(dragging?'松开生成预览':working?'正在准备预览':b?.state==='authorization'?'需要只读授权':b?.state==='ready'?b.attentionCount?'预览需处理 · 点击查看':'预览已生成 · 点击查看':'拖入文件或文件夹')}</span><span className={`bookmark-status ${error?'is-error':''}`} role={error?'alert':'status'} title={error||b?.message}><ArrowDownToLine size={11}/><span>{error||unavailable&&'点击重新绑定或管理方案'||(b?.state==='ready'?b.attentionCount?`${b.attentionCount} 项受阻或冲突 · 查看原因`:`${b.count} 项 · 执行仍需确认`:b?.state==='authorization'?'点击主窗口确认只读访问':'仅生成预览，执行仍需确认')}</span></span></button>}
+  </div>}
  </div>;
 }

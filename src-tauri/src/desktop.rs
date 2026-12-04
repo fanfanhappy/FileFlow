@@ -68,7 +68,9 @@ pub async fn desktop_action(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    if window.label() == "dropzone" && action != "show" {
+    if super::dropzone::is_bookmark(window.label())
+        && !matches!(action.as_str(), "show" | "bookmarks")
+    {
         return Err("请在主窗口或托盘管理后台监控".into());
     }
     action_internal(action, app).await
@@ -76,6 +78,10 @@ pub async fn desktop_action(
 async fn action_internal(action: String, app: tauri::AppHandle) -> Result<(), String> {
     match action.as_str() {
         "show" => show(&app),
+        "bookmarks" => {
+            show(&app);
+            let _ = app.emit("fileflow:bookmark-settings", ());
+        }
         "exit" => request(&app, true),
         "pause" | "resume" => {
             tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
@@ -172,7 +178,7 @@ pub fn start(app: &tauri::AppHandle) {
         let summary = MenuItem::with_id(app, "summary", "正在读取监控状态…", false, None::<&str>)?;
         let toggle = MenuItem::with_id(app, "toggle", "暂停全部监控", true, None::<&str>)?;
         let exit = MenuItem::with_id(app, "exit", "退出 FileFlow…", true, None::<&str>)?;
-        let dropzone = MenuItem::with_id(app, "dropzone", "显示悬浮投递", true, None::<&str>)?;
+        let dropzone = MenuItem::with_id(app, "dropzone", "显示投递书签", true, None::<&str>)?;
         let menu = Menu::with_items(app, &[&open, &dropzone, &summary, &toggle, &exit])?;
         let mut tray = TrayIconBuilder::with_id("fileflow-background")
             .menu(&menu)
@@ -183,8 +189,7 @@ pub fn start(app: &tauri::AppHandle) {
                 "dropzone" => {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        if let Err(error) =
-                            super::dropzone::dropzone_configure(Some(true), None, app.clone()).await
+                        if let Err(error) = super::dropzone::set_visibility(app.clone(), true).await
                         {
                             let _ = app.emit("fileflow:input-error", error);
                             show(&app);

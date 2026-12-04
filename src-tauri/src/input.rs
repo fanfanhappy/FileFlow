@@ -117,6 +117,7 @@ pub async fn drop_preview(
         if let Ok(mut queue) = s.pending_proposals.lock() {
             queue.retain(|p| p.id != id);
         }
+        super::dropzone::preview_ready(&app, &id, &pages);
         Ok(pages)
     })
     .await

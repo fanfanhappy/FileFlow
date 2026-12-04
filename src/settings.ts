@@ -23,7 +23,7 @@ export const settingsCatalog=[
  {key:'configurationBackups',group:'maintenance',title:'配置备份与恢复',aliases:'备份 恢复 导入 导出 backup'},
  {key:'storageAreas',group:'maintenance',title:'文件备份与暂存空间',aliases:'覆盖备份 回收 暂存 重复隔离 容量'},
  {key:'diagnostics',group:'maintenance',title:'导出脱敏诊断',aliases:'诊断 错误 日志 隐私'},
- {key:'dropzone',group:'integration',title:'悬浮投递',aliases:'桌面 悬浮 球 拖放 投递 方案'},
+ {key:'dropzone',group:'integration',title:'侧边投递书签',aliases:'桌面 悬浮 球 拖放 投递 方案 书签 颜色 左侧 右侧 顶部'},
  {key:'sendto',group:'integration',title:'Windows 发送到',aliases:'SendTo 多选 发送到 快捷方式'},
  {key:'modernMenu',group:'integration',title:'Windows 11 现代菜单',aliases:'一级菜单 现代 右键 签名 身份包'},
  {key:'integration',group:'integration',title:'资源管理器右键菜单与命令行',aliases:'右键 shell SendTo CLI 菜单'},

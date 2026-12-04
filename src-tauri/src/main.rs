@@ -352,7 +352,11 @@ fn main() {
                     dropzone::dropzone_status,
                     dropzone::dropzone_configure,
                     dropzone::dropzone_submit,
+                    dropzone::dropzone_expand,
+                    dropzone::dropzone_hide,
                     dropzone::dropzone_feedback,
+                    dropzone::dropzone_open,
+                    dropzone::dropzone_viewed,
                     modern_menu::modern_menu_status,
                     modern_menu::modern_menu_change,
                     sendto::sendto_status,
@@ -446,11 +450,13 @@ fn main() {
                     input::monitor_status
                 ]);
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
-                if invoke.message.webview_ref().label() == "dropzone"
+                if dropzone::is_bookmark(invoke.message.webview_ref().label())
                     && !matches!(
                         invoke.message.command(),
                         "dropzone_status"
-                            | "dropzone_configure"
+                            | "dropzone_expand"
+                            | "dropzone_hide"
+                            | "dropzone_open"
                             | "dropzone_submit"
                             | "desktop_action"
                     )
@@ -462,12 +468,17 @@ fn main() {
             }
         })
         .on_window_event(|window, event| {
-            if window.label() == "dropzone" {
+            if dropzone::is_bookmark(window.label()) {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let handle = window.app_handle().clone();
+                    let id = if window.label() == "dropzone" {
+                        "1".to_string()
+                    } else {
+                        window.label().trim_start_matches("dropzone-").to_string()
+                    };
                     tauri::async_runtime::spawn(async move {
-                        let _ = dropzone::dropzone_configure(Some(false), None, handle).await;
+                        let _ = dropzone::hide_bookmark(handle, id).await;
                     });
                 }
                 return;

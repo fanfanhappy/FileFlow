@@ -7,7 +7,7 @@ import type {Call,Preview,Profile,HistoryItem,Root} from './domain';
 type Task={id:string;rootId:string;rootName:string;profileId:string;profileName:string;createdAt:number;state:string};
 type Proposal={id:string;paths:string[];authorizationRoots:string[];origin?:string;profileId?:string|null;requiresAuthorization?:boolean};
 type Monitor={rootId:string;profileId:string;checkedAt:number;error:string|null};
-export function TasksPanel({active,roots,call,profiles,profileId,onProfile,onPreview,onAccepted,onCount}:{active:boolean;roots:Root[];call:Call;profiles:Profile[];profileId:string;onProfile:(id:string)=>void;onPreview:(preview:Preview)=>void;onAccepted:()=>Promise<void>;onCount:(count:number)=>void}){
+export function TasksPanel({active,roots,call,profiles,profileId,onProfile,onPreview,onAccepted,onCount,focusIds=[],onClearFocus}:{active:boolean;roots:Root[];call:Call;profiles:Profile[];profileId:string;onProfile:(id:string)=>void;onPreview:(preview:Preview)=>void;onAccepted:()=>Promise<void>;onCount:(count:number)=>void;focusIds?:string[];onClearFocus?:()=>void}){
  const automatic=useRef(new Set<string>());
  const [previews,setPreviews]=useState<HistoryItem[]>([]);
  const [items,setItems]=useState<Task[]>([]),[monitors,setMonitors]=useState<Monitor[]>([]),[proposal,setProposal]=useState<Proposal|null>(null),[checked,setChecked]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -17,6 +17,7 @@ export function TasksPanel({active,roots,call,profiles,profileId,onProfile,onPre
  useEffect(()=>{if(!isTauri()||proposal)return;let live=true;const pending=()=>void call<Proposal|null>('drop_pending').then(p=>{if(live&&p)setProposal(p);}).catch(()=>{});pending();const timer=setInterval(pending,1000);return()=>{live=false;clearInterval(timer);};},[proposal?.id]);
  useEffect(()=>{if(!proposal)return;setChecked(proposal.requiresAuthorization===false);setError('');if(proposal.profileId)onProfile(proposal.profileId);},[proposal?.id]);
  async function accept(preferred?:string){if(!proposal||(!checked&&proposal.requiresAuthorization!==false))return;setBusy(true);setError('');try{const pages=await call<Preview[]>('drop_preview',{id:proposal.id,profileId:preferred||profileId,confirmed:true});if(proposal.origin==='floatingDrop')void call('dropzone_feedback',{id:proposal.id,state:'ready'}).catch(()=>{});setProposal(null);await onAccepted();await refresh();if(pages.length)onPreview(pages[0]);}catch(e){if(proposal.origin==='floatingDrop')void call('dropzone_feedback',{id:proposal.id,state:'error'}).catch(()=>{});setError(`${String(e)}。请求保留，可检查后重试。`);}finally{setBusy(false);}}
+ const shownPreviews=focusIds.length?previews.filter(p=>focusIds.includes(p.batch.id)):previews;
  const autoPreview=!!proposal&&proposal.origin==='floatingDrop'&&proposal.requiresAuthorization===false&&!!proposal.profileId;
  useEffect(()=>{if(autoPreview&&proposal&&!automatic.current.has(proposal.id)){automatic.current.add(proposal.id);void accept(proposal.profileId!);}},[proposal?.id]);
  async function dismissProposal(){if(proposal?.origin==='floatingDrop')void call('dropzone_feedback',{id:proposal.id,state:'cancelled'}).catch(()=>{});if(proposal)await call('drop_dismiss',{id:proposal.id}).catch(()=>{});setProposal(null);}
@@ -28,8 +29,8 @@ export function TasksPanel({active,roots,call,profiles,profileId,onProfile,onPre
   <div className="workflow-body workspace-content">
    <InfoBanner title="先检查预览，再确认执行">可将文件或文件夹拖入窗口。拖入和方案中的旧版监听只生成待确认任务。独立文件夹监控可在明确授权后自动整理。</InfoBanner>
    <section className="surface-section pending-preview-section" aria-label="未执行预览">
-    <SectionHeading title="未执行预览" count={previews.length} description="最近100项 · 关闭软件后仍保留；过期预览请重新生成。"/>
-    {previews.length>0?<div className="record-table-wrap"><table className="record-table pending-table"><colgroup><col/><col className="count-col"/><col className="pending-status-col"/><col className="pending-actions-col"/></colgroup><thead><tr><th>方案 / 来源 / 时间</th><th>就绪项</th><th>状态</th><th>操作</th></tr></thead><tbody>{previews.map(item=>{
+    <SectionHeading title="未执行预览" count={shownPreviews.length} description="最近100项 · 关闭软件后仍保留；过期预览请重新生成。"/>
+    {focusIds.length>0&&<div className="notice">当前仅显示此书签本次投递的预览。<button onClick={onClearFocus}>显示全部预览</button></div>}{shownPreviews.length>0?<div className="record-table-wrap"><table className="record-table pending-table"><colgroup><col/><col className="count-col"/><col className="pending-status-col"/><col className="pending-actions-col"/></colgroup><thead><tr><th>方案 / 来源 / 时间</th><th>就绪项</th><th>状态</th><th>操作</th></tr></thead><tbody>{shownPreviews.map(item=>{
      const expired=item.batch.expiresAt<Date.now()/1000,root=roots.find(r=>r.id===item.batch.rootId);
      return <tr key={item.batch.id} data-state={expired?'expired':'preview'}>
       <td><strong className="record-title">{item.batch.profileName}</strong><span className="record-secondary" title={displayPath(root?.path)}>来源：{root?.name||'授权目录已移除'}</span><span className="record-secondary record-timestamp">{new Date(item.batch.createdAt*1000).toLocaleString('zh-CN',{hour12:false})}</span></td>

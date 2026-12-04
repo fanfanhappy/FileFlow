@@ -89,7 +89,8 @@ try {
   await call(page, 'rule_save', {rule: {...rule, id: 'office-rule', profileId: 'office'}});
   await call(page, 'dropzone_configure', {visible: true, profileId: 'office'});
   floating = await findFloating();
-  await until(async () => (await floating.getByRole('combobox', {name: '投递使用方案', exact: true}).inputValue()) === 'office');
+  await until(async () => (await call(floating,'dropzone_status')).profileId==='office');
+  await call(floating,'dropzone_expand',{expanded:true});
   assert.equal(await floating.locator('.floating-drop').evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth), true);
   await assert.rejects(call(floating, 'scan_start', {rootId: 'entry-root'}));
   await assert.rejects(call(floating, 'desktop_action', {action: 'pause'}));
@@ -150,7 +151,7 @@ try {
   await exit(); await delay(500); await attach(); floating = await findFloating();
   assert.equal((await call(page, 'dropzone_status')).profileId, 'office');
   assert.equal((await call(page, 'dropzone_status')).visible, true);
-  const closingFloating = call(floating, 'dropzone_configure', {visible: false, profileId: null});
+  const closingFloating = call(floating, 'dropzone_hide');
   // Check hide from the main window; restoring also wakes throttled hidden-renderer callbacks.
   await until(async () => !(await call(page, 'dropzone_status')).visible);
   await call(page, 'dropzone_configure', {visible: true, profileId: null});
