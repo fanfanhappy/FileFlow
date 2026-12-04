@@ -235,7 +235,10 @@ pub fn isolation_preview(
     selected: &[String],
     profile_id: &str,
 ) -> Result<organizer::Page, String> {
-    if report.cancelled || selected.is_empty() || selected.len() > 10000 {
+    if report.cancelled {
+        return Err("检测已取消，结果不完整，不能生成隔离预览".into());
+    }
+    if selected.is_empty() || selected.len() > 10000 {
         return Err("请从完整检测结果中选择1至10000个副本".into());
     }
     let selected: HashSet<_> = selected.iter().cloned().collect();
@@ -405,5 +408,42 @@ mod tests {
         let r = detect(dir.path(), &scan, &AtomicBool::new(true), |_| {}).unwrap();
         assert!(r.cancelled);
         assert!(r.groups.is_empty());
+    }
+    #[test]
+    fn incomplete_report_never_allows_isolation_even_if_it_contains_a_valid_group() {
+        let (dir, mut c, mut r) = fixture();
+        r.cancelled = true;
+        assert!(isolation_preview(&mut c, &r, &["b.pdf".into()], "default")
+            .err()
+            .expect("expected validation error")
+            .contains("结果不完整"));
+        assert_eq!(fs::read(dir.path().join("a.pdf")).unwrap(), b"same");
+        assert_eq!(fs::read(dir.path().join("b.pdf")).unwrap(), b"same");
+        assert_eq!(organizer::pending_previews(&c).unwrap().len(), 0);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn ads_files_with_identical_primary_content_are_explicitly_excluded() {
+        let (dir, _c, _) = fixture();
+        fs::write(dir.path().join("a.pdf:说明"), b"must preserve this stream").unwrap();
+        assert_eq!(
+            fs::read(dir.path().join("a.pdf:说明")).unwrap(),
+            b"must preserve this stream"
+        );
+        let scan = core::scan(dir.path(), "root".into(), &AtomicBool::new(false)).unwrap();
+        let report = detect(dir.path(), &scan, &AtomicBool::new(false), |_| {}).unwrap();
+        assert!(report
+            .groups
+            .iter()
+            .all(|g| g.files.iter().all(|f| f.path != "a.pdf")));
+        assert!(report
+            .warnings
+            .iter()
+            .any(|s| s.contains("a.pdf") && s.contains("数据流")));
+        assert_eq!(fs::read(dir.path().join("a.pdf")).unwrap(), b"same");
+        assert_eq!(
+            fs::read(dir.path().join("a.pdf:说明")).unwrap(),
+            b"must preserve this stream"
+        );
     }
 }

@@ -10,6 +10,7 @@ playwright-report/
 /releases/
 /FileFlow-*.zip
 /.dsh-acl-report/
+/dsh_ft/
 /src-tauri/gen/
 __pycache__/
 *.py[cod]

@@ -1447,6 +1447,190 @@ mod tests {
         assert_eq!(save_profile(&c, &p).unwrap_err(), "监听间隔应为30至86400秒");
     }
     #[test]
+    fn modified_backup_blocks_replacement_after_a_deterministic_pause() {
+        let (root, _db, mut c, scan) = fixture("copy");
+        fs::create_dir(root.path().join("docs")).unwrap();
+        fs::write(root.path().join("docs/new_a.pdf"), b"old target").unwrap();
+        c.execute(
+            "UPDATE rules SET payload=json_set(payload,'$.conflict','backupReplace')",
+            [],
+        )
+        .unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let ids = p.rows.iter().map(|o| o.id.clone()).collect::<Vec<_>>();
+        let pause = AtomicBool::new(false);
+        let paused = execute_controlled(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &ids,
+            &AtomicBool::new(false),
+            Some(&pause),
+            |_| pause.store(true, Ordering::Relaxed),
+        )
+        .unwrap();
+        assert_eq!(paused.batch.status, "paused");
+        assert_eq!(paused.counts.get("done"), Some(&1));
+        let backup = root
+            .path()
+            .join(secure::normalize_relative(&p.rows[0].target).unwrap());
+        assert_eq!(fs::read(&backup).unwrap(), b"old target");
+        assert!(!root.path().join("docs/new_a.pdf").exists());
+        fs::write(&backup, b"modified backup").unwrap();
+        let remaining = resume_ids(&c, &p.batch.id).unwrap();
+        let result = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &remaining,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.counts.get("failed"), Some(&1));
+        assert!(result
+            .rows
+            .iter()
+            .any(|o| o.reasons.iter().any(|s| s.contains("备份文件已被修改"))));
+        assert_eq!(fs::read(&backup).unwrap(), b"modified backup");
+        assert_eq!(
+            fs::read(root.path().join("a.pdf")).unwrap(),
+            b"original-content"
+        );
+        assert!(!root.path().join("docs/new_a.pdf").exists());
+    }
+    #[test]
+    fn paused_batch_survives_database_reopen_and_keeps_the_original_selection() {
+        let (root, db, mut c, _) = fixture("copy");
+        for name in ["b.pdf", "c.pdf"] {
+            fs::write(root.path().join(name), name.as_bytes()).unwrap();
+        }
+        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let ids = p
+            .rows
+            .iter()
+            .filter(|o| o.source != "c.pdf")
+            .map(|o| o.id.clone())
+            .collect::<Vec<_>>();
+        let pause = AtomicBool::new(false);
+        let paused = execute_controlled(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &ids,
+            &AtomicBool::new(false),
+            Some(&pause),
+            |_| pause.store(true, Ordering::Relaxed),
+        )
+        .unwrap();
+        assert_eq!(paused.batch.status, "paused");
+        assert_eq!(paused.counts.get("done"), Some(&1));
+        drop(c);
+        let mut c = Connection::open(db.path().join("test.db")).unwrap();
+        init(&c).unwrap();
+        assert_eq!(batch(&c, &p.batch.id).unwrap().status, "paused");
+        let remaining = resume_ids(&c, &p.batch.id).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert!(ids.contains(&remaining[0]));
+        assert!(!root.path().join("docs/new_c.pdf").exists());
+        let completed = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &remaining,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(completed.counts.get("done"), Some(&2));
+        assert_eq!(
+            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
+            b"original-content"
+        );
+        assert_eq!(
+            fs::read(root.path().join("docs/new_b.pdf")).unwrap(),
+            b"b.pdf"
+        );
+        assert_eq!(fs::read(root.path().join("c.pdf")).unwrap(), b"c.pdf");
+        assert!(!root.path().join("docs/new_c.pdf").exists());
+    }
+    #[test]
+    fn paused_batch_refuses_changed_rules_without_executing_remaining_files() {
+        let (root, _db, mut c, _) = fixture("copy");
+        fs::write(root.path().join("b.pdf"), b"second").unwrap();
+        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let ids = p.rows.iter().map(|o| o.id.clone()).collect::<Vec<_>>();
+        let pause = AtomicBool::new(false);
+        execute_controlled(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &ids,
+            &AtomicBool::new(false),
+            Some(&pause),
+            |_| pause.store(true, Ordering::Relaxed),
+        )
+        .unwrap();
+        let remaining = resume_ids(&c, &p.batch.id).unwrap();
+        c.execute(
+            "UPDATE rules SET payload=json_set(payload,'$.renameTemplate','changed_{name}')",
+            [],
+        )
+        .unwrap();
+        let error = execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &remaining,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .err()
+        .expect("expected validation error");
+        assert!(error.contains("规则或方案已修改"));
+        assert_eq!(counts(&c, &p.batch.id).unwrap().get("done"), Some(&1));
+        assert_eq!(batch(&c, &p.batch.id).unwrap().status, "paused");
+        assert!(!root.path().join("docs/new_b.pdf").exists());
+        assert!(!root.path().join("docs/changed_b.pdf").exists());
+        assert_eq!(fs::read(root.path().join("b.pdf")).unwrap(), b"second");
+    }
+    #[test]
+    fn cancellation_retry_only_previews_unfinished_selected_files() {
+        let (root, _db, mut c, _) = fixture("copy");
+        for name in ["b.pdf", "c.pdf"] {
+            fs::write(root.path().join(name), name.as_bytes()).unwrap();
+        }
+        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let ids = p
+            .rows
+            .iter()
+            .filter(|o| o.source != "c.pdf")
+            .map(|o| o.id.clone())
+            .collect::<Vec<_>>();
+        let cancel = AtomicBool::new(false);
+        let cancelled = execute(&mut c, &p.batch.id, &p.batch.token, &ids, &cancel, |_| {
+            cancel.store(true, Ordering::Relaxed)
+        })
+        .unwrap();
+        assert_eq!(cancelled.batch.status, "cancelled");
+        assert_eq!(cancelled.counts.get("done"), Some(&1));
+        let retry = retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).unwrap();
+        assert_eq!(retry.batch.status, "preview");
+        assert_eq!(retry.rows.len(), 1);
+        assert_eq!(retry.rows[0].source, "b.pdf");
+        assert!(!root.path().join("docs/new_b.pdf").exists());
+        assert!(!root.path().join("docs/new_c.pdf").exists());
+        assert_eq!(
+            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
+            b"original-content"
+        );
+        assert_eq!(fs::read(root.path().join("b.pdf")).unwrap(), b"b.pdf");
+        assert_eq!(fs::read(root.path().join("c.pdf")).unwrap(), b"c.pdf");
+    }
+    #[test]
     fn moves_copies_and_renames_can_be_undone() {
         for action in ["move", "copy", "rename", "recycle"] {
             let (root, _db, mut c, scan) = fixture(action);
@@ -1834,6 +2018,7 @@ mod tests {
         );
     }
     #[test]
+    #[ignore = "TEMP和项目work须位于不同卷；使用cross_volume过滤器单独运行"]
     fn cross_volume_move_and_undo_preserve_content_and_modified_time() {
         let (root, _db, mut c, scan) = fixture("move");
         let work = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1842,6 +2027,18 @@ mod tests {
             .join("work");
         fs::create_dir_all(&work).unwrap();
         let target = tempfile::tempdir_in(work).unwrap();
+        let source_guard = secure::pin_root(root.path()).unwrap();
+        let target_guard = secure::pin_root(target.path()).unwrap();
+        assert_ne!(
+            source_guard.fingerprint.id.split(':').next(),
+            target_guard.fingerprint.id.split(':').next(),
+            "跨卷测试前置不足：TEMP与项目work实际处于同一卷，不能记为跨卷通过"
+        );
+        eprintln!(
+            "跨卷验证：{} -> {}",
+            source_guard.fingerprint.id, target_guard.fingerprint.id
+        );
+        drop((source_guard, target_guard));
         c.execute(
             "INSERT INTO roots VALUES('target',?1,'target')",
             [target.path().to_string_lossy().as_ref()],

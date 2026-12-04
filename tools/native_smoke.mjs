@@ -37,6 +37,12 @@ try{
  await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('test-root');
  await page.getByRole('button',{name:'扫描',exact:true}).click();
  await until(async()=>await page.getByText('a.pdf',{exact:true}).count());
+ assert.equal(await page.getByRole('status',{name:'扫描快照状态'}).getAttribute('data-source'),'current');
+ await page.reload();await until(async()=>await page.getByRole('combobox',{name:'扫描目录',exact:true}).count());
+ await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('test-root');
+ await until(async()=>await page.getByRole('status',{name:'扫描快照状态'}).count());
+ assert.match(await page.getByRole('status',{name:'扫描快照状态'}).innerText(),/历史快照.*上次扫描/s);
+ await page.screenshot({path:path.join(scratch,'snapshot-restored.png'),fullPage:true});
  await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
  await page.getByRole('button',{name:'授予写入权限…',exact:true}).click();
  let dialog=page.getByRole('dialog',{name:'确认目录权限变更',exact:true});
@@ -46,6 +52,19 @@ try{
  await page.getByRole('button',{name:'文件整理 检查整理前后的变化',exact:true}).click();
  await page.getByRole('button',{name:'生成预览',exact:true}).click();
  await until(async()=>await page.getByRole('button',{name:'执行所选 1 项',exact:true}).isEnabled());
+ const originalProfile=(await invoke('profiles_list')).find(p=>p.id==='default');
+ await page.getByRole('button',{name:'执行所选 1 项',exact:true}).click();
+ await invoke('profile_save',{profile:{...originalProfile,enabled:false}});
+ await until(async()=>!await page.getByRole('dialog',{name:'确认执行整理',exact:true}).count());
+ assert.equal(await page.getByRole('button',{name:'生成预览',exact:true}).isEnabled(),false);
+ assert.equal(await fs.readFile(path.join(source,'a.pdf'),'utf8'),'disposable-original-content');
+ await assert.rejects(invoke('preview_create',{rootId:'test-root',profileId:'default'}));
+ await invoke('profile_save',{profile:originalProfile});
+ await until(async()=>await page.getByRole('button',{name:'生成预览',exact:true}).isEnabled());
+ await page.getByRole('button',{name:'生成预览',exact:true}).click();
+ await until(async()=>await page.getByRole('button',{name:'执行所选 1 项',exact:true}).isEnabled());
+ console.log('PASS real snapshot recovery labels and backend configuration event closes stale confirmation');
+
  await page.getByRole('button',{name:'执行所选 1 项',exact:true}).click();
  dialog=page.getByRole('dialog',{name:'确认执行整理',exact:true});
  assert.equal(await dialog.getByRole('button',{name:'确认执行',exact:true}).isEnabled(),false);
@@ -202,7 +221,7 @@ try{
  assert.equal(await fs.readFile(path.join(source,'b.pdf'),'utf8'),'new disposable content');
  assert.equal((await fs.readdir(path.join(source,'docs'))).length,0);
  console.log('PASS real interval monitor, SQLite pending queue, changed snapshot preview; no automatic file mutations');
- const result={version:info.version,scratch,checks:['independent Folder Monitor UI authority, native events, stability, exclusions, automatic move and undo','profile templates, independent copies, disable gate and backup recovery','old schema migration and database backup','native scan IPC','redesigned editor and card deletion confirmation','read-only default and explicit writable permission','move UI confirmation and history','undo UI confirmation','copy and rename IPC plus undo','backend rejects missing confirmation','30-second monitor detects changes and queues only','duplicate detection, isolation confirmation and undo'],completedAt:new Date().toISOString()};
+ const result={version:info.version,scratch,checks:['snapshot recovery time/source labels and configuration-change invalidation','independent Folder Monitor UI authority, native events, stability, exclusions, automatic move and undo','profile templates, independent copies, disable gate and backup recovery','old schema migration and database backup','native scan IPC','redesigned editor and card deletion confirmation','read-only default and explicit writable permission','move UI confirmation and history','undo UI confirmation','copy and rename IPC plus undo','backend rejects missing confirmation','30-second monitor detects changes and queues only','duplicate detection, isolation confirmation and undo'],completedAt:new Date().toISOString()};
  await fs.writeFile(path.join(project,'work','native-smoke-result.json'),JSON.stringify(result,null,2));
  console.log(JSON.stringify(result,null,2));
 }finally{if(browser)await browser.close().catch(()=>{});child.kill();}

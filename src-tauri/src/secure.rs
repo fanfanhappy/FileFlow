@@ -603,6 +603,11 @@ mod tests {
         )
         .is_err());
         assert!(!dir.path().join("copy.txt").exists());
+        assert_eq!(fs::read(dir.path().join("a.txt")).unwrap(), b"main");
+        assert_eq!(
+            fs::read(dir.path().join("a.txt:extra")).unwrap(),
+            b"extra-content"
+        );
         transfer(
             Transfer {
                 source_root: &root,
@@ -619,5 +624,52 @@ mod tests {
             fs::read(dir.path().join("moved.txt:extra")).unwrap(),
             b"extra-content"
         );
+    }
+    #[test]
+    #[ignore = "TEMP和项目work须位于不同卷；使用cross_volume过滤器单独运行"]
+    fn cross_volume_ads_move_is_refused_without_losing_either_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("work");
+        fs::create_dir_all(&work).unwrap();
+        let destination = tempfile::tempdir_in(work).unwrap();
+        fs::write(dir.path().join("资料.txt"), b"primary").unwrap();
+        fs::write(dir.path().join("资料.txt:extra"), b"preserve ADS").unwrap();
+        let source = pin_root(dir.path()).unwrap();
+        let target = pin_root(destination.path()).unwrap();
+        assert_ne!(
+            source.fingerprint.id.split(':').next(),
+            target.fingerprint.id.split(':').next(),
+            "跨卷测试前置不足：TEMP与项目work实际处于同一卷"
+        );
+        eprintln!(
+            "跨卷ADS保护：{} -> {}",
+            source.fingerprint.id, target.fingerprint.id
+        );
+        let fp = {
+            let (_, file) = lock_file(&source, "资料.txt", false).unwrap();
+            file.fingerprint
+        };
+        let error = transfer(
+            Transfer {
+                source_root: &source,
+                target_root: &target,
+                source: "资料.txt",
+                target: "资料.txt",
+                expected: &fp,
+                copy: false,
+            },
+            |_| Ok(()),
+        )
+        .expect_err("ADS move must be refused");
+        assert!(error.contains("数据流"));
+        assert_eq!(fs::read(dir.path().join("资料.txt")).unwrap(), b"primary");
+        assert_eq!(
+            fs::read(dir.path().join("资料.txt:extra")).unwrap(),
+            b"preserve ADS"
+        );
+        assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 0);
     }
 }

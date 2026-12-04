@@ -20,6 +20,7 @@ test.beforeEach(async({page})=>{
    if(cmd==='scan_latest')return scan;
    if(cmd==='scan_start'){if((window as any).nextScan==='fail')throw Error('读取目录失败');return {...scan,id:'new',timestamp:1796263600,cancelled:(window as any).nextScan==='cancel'};}
    if(cmd==='profile_save'){(window as any).profileWrites++;profile=args.profile;return;}
+   if(cmd==='duplicates_latest')return {id:'incomplete',rootId:'r',createdAt:1796260000,cancelled:true,groups:[{hash:'abc',size:4,files:[{path:'原件.pdf'},{path:'副本.pdf'}]}],total:1,offset:0,reclaimableBytes:4,warnings:[],filesHashed:2,bytesHashed:8};
    if(cmd==='preview_create')return {batch:{id:'p',rootId:'r',profileId:'default',profileName:profile.name,status:'preview',token:'t',createdAt:Date.now()/1000,expiresAt:Date.now()/1000+(window as any).previewSeconds},rows:[{id:'op',source:'中文.pdf',target:'归档/中文.pdf',targetRootName:root.name,action:'copy',rule:'文档',matchedRules:['文档'],state:'ready',reasons:[]}],counts:{ready:1},total:1,offset:0};
    if(cmd==='plan_execute'){(window as any).executions++;throw Error('本回归不允许执行文件操作');}
    throw Error(cmd);
@@ -91,5 +92,14 @@ test('preview expiry closes confirmation without executing and requires regenera
  await page.clock.fastForward(4000);
  await expect(dialog).not.toBeVisible();await expect(page.getByRole('status').filter({hasText:'预览已过期'})).toBeVisible();
  await expect(page.getByRole('button',{name:'执行所选 0 项',exact:true})).toBeDisabled();
+ expect(await page.evaluate(()=>(window as any).executions)).toBe(0);
+});
+
+test('restored cancelled duplicate results cannot select copies or generate isolation',async({page})=>{
+ await page.getByRole('button',{name:'重复文件 内容校验与安全隔离',exact:true}).click();
+ await expect(page.getByText('检测已取消，结果不完整，不能生成隔离预览。',{exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'选择本页副本，保留每组首份',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'生成隔离预览（0）',exact:true})).toBeDisabled();
+ await expect(page.getByRole('checkbox',{name:'隔离 副本.pdf',exact:true})).toBeDisabled();
  expect(await page.evaluate(()=>(window as any).executions)).toBe(0);
 });

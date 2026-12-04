@@ -239,6 +239,22 @@ mod tests {
         .unwrap();
         assert_eq!(done.counts.get("done"), Some(&1));
         assert_eq!(done.counts.get("failed"), Some(&2));
+        let retry = organizer::retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false))
+            .err()
+            .expect("expected validation error");
+        assert!(retry.contains("先撤销已成功步骤"));
+        assert_eq!(
+            organizer::page(&c, &p.batch.id, 0, 200, "all")
+                .unwrap()
+                .counts
+                .get("done"),
+            Some(&1)
+        );
+        assert_eq!(
+            fs::read(dir.path().join("新_中文资料.pdf")).unwrap(),
+            b"data"
+        );
+        assert!(!dir.path().join("新_新_中文资料.pdf").exists());
         let undo = organizer::undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
         assert_eq!(undo.counts.get("undone"), Some(&1));
         assert!(dir.path().join("中文资料.pdf").exists());
@@ -264,6 +280,7 @@ mod tests {
         assert_eq!(p.counts.get("conflict"), Some(&1));
     }
     #[test]
+    #[ignore = "TEMP和项目work须位于不同卷；使用cross_volume过滤器单独运行"]
     fn cross_volume_chain_undo_tracks_restored_identity() {
         let (dir, mut c, scan) = fixture(
             serde_json::json!([{"action":"rename","renameTemplate":"改名_{name}"},{"action":"copy","targetRootId":"other","targetFolder":"备份"},{"action":"move","targetRootId":"r","targetFolder":"返回"}]),
@@ -274,6 +291,18 @@ mod tests {
             .join("work");
         fs::create_dir_all(&work).unwrap();
         let other = tempfile::tempdir_in(work).unwrap();
+        let source_guard = crate::secure::pin_root(dir.path()).unwrap();
+        let target_guard = crate::secure::pin_root(other.path()).unwrap();
+        assert_ne!(
+            source_guard.fingerprint.id.split(':').next(),
+            target_guard.fingerprint.id.split(':').next(),
+            "跨卷测试前置不足：TEMP与项目work实际处于同一卷"
+        );
+        eprintln!(
+            "跨卷动作链：{} -> {}",
+            source_guard.fingerprint.id, target_guard.fingerprint.id
+        );
+        drop((source_guard, target_guard));
         c.execute(
             "INSERT INTO roots VALUES('other',?1,'跨盘测试')",
             [other.path().to_string_lossy().as_ref()],

@@ -28,10 +28,16 @@ try{
  const queue=await invoke('queue_list'),history=await invoke('history_list'),pending=await invoke('preview_list');
  const inaccessible=persisted.previews.filter(id=>!pending.some(p=>p.batch.id===id));
  if(inaccessible.length)findings.push({id:'CLOSURE-01',name:'Pending preview missing after restart',ids:inaccessible});
- for(const id of persisted.previews){assert.equal((await invoke('preview_resume',{id})).batch.status,'preview');}
+ let resumable=0,invalidated=0;
+ for(const id of persisted.previews){
+  try{assert.equal((await invoke('preview_resume',{id})).batch.status,'preview');resumable++;}
+  catch(error){if(/预览已过期或规则已变化|配置方案已停用/.test(String(error)))invalidated++;else throw error;}
+ }
+ assert.ok(resumable>0,'At least one unchanged pending preview must remain resumable');
  await page.getByRole('button',{name:/^待确认任务/}).click();
  assert.ok(await page.getByRole('button',{name:'继续检查',exact:true}).count());
  checks.push({name:'Restart exposes persisted preview in pending UI and resume command',passed:inaccessible.length===0});
+ checks.push({name:'Changed-rule previews refuse resume while unchanged previews remain usable',passed:resumable+invalidated===persisted.previews.length,resumable,invalidated});
  checks.push({name:'Restart preserves saved rules, roots, scan and completed history',passed:(await invoke('rules_list')).length===1&&(await invoke('root_list')).length===1&&history.length>=3&&!!await invoke('scan_latest',{rootId:'test-root'})});
  const folders=await invoke('folder_monitor_list');const paused=folders.find(m=>m.id==='restart-monitor-check');assert.equal(paused.state,'paused');assert.equal(paused.stableSeconds,30);assert.equal(paused.automatic,false);assert.deepEqual(paused.excluded,['排除','docs']);
  checks.push({name:'Independent Folder Monitor settings and paused state survive restart',passed:true});
