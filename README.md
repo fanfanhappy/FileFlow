@@ -1,10 +1,12 @@
-# FileFlow 1.8.0 · Windows
+# FileFlow 1.8.1 · Windows
 
 Tauri 2 + React + TypeScript + Rust + SQLite。本版补齐安全执行与撤销、规则方案、动态命名、拖放待办、目录监听和便携发布流程。完整完成项、验证结果和限制见 [RELEASE_NOTES.md](RELEASE_NOTES.md)。
 
+本次实测问题的修复、开发验证及仍需人工补验的项目，见 [1.8.1 实测修复与补测](docs/1.8.1-实测修复与补测.md)。原1.8.0人工报告保持原样，阻塞项目不自动转为通过。
+
 ## 日常使用
 
-关闭旧窗口后运行项目根目录的 `Start-FileFlow.cmd`，它固定指向当前1.8.0发布目录；也可解压 `FileFlow-1.8.0-windows-x64.zip` 后运行包内 `FileFlow.exe`。Windows 10/11 x64，需要 Microsoft Edge WebView2 Runtime。设置页可核对当前版本，避免误开仍被占用的旧根目录程序。
+关闭旧窗口后运行项目根目录的 `Start-FileFlow.cmd`，它固定指向当前1.8.1发布目录；也可解压 `FileFlow-1.8.1-windows-x64.zip` 后运行包内 `FileFlow.exe`。Windows 10/11 x64，需要 Microsoft Edge WebView2 Runtime。设置页可核对当前版本，避免误开仍被占用的旧根目录程序。
 
 1. 选择目录并扫描。默认只有只读权限，可展开树表、查看容量色条和筛选路径。
 2. 规则管理以八色小卡片展示；点击卡片编辑，支持可视化组合条件、动作和目标模板。保存成功返回卡片页；启停开关立即持久化且不提交其他草稿。
@@ -90,7 +92,7 @@ npm run tauri -- dev
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build_release.ps1
-# releases\FileFlow-1.8.0-windows-x64.zip
+# releases\FileFlow-1.8.1-windows-x64.zip
 # 同时更新根目录 FileFlow.exe；若旧程序正在运行则保留旧文件并提示
 ```
 
@@ -123,7 +125,7 @@ python tools/verify_test_data.py --target D:\AI_Work\FileFlow_Test
 
 设置页显示当前程序位置、版本、构建时间和数据目录。正式数据默认在 `%APPDATA%\app.fileflow.desktop\fileflow.db`。
 
-升级前关闭所有旧版窗口，再替换 `FileFlow.exe`，保留数据目录。首次迁移旧数据库前会自动创建一致性备份 `fileflow-before-v1.8.0-*.db`。本版提供便携包和手动升级；尚无签名安装器或在线自动更新。
+升级前关闭所有旧版窗口，再替换 `FileFlow.exe`，保留数据目录。首次迁移旧数据库前会自动创建一致性备份 `fileflow-before-v<版本>-*.db`。本版提供便携包和手动升级；尚无签名安装器或在线自动更新。
 
 ## 当前边界
 

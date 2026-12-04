@@ -281,7 +281,8 @@ fn initialize_database(dir: &std::path::Path) -> Result<Connection, Box<dyn std:
     )?;
     if schema < 6 && tables > 0 {
         let backup = dir.join(format!(
-            "fileflow-before-v1.8.0-{}.db",
+            "fileflow-before-v{}-{}.db",
+            env!("CARGO_PKG_VERSION"),
             uuid::Uuid::new_v4()
         ));
         c.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])?;
