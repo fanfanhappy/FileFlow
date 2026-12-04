@@ -1,2 +1,2 @@
 @echo off
-start "" "%~dp0releases\FileFlow-1.8.1-windows-x64\FileFlow.exe"
+start "" "%~dp0releases\FileFlow-1.8.2-windows-x64\FileFlow.exe"
