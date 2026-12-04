@@ -10,6 +10,7 @@ test('desktop shell, scanner hierarchy, rule saving and preview require explicit
   const rules:unknown[]=[];
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:Record<string,any>)=>{
+   if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;switch(cmd){case 'profiles_list':return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];case 'root_list':return[root];case 'rules_list':return rules;case 'scan_latest':case 'scan_start':return scan;case 'rule_save':rules.push(args.rule);return;case 'preview_create':return{batch:{id:'batch',rootId:'fixture',profileId:'default',profileName:'默认方案',status:'preview',token:'token'},rows:[{id:'op',source:file.path,target:'文档归档\\report.pdf',targetRootName:root.name,rule:'PDF 文档归档',state:'blocked',action:'move',matchedRules:['PDF 文档归档'],reasons:['目标目录只有只读权限']}],counts:{blocked:1},total:1,offset:0};default:throw new Error('Unexpected command: '+cmd);}
   }}});

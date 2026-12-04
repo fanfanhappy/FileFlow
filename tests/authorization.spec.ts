@@ -18,6 +18,7 @@ test.beforeEach(async({page})=>{
   Object.defineProperty(navigator,'clipboard',{value:{writeText:async(text:string)=>{(window as any).copiedPath=text;}}});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    calls.push({cmd,args});
    if(cmd==='root_list')return structuredClone(roots);

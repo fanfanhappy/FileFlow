@@ -21,3 +21,9 @@ __pycache__/
 .env.*
 !.env.example
 .idea/
+
+/native/fileflow-shell/target/
+
+*.pfx
+*.p12
+*.key

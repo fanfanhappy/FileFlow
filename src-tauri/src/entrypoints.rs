@@ -349,7 +349,8 @@ pub fn start(app: tauri::AppHandle, initial: Option<Request>) {
                     if request.id == id
                         && request.paths.len() <= 1000
                         && request.paths.iter().all(|p| p.is_absolute())
-                        && ["commandLine", "contextMenu"].contains(&request.origin.as_str()) =>
+                        && ["commandLine", "contextMenu", "sendTo", "modernMenu"]
+                            .contains(&request.origin.as_str()) =>
                 {
                     if request.headless {
                         if !request.confirm_read || request.paths.is_empty() {

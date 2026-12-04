@@ -9,6 +9,7 @@ test.beforeEach(async({page})=>{
   Object.assign(window,{ruleDeletes:requests,failDeletion:(id:string)=>{failId=id;}});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;
    if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];

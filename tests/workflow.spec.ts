@@ -11,6 +11,7 @@ test('execution and undo each require a separate checked confirmation; queued ta
   Object.assign(window,{workflowCalls:calls});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    calls.push({cmd,args});
    if(cmd==='root_list')return[root];if(cmd==='rules_list')return[];if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;

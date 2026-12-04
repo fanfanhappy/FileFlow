@@ -8,6 +8,7 @@ test('native drop proposal needs explicit read permission and opens a scoped rea
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:(event:string,id:number)=>listeners.get(event)?.delete(id)}});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{transformCallback:(callback:any)=>{callbacks.set(++sequence,callback);return sequence;},invoke:async(cmd:string,args:any)=>{
+   if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='plugin:event|listen'){const set=listeners.get(args.event)||new Set<number>();set.add(args.handler);listeners.set(args.event,set);return args.handler;}
    if(cmd==='plugin:event|unlisten')return;

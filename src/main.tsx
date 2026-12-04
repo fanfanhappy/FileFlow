@@ -1,3 +1,4 @@
+import {DropzoneSurface} from './DropzoneSurface';
 import React, {useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {invoke,isTauri} from '@tauri-apps/api/core';
@@ -101,4 +102,4 @@ function App(){
  <Modal open={exitConfirm||quitting} title={quitting?'正在安全退出':'确认退出 FileFlow'} description={quitting?'停止新监控轮次，等待当前操作安全结束':'退出会停止全部监控，待确认预览与历史仍保留'} tone="warning" busy={quitting} onClose={()=>setExitConfirm(false)} actions={!quitting&&<><button onClick={()=>setExitConfirm(false)}>继续运行</button><button className="button-danger-quiet" onClick={()=>void closeDesktop(true,true)}>确认退出</button></>}><p>{quitting?'正在保存当前操作结果，请等待；不会强行中断正在写入的文件。':'若只想关闭主窗口，请在常规与启动中选择“转入托盘，继续监控”。当前文件操作在安全边界结束后才退出。'}</p></Modal>
  <footer><span className={busy?'status-dot busy':'status-dot'}/><span>{message}</span><span className="footer-right">{selected||'文件操作仅在明确授权后执行'}<span>Windows · FileFlow V1.9.0</span></span></footer></main></div>;
 }
-createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
+createRoot(document.getElementById('root')!).render(<React.StrictMode>{(window as Window&{__FILEFLOW_SURFACE__?:string}).__FILEFLOW_SURFACE__==='dropzone'?<DropzoneSurface/>:<App/>}</React.StrictMode>);

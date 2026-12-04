@@ -3,6 +3,7 @@ import {installSettingsFixture} from './settings-fixture';
 test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 test('Chinese action chain can be configured, reordered and saved',async({page})=>{
  await page.addInitScript(()=>{let rules:any[]=[];Object.assign(window,{chainRules:()=>rules});Object.defineProperty(window,'isTauri',{value:true});Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
   if(cmd==='root_list'||cmd==='queue_list'||cmd==='preview_list')return[];if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];if(cmd==='rules_list')return rules;if(cmd==='rule_save'){rules=[args.rule];return;}throw Error(cmd);
  }}});});

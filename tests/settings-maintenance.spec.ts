@@ -1,7 +1,8 @@
 import {test,expect} from '@playwright/test';
-import {settingsFixture} from './settings-fixture';
+import {settingsFixture,installEntryFixture} from './settings-fixture';
 test.use({timezoneId:'Asia/Hong_Kong'});
 test.beforeEach(async({page})=>{
+ await installEntryFixture(page);
  await page.addInitScript(initial=>{
   let snapshot=structuredClone(initial);const calls:any[]=[];let backups:any[]=[];let rules:any[]=[];let profiles=[{id:'default',name:'默认方案',enabled:true,rootIds:[],monitorEnabled:false,intervalSeconds:60}];
   const roots=[{id:'r',name:'测试资料',path:'D:\\测试资料',access:'readWrite'}];
@@ -10,6 +11,7 @@ test.beforeEach(async({page})=>{
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
    calls.push({cmd,args});
    if(cmd==='desktop_status')return{trayReady:true,monitoringPaused:false,quitting:false,running:2,paused:1,stopped:0,legacy:0,pending:3,error:''};
+   if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone(snapshot);
    if(cmd==='settings_set'){if(args.revision!==snapshot.revision)throw Error('设置已被其他操作更新，请重新加载');if(args.values.previewTtlMinutes<5||args.values.previewTtlMinutes>60)throw Error('新预览有效期应为5至60分钟');snapshot={...snapshot,values:structuredClone(args.values),revision:snapshot.revision+1};return structuredClone(snapshot);}
    if(cmd==='settings_reset'){const groups:Record<string,string[]>={general:['startupPage','defaultProfileId','closeBehavior'],scan:['includeSpecial','scanPageSize','previewPageSize','previewTtlMinutes','restoreSnapshot'],safety:['defaultConflict'],monitor:['monitorIntervalSeconds','monitorStableSeconds','monitorRecursive','monitorExcluded']};const values=structuredClone(args.values);for(const key of groups[args.group])values[key]=(snapshot.defaults as any)[key];return values;}

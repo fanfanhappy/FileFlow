@@ -34,6 +34,14 @@ pub fn propose_external(
     profile: Option<&str>,
     origin: &str,
 ) -> Result<(), String> {
+    propose_with_profile(app, paths, profile, origin).map(|_| ())
+}
+pub fn propose_with_profile(
+    app: &tauri::AppHandle,
+    paths: Vec<PathBuf>,
+    profile: Option<&str>,
+    origin: &str,
+) -> Result<DropProposal, String> {
     let roots = authorization_roots(&paths)?;
     let s = app.state::<State>();
     let c = s.db.lock().map_err(|e| e.to_string())?;
@@ -65,8 +73,8 @@ pub fn propose_external(
     proposals.push_back(proposal.clone());
     drop(proposals);
     drop(pending);
-    let _ = app.emit("fileflow:drop-proposal", proposal);
-    Ok(())
+    let _ = app.emit("fileflow:drop-proposal", &proposal);
+    Ok(proposal)
 }
 #[tauri::command]
 pub fn drop_pending(s: tauri::State<State>) -> Result<Option<DropProposal>, String> {

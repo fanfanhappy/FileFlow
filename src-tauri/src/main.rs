@@ -14,11 +14,14 @@ use tauri::Manager;
 mod authorization_commands;
 mod commands;
 mod desktop;
+mod dropzone;
 mod duplicate_commands;
 mod entrypoints;
 mod input;
 mod maintenance_commands;
+mod modern_menu;
 mod monitor_commands;
+mod sendto;
 mod settings_commands;
 mod shell_menu;
 struct State {
@@ -336,101 +339,139 @@ fn main() {
                 authorization_cache: Mutex::new(fileflow::authorization::InventoryCache::default()),
             });
             desktop::start(app.handle());
+            dropzone::start(app.handle());
             entrypoints::start(app.handle().clone(), launch.request);
             input::start_monitor(app.handle().clone());
             monitor_commands::start(app.handle().clone());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            root_list,
-            desktop::desktop_status,
-            desktop::desktop_action,
-            desktop::desktop_close,
-            settings_commands::settings_get,
-            settings_commands::settings_set,
-            settings_commands::settings_reset,
-            maintenance_commands::maintenance_overview,
-            maintenance_commands::maintenance_areas,
-            maintenance_commands::maintenance_backup,
-            maintenance_commands::maintenance_export,
-            maintenance_commands::maintenance_prepare_restore,
-            maintenance_commands::maintenance_restore,
-            maintenance_commands::maintenance_discard_restore,
-            maintenance_commands::maintenance_open,
-            authorization_commands::authorization_overview,
-            authorization_commands::authorization_audit,
-            authorization_commands::authorization_change,
-            authorization_commands::authorization_probe,
-            authorization_commands::authorization_open,
-            select_directory,
-            root_remove,
-            scan_start,
-            scan_cancel,
-            scan_progress,
-            scan_latest,
-            rules_list,
-            rule_save,
-            rule_set_enabled,
-            rule_delete,
-            preview_plan,
-            commands::root_permissions,
-            monitor_commands::folder_monitor_list,
-            monitor_commands::folder_monitor_save,
-            monitor_commands::folder_monitor_control,
-            monitor_commands::folder_monitor_delete,
-            monitor_commands::folder_monitor_runs,
-            monitor_commands::folder_monitor_latest_runs,
-            monitor_commands::folder_monitor_archives,
-            commands::profiles_list,
-            commands::profile_save,
-            commands::profile_delete,
-            commands::profile_duplicate,
-            commands::profile_backup,
-            commands::profile_backups,
-            commands::profile_restore,
-            commands::profile_templates,
-            commands::profile_from_template,
-            commands::preview_create,
-            commands::preview_page,
-            commands::preview_ready_ids,
-            commands::rule_test,
-            commands::plan_execute,
-            commands::operation_pause,
-            commands::plan_resume,
-            commands::batch_retry,
-            commands::exception_list,
-            commands::operation_progress,
-            commands::operation_cancel,
-            commands::history_list,
-            commands::preview_list,
-            commands::preview_resume,
-            commands::preview_regenerate,
-            commands::preview_discard,
-            commands::batch_recover,
-            commands::batch_undo,
-            commands::rule_duplicate,
-            commands::rules_export,
-            commands::rules_import,
-            commands::app_info,
-            duplicate_commands::duplicates_start,
-            duplicate_commands::duplicates_latest,
-            duplicate_commands::duplicates_page,
-            duplicate_commands::duplicates_progress,
-            duplicate_commands::duplicates_cancel,
-            duplicate_commands::duplicates_preview,
-            shell_menu::shell_status,
-            shell_menu::shell_install,
-            shell_menu::shell_remove,
-            input::drop_pending,
-            input::drop_preview,
-            input::drop_dismiss,
-            input::drop_accept,
-            input::queue_list,
-            input::queue_dismiss,
-            input::queue_preview,
-            input::monitor_status
-        ])
+        .invoke_handler({
+            let handler: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> =
+                Box::new(tauri::generate_handler![
+                    root_list,
+                    dropzone::dropzone_status,
+                    dropzone::dropzone_configure,
+                    dropzone::dropzone_submit,
+                    dropzone::dropzone_feedback,
+                    modern_menu::modern_menu_status,
+                    modern_menu::modern_menu_change,
+                    sendto::sendto_status,
+                    sendto::sendto_change,
+                    sendto::sendto_open,
+                    desktop::desktop_status,
+                    desktop::desktop_action,
+                    desktop::desktop_close,
+                    settings_commands::settings_get,
+                    settings_commands::settings_set,
+                    settings_commands::settings_reset,
+                    maintenance_commands::maintenance_overview,
+                    maintenance_commands::maintenance_areas,
+                    maintenance_commands::maintenance_backup,
+                    maintenance_commands::maintenance_export,
+                    maintenance_commands::maintenance_prepare_restore,
+                    maintenance_commands::maintenance_restore,
+                    maintenance_commands::maintenance_discard_restore,
+                    maintenance_commands::maintenance_open,
+                    authorization_commands::authorization_overview,
+                    authorization_commands::authorization_audit,
+                    authorization_commands::authorization_change,
+                    authorization_commands::authorization_probe,
+                    authorization_commands::authorization_open,
+                    select_directory,
+                    root_remove,
+                    scan_start,
+                    scan_cancel,
+                    scan_progress,
+                    scan_latest,
+                    rules_list,
+                    rule_save,
+                    rule_set_enabled,
+                    rule_delete,
+                    preview_plan,
+                    commands::root_permissions,
+                    monitor_commands::folder_monitor_list,
+                    monitor_commands::folder_monitor_save,
+                    monitor_commands::folder_monitor_control,
+                    monitor_commands::folder_monitor_delete,
+                    monitor_commands::folder_monitor_runs,
+                    monitor_commands::folder_monitor_latest_runs,
+                    monitor_commands::folder_monitor_archives,
+                    commands::profiles_list,
+                    commands::profile_save,
+                    commands::profile_delete,
+                    commands::profile_duplicate,
+                    commands::profile_backup,
+                    commands::profile_backups,
+                    commands::profile_restore,
+                    commands::profile_templates,
+                    commands::profile_from_template,
+                    commands::preview_create,
+                    commands::preview_page,
+                    commands::preview_ready_ids,
+                    commands::rule_test,
+                    commands::plan_execute,
+                    commands::operation_pause,
+                    commands::plan_resume,
+                    commands::batch_retry,
+                    commands::exception_list,
+                    commands::operation_progress,
+                    commands::operation_cancel,
+                    commands::history_list,
+                    commands::preview_list,
+                    commands::preview_resume,
+                    commands::preview_regenerate,
+                    commands::preview_discard,
+                    commands::batch_recover,
+                    commands::batch_undo,
+                    commands::rule_duplicate,
+                    commands::rules_export,
+                    commands::rules_import,
+                    commands::app_info,
+                    duplicate_commands::duplicates_start,
+                    duplicate_commands::duplicates_latest,
+                    duplicate_commands::duplicates_page,
+                    duplicate_commands::duplicates_progress,
+                    duplicate_commands::duplicates_cancel,
+                    duplicate_commands::duplicates_preview,
+                    shell_menu::shell_status,
+                    shell_menu::shell_install,
+                    shell_menu::shell_remove,
+                    input::drop_pending,
+                    input::drop_preview,
+                    input::drop_dismiss,
+                    input::drop_accept,
+                    input::queue_list,
+                    input::queue_dismiss,
+                    input::queue_preview,
+                    input::monitor_status
+                ]);
+            move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+                if invoke.message.webview_ref().label() == "dropzone"
+                    && !matches!(
+                        invoke.message.command(),
+                        "dropzone_status"
+                            | "dropzone_configure"
+                            | "dropzone_submit"
+                            | "desktop_action"
+                    )
+                {
+                    invoke.resolver.reject("悬浮投递仅可提交预览请求");
+                    return true;
+                }
+                handler(invoke)
+            }
+        })
         .on_window_event(|window, event| {
+            if window.label() == "dropzone" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let handle = window.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = dropzone::dropzone_configure(Some(false), None, handle).await;
+                    });
+                }
+                return;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 desktop::request(window.app_handle(), false);

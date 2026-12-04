@@ -3,6 +3,7 @@ import {installSettingsFixture} from './settings-fixture';
 test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 test('Chinese profile manager enables/disables, creates templates and confirms deletion',async({page})=>{
  await page.addInitScript(()=>{let profiles=[{id:'default',name:'默认方案',enabled:true,rootIds:[],monitorEnabled:false,intervalSeconds:60}];Object.assign(window,{profileWrites:[]});Object.defineProperty(window,'isTauri',{value:true});Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
  if(cmd==='root_list'||cmd==='rules_list'||cmd==='queue_list'||cmd==='preview_list')return[];if(cmd==='profiles_list')return profiles;
  if(cmd==='profile_templates')return[{id:'photos',name:'照片整理',description:'按文件修改时间分类，尚不读取拍摄时间'}];

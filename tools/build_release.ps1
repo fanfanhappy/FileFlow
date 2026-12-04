@@ -1,4 +1,4 @@
-param([switch]$SkipBuild, [string]$OutputDirectory = '')
+param([switch]$SkipBuild, [string]$OutputDirectory = '', [string]$CertificateThumbprint = '')
 $ErrorActionPreference = 'Stop'
 $projectPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $previousPath = Get-Location
@@ -21,8 +21,13 @@ try {
     Copy-Item -LiteralPath $binary -Destination $releaseExe -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'README.md') -Destination (Join-Path $releasePath 'README.md') -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'RELEASE_NOTES.md') -Destination (Join-Path $releasePath 'RELEASE_NOTES.md') -Force
+    & (Join-Path $PSScriptRoot 'build_modern_menu.ps1') -OutputDirectory $releasePath -SkipBuild:$SkipBuild -CertificateThumbprint $CertificateThumbprint
+    if ($LASTEXITCODE -ne 0) { throw 'Modern entry build failed.' }
     $hash = (Get-FileHash -LiteralPath $releaseExe -Algorithm SHA256).Hash
-    [ordered]@{product='FileFlow';version=$version;platform='windows-x64';packagedAtUtc=[DateTime]::UtcNow.ToString('o');entrypoint='FileFlow.exe';sha256=$hash;upgrade='Close FileFlow, replace executable, retain AppData. First legacy schema upgrade creates a database backup.'} |
+    $entryHashes=[ordered]@{shellDll=(Get-FileHash -LiteralPath (Join-Path $releasePath 'FileFlow.Shell.dll') -Algorithm SHA256).Hash}
+    $identity=Join-Path $releasePath ('modern\'+$(if($CertificateThumbprint){'FileFlow.identity.msix'}else{'FileFlow.identity.unsigned.msix'}))
+    if (Test-Path -LiteralPath $identity) { $entryHashes.identity=(Get-FileHash -LiteralPath $identity -Algorithm SHA256).Hash }
+    [ordered]@{entrySha256=$entryHashes;modernMenu=$(if($CertificateThumbprint){'signed, Windows trust validation required'}else{'unsigned preparation only, not installed'});product='FileFlow';version=$version;platform='windows-x64';packagedAtUtc=[DateTime]::UtcNow.ToString('o');entrypoint='FileFlow.exe';sha256=$hash;upgrade='Close FileFlow, replace executable, retain AppData. First legacy schema upgrade creates a database backup.'} |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $releasePath 'manifest.json') -Encoding utf8
     $cli = Join-Path $releasePath 'FileFlow-CLI.cmd'
     Set-Content -LiteralPath $cli -Value ('@echo off' + "`r`n" + 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0FileFlow-CLI.ps1" %*' + "`r`n" + 'exit /b %errorlevel%' + "`r`n") -Encoding ascii -NoNewline
@@ -30,6 +35,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'FileFlow-CLI.ps1') -Destination $cliScript -Force
     $zip = Join-Path $OutputDirectory "FileFlow-$version-windows-x64.zip"
     $files = @($releaseExe, (Join-Path $releasePath 'README.md'), (Join-Path $releasePath 'RELEASE_NOTES.md'), (Join-Path $releasePath 'manifest.json'), $cli, $cliScript)
+    $files += @((Join-Path $releasePath 'FileFlow.Shell.dll'),(Join-Path $releasePath 'modern'))
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
     $launcher = '@echo off' + "`r`n" + 'start "" "%~dp0releases\FileFlow-' + $version + '-windows-x64\FileFlow.exe"' + "`r`n"
     if ($OutputDirectory -eq (Join-Path $projectPath 'releases')) {

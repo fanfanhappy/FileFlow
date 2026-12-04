@@ -63,7 +63,17 @@ pub fn desktop_status(app: tauri::AppHandle) -> Result<Status, String> {
 }
 
 #[tauri::command]
-pub async fn desktop_action(action: String, app: tauri::AppHandle) -> Result<(), String> {
+pub async fn desktop_action(
+    action: String,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    if window.label() == "dropzone" && action != "show" {
+        return Err("请在主窗口或托盘管理后台监控".into());
+    }
+    action_internal(action, app).await
+}
+async fn action_internal(action: String, app: tauri::AppHandle) -> Result<(), String> {
     match action.as_str() {
         "show" => show(&app),
         "exit" => request(&app, true),
@@ -162,13 +172,25 @@ pub fn start(app: &tauri::AppHandle) {
         let summary = MenuItem::with_id(app, "summary", "正在读取监控状态…", false, None::<&str>)?;
         let toggle = MenuItem::with_id(app, "toggle", "暂停全部监控", true, None::<&str>)?;
         let exit = MenuItem::with_id(app, "exit", "退出 FileFlow…", true, None::<&str>)?;
-        let menu = Menu::with_items(app, &[&open, &summary, &toggle, &exit])?;
+        let dropzone = MenuItem::with_id(app, "dropzone", "显示悬浮投递", true, None::<&str>)?;
+        let menu = Menu::with_items(app, &[&open, &dropzone, &summary, &toggle, &exit])?;
         let mut tray = TrayIconBuilder::with_id("fileflow-background")
             .menu(&menu)
             .tooltip("FileFlow · 后台监控")
             .show_menu_on_left_click(false)
             .on_menu_event(|app, event| match event.id.as_ref() {
                 "show" => show(app),
+                "dropzone" => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) =
+                            super::dropzone::dropzone_configure(Some(true), None, app.clone()).await
+                        {
+                            let _ = app.emit("fileflow:input-error", error);
+                            show(&app);
+                        }
+                    });
+                }
                 "exit" => request(app, true),
                 "toggle" => {
                     let app = app.clone();
@@ -178,7 +200,7 @@ pub fn start(app: &tauri::AppHandle) {
                         } else {
                             "pause"
                         };
-                        if let Err(error) = desktop_action(action.into(), app.clone()).await {
+                        if let Err(error) = action_internal(action.into(), app.clone()).await {
                             if let Ok(mut s) = app.state::<Desktop>().status.lock() {
                                 s.error = error;
                             }

@@ -2,6 +2,7 @@ import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {Modal} from './Modal';
 import {StatusTag} from './Presentation';
 import {DirectoryCenter} from './DirectoryCenter';
+import {EntryPointsPanel} from './EntryPointsPanel';
 import {BackgroundPanel} from './BackgroundPanel';
 import {MaintenancePanel} from './MaintenancePanel';
 import {ProfilesManager} from './ProfilesManager';
@@ -50,6 +51,7 @@ export function SettingsPanel({active,roots,profiles,profileId,busy,call,onPick,
    {group==='monitor'&&<BackgroundPanel active={active&&group==='monitor'} busy={locked} call={call} onExit={onExit} onWorking={setMaintenanceWorking}/>}
    <MaintenancePanel active={active&&group==='maintenance'} roots={roots} busy={busy||saving} call={call} onLoadDefaults={values=>{if(!base){setError('全局设置尚未载入，方案已恢复；请重新加载设置后再载入默认值。');return;}setError('');setDraft(values);setNotice('备份中的默认值已载入草稿，点击保存后才生效。');}} onRestored={onRefreshProfiles} onManageProfiles={()=>setManageProfiles(true)} onDirectories={()=>setGroup('directories')} onWorking={setMaintenanceWorking}/>
    <section className="settings-section" id="setting-integration" tabIndex={-1} hidden={group!=='integration'}><h3><PanelTop size={17}/>资源管理器右键菜单</h3><p>文件、文件夹或目录空白处右键 → 使用 FileFlow 整理。仅安装到当前用户，选择方案后生成预览，不自动执行。</p>{shell&&<><div className="settings-shell-state"><StatusTag state={shell.needsUpdate?'expired':shell.installed?'enabled':'stopped'} label={shell.needsUpdate?'菜单需要更新':shell.installed?'右键菜单已安装':'右键菜单未安装'}/></div><div className="record-actions"><button className="button-accent" disabled={locked} onClick={()=>{setShellChecked(false);setShellAction('install');}}>{shell.installed||shell.needsUpdate?'更新右键菜单':'安装右键菜单'}</button><button className="button-danger-quiet" disabled={locked||(!shell.installed&&!shell.needsUpdate)} onClick={()=>{setShellChecked(false);setShellAction('remove');}}>移除右键菜单</button></div></>}<details className="settings-more"><summary>Windows 11 与命令行说明</summary><p>当前菜单通常位于Windows 11“显示更多选项”。CLI命令为 FileFlow-CLI.cmd --help，只生成只读预览，不提供执行开关。</p></details></section>
+   {group==='integration'&&<EntryPointsPanel active={active&&group==='integration'} call={call} busy={locked} onWorking={setMaintenanceWorking}/>}
    {info&&<section className="settings-section settings-app-info" id="setting-about" tabIndex={-1} hidden={group!=='about'}><h3><Info size={17}/>FileFlow <span className="app-version">{info.version}</span></h3><dl className="settings-facts"><div><dt>构建时间</dt><dd>{new Date(Number(info.buildTimestamp)*1000).toLocaleString('zh-CN',{hour12:false})}</dd></div><div><dt>当前程序</dt><dd><code>{info.executable}</code></dd></div><div><dt>本地数据</dt><dd><code>{info.dataDirectory}</code></dd></div><div><dt>升级方式</dt><dd>{info.upgradeMode}</dd></div><div><dt>隐私</dt><dd>文件留在本机。扫描默认读取元数据，查重和完整性校验读取内容，不上传。</dd></div></dl></section>}
    </>}
   </div></div>

@@ -3,6 +3,7 @@ import {installSettingsFixture} from './settings-fixture';
 test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 test('visual advanced condition and tester show unmatched reasons without executing',async({page})=>{
  await page.addInitScript(()=>{Object.defineProperty(window,'isTauri',{value:true});Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
   if(cmd==='root_list')return[{id:'r',path:'D:\\sample',name:'sample'}];if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];if(['rules_list','queue_list','preview_list'].includes(cmd))return[];if(cmd==='scan_latest')return null;
   if(cmd==='rule_test')return{matched:0,total:1,offset:0,rows:[{operation:{id:'o',source:'invoice.pdf',target:'',targetRootName:'sample',state:'unmatched',action:'ignore',reasons:['创建时间不在区间'],matchedRules:[]},explanation:{condition:JSON.stringify(args.rule.condition),matched:false,actual:'创建时间：2026-01-01',children:[]}}]};throw Error(cmd);

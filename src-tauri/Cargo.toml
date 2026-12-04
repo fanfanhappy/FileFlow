@@ -16,9 +16,12 @@ uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10"
 chrono = "0.4"
 regex = "1"
+url = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Console", "Win32_System_Registry", "Win32_Security"] }
+
+windows = { version = "0.62.2", features = ["Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_UI_WindowsAndMessaging", "Management_Deployment", "Foundation", "ApplicationModel"] }
 
 [dev-dependencies]
 tempfile = "3"

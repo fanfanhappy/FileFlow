@@ -60,6 +60,14 @@ pub fn parse(args: Vec<OsString>, cwd: &Path) -> Result<Invocation, String> {
                     request.origin = "contextMenu".into();
                     continue;
                 }
+                Some("--send-to") => {
+                    request.origin = "sendTo".into();
+                    continue;
+                }
+                Some("--modern-menu") => {
+                    request.origin = "modernMenu".into();
+                    continue;
+                }
                 Some("--headless") => {
                     request.headless = true;
                     continue;
@@ -100,7 +108,10 @@ pub fn parse(args: Vec<OsString>, cwd: &Path) -> Result<Invocation, String> {
     if !request.headless && (request.confirm_read || output.is_some()) {
         return Err("--confirm-read 与 --output 仅用于 --headless 预览".into());
     }
-    if request.paths.is_empty() && (request.profile.is_some() || request.origin == "contextMenu") {
+    if request.paths.is_empty()
+        && (request.profile.is_some()
+            || ["contextMenu", "sendTo", "modernMenu"].contains(&request.origin.as_str()))
+    {
         return Err("请选择至少一个文件或目录".into());
     }
     let output = output.map(|p| if p.is_absolute() { p } else { cwd.join(p) });
@@ -227,6 +238,28 @@ pub fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shell_entry_origins_preserve_selected_unicode_paths_and_cannot_execute() {
+        for (flag, origin) in [("--send-to", "sendTo"), ("--modern-menu", "modernMenu")] {
+            let Invocation::Open { request, .. } = parse(
+                vec![
+                    flag.into(),
+                    "--".into(),
+                    r"D:\中文 & 空格\甲.txt".into(),
+                    r"D:\中文\乙.txt".into(),
+                ],
+                Path::new(r"D:\"),
+            )
+            .unwrap() else {
+                panic!("expected request")
+            };
+            assert_eq!(request.origin, origin);
+            assert_eq!(request.paths.len(), 2);
+            assert!(!request.headless);
+            assert!(!request.confirm_read);
+            assert!(parse(vec![flag.into(), "--execute".into()], Path::new(r"D:\")).is_err());
+        }
+    }
     #[test]
     fn chinese_cli_quotes_paths_and_rejects_execution() {
         let cwd = std::env::current_dir().unwrap();

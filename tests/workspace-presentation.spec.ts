@@ -25,6 +25,7 @@ test.beforeEach(async({page})=>{
   Object.assign(window,{workspaceCalls:[],dialogDrop:false});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    (window as any).workspaceCalls.push({cmd,args});
    if(cmd==='drop_pending')return(window as any).dialogDrop?{id:'drop-ticket',paths:[roots[0].path+'\\合同.pdf'],authorizationRoots:[roots[0].path],requiresAuthorization:true}:null;
