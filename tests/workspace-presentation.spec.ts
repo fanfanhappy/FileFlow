@@ -20,10 +20,12 @@ test.beforeEach(async({page})=>{
   const preview={batch:batch('fresh'),rows:operations,counts:{ready:1,conflict:1,blocked:1,unmatched:1},offset:0,total:4};
   const history=[{batch:batch('h1','completed'),counts:{done:12,failed:0}},{batch:batch('h2','completed'),counts:{done:3,failed:2}},{batch:batch('h3','paused'),counts:{done:1,ready:4}},{batch:batch('h4','interrupted'),counts:{done:2,failed:1}}];
   const duplicates={id:'dups',rootId:'r',createdAt:now-900,cancelled:false,groups:[{hash:'a'.repeat(64),size:524288,files:[{path:'项目甲/'+file.name},{path:'旧备份/项目甲/'+file.name},{path:'重复下载/'+file.name}]}],total:1,offset:0,reclaimableBytes:1048576,warnings:['临时下载.part：暂未纳入检测'],filesHashed:4,bytesHashed:1572864,nameGroupCount:1,nameGroups:[{name:'Report.pdf',files:[{path:'客户甲/Report.pdf',size:100},{path:'客户乙/Report.pdf',size:120}]}]};
-  Object.assign(window,{workspaceCalls:[]});
+  Object.assign(window,{workspaceCalls:[],dialogDrop:false});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
    (window as any).workspaceCalls.push({cmd,args});
+   if(cmd==='drop_pending')return(window as any).dialogDrop?{id:'drop-ticket',paths:[roots[0].path+'\\合同.pdf'],authorizationRoots:[roots[0].path],requiresAuthorization:true}:null;
+   if(cmd==='drop_dismiss'){(window as any).dialogDrop=false;return;}
    if(cmd==='root_list')return roots;if(cmd==='profiles_list')return profiles;if(cmd==='rules_list')return rules;
    if(cmd==='scan_latest'||cmd==='scan_start')return scan;
    if(cmd==='queue_list')return[{id:'task',rootId:'r',rootName:roots[0].name,profileId:'default',profileName:profiles[0].name,createdAt:now-60,state:'pending'}];
@@ -37,6 +39,7 @@ test.beforeEach(async({page})=>{
    if(cmd==='shell_status')return{installed:true,needsUpdate:false,command:null};
    if(cmd==='folder_monitor_list')return[{id:'m',rootId:'r',profileId:'default',state:'running',intervalSeconds:30,stableSeconds:15,recursive:true,excluded:[],automatic:false}];
    if(cmd==='folder_monitor_runs'||cmd==='folder_monitor_latest_runs')return[{id:'run',monitorId:'m',createdAt:now,status:'preview',message:'已生成待确认预览',stableFiles:3,batchId:'fresh',rootName:roots[0].name,profileName:profiles[0].name}];
+   if(cmd==='folder_monitor_archives')return[{id:'old-run',monitorId:'removed',createdAt:now,status:'completed',message:'原监控检查完成',stableFiles:1,batchId:null,rootName:'旧下载目录',rootPath:roots[0].path,profileName:profiles[0].name}];
    if(cmd==='profile_backups')return[{id:'b',name:'办公资料归档备份',createdAt:now-86400}];
    if(cmd==='profile_templates')return[{id:'office',name:'办公文件整理',description:'Word、Excel、PDF分类归档'}];
    throw Error('Presentation fixture forbids '+cmd);
@@ -87,4 +90,67 @@ test('history details, rule editor and profile manager fit compact dialogs with 
  const profiles=page.getByRole('dialog',{name:'管理规则方案',exact:true});
  await expect(profiles.getByRole('button',{name:'保存方案',exact:true})).toBeVisible();
  await page.screenshot({path:'work/workspaces/profiles-compact.png',fullPage:true});
+});
+
+
+test('configuration, record and confirmation dialogs preserve hierarchy and fixed actions at both sizes',async({page})=>{
+ for(const [size,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){
+  await page.setViewportSize({width,height});
+  async function inspect(title:string,id:string){
+   const dialog=page.getByRole('dialog',{name:title,exact:true});await expect(dialog).toBeVisible();
+   const bounds=await dialog.boundingBox();expect(bounds!.x).toBeGreaterThanOrEqual(0);expect(bounds!.y).toBeGreaterThanOrEqual(0);
+   expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width);expect(bounds!.y+bounds!.height).toBeLessThanOrEqual(height);
+   const content=dialog.locator('.workflow-dialog-content');
+   expect(await content.evaluate(el=>el.scrollWidth<=el.clientWidth+1),id+' content width').toBe(true);
+   await content.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+   await expect(dialog.locator('.workflow-dialog-title')).toBeInViewport();
+   for(const button of await dialog.locator('.workflow-dialog-actions button').all())await expect(button).toBeInViewport();
+   await content.evaluate(el=>{el.scrollTop=0;});
+   await page.screenshot({path:`work/dialogs/${id}-${size}.png`,fullPage:true});
+   return dialog;
+  }
+  await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();
+  await page.locator('.monitor-card').getByRole('button',{name:'设置',exact:true}).click();
+  let dialog=await inspect('设置文件夹监控','monitor-settings');
+  await dialog.getByLabel('自动整理稳定文件，无需逐次确认',{exact:true}).check();
+  await expect(dialog.getByRole('button',{name:'确认授权并保存',exact:true})).toBeDisabled();
+  await inspect('设置文件夹监控','monitor-authority');
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await page.locator('.monitor-card').getByRole('button',{name:'移除',exact:true}).click();
+  dialog=await inspect('移除监控配置','monitor-remove');await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await page.getByRole('button',{name:'已移除监控',exact:true}).click();
+  dialog=await inspect('已移除的监控','monitor-archives');await dialog.locator('.monitor-archive-list button').click();
+  dialog=await inspect('目录运行记录','monitor-records');await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+  await page.getByRole('button',{name:'授予写入权限…',exact:true}).click();
+  dialog=await inspect('确认目录权限变更','permissions');await expect(dialog.getByRole('button',{name:'确认变更',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await page.getByRole('button',{name:'更新右键菜单',exact:true}).click();
+  dialog=await inspect('安装或更新右键菜单','shell-update');await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await page.getByRole('button',{name:'移除右键菜单',exact:true}).click();
+  dialog=await inspect('移除右键菜单','shell-remove');await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();
+  await page.getByRole('button',{name:'查看详情',exact:true}).first().click();
+  dialog=await inspect('操作批次详情','batch-detail');await dialog.getByRole('button',{name:'撤销本批次…',exact:true}).click();
+  dialog=await inspect('确认撤销本批次','undo');await expect(dialog.getByRole('button',{name:'确认撤销',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'返回详情',exact:true}).click();
+  await page.getByRole('dialog',{name:'操作批次详情',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
+  await page.getByRole('button',{name:'查看详情',exact:true}).nth(2).click();
+  await page.getByRole('dialog',{name:'操作批次详情',exact:true}).getByRole('button',{name:'继续任务…',exact:true}).click();
+  dialog=await inspect('确认继续任务','resume');await expect(dialog.getByRole('button',{name:'确认继续',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await page.getByRole('dialog',{name:'操作批次详情',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
+  await page.getByRole('button',{name:'文件整理 检查整理前后的变化',exact:true}).click();await page.getByRole('button',{name:'生成预览',exact:true}).click();
+  await page.getByRole('button',{name:/^执行所选/}).click();
+  dialog=await inspect('确认执行整理','execute');await expect(dialog.getByRole('button',{name:'确认执行',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'返回检查',exact:true}).click();
+  await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();
+  await page.locator('.compact-rule-card').first().getByRole('button',{name:/^删除规则/}).click();
+  dialog=await inspect('删除规则','rule-delete');await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await page.getByRole('button',{name:'管理方案',exact:true}).click();
+  dialog=await inspect('管理规则方案','profile-settings');await dialog.getByRole('button',{name:'常用模板',exact:true}).click();
+  await expect(dialog.getByRole('button',{name:'使用此模板',exact:true})).toBeVisible();await inspect('管理规则方案','profile-templates');
+  await dialog.getByRole('button',{name:'备份恢复',exact:true}).click();await expect(dialog.getByRole('button',{name:'恢复为新方案',exact:true})).toBeVisible();await inspect('管理规则方案','profile-backups');
+  await dialog.getByRole('button',{name:'关闭对话框',exact:true}).click();
+  await page.evaluate(()=>{(window as any).dialogDrop=true;});
+  dialog=await inspect('选择整理方案','input-proposal');await expect(dialog.getByRole('button',{name:'生成整理预览',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();
+ }
+ const calls=await page.evaluate(()=>(window as any).workspaceCalls);
+ expect(calls.some((c:any)=>['plan_execute','batch_undo','plan_resume','root_permissions','shell_install','shell_remove','folder_monitor_save','folder_monitor_delete','rule_delete','profile_delete','drop_preview'].includes(c.cmd))).toBe(false);
 });

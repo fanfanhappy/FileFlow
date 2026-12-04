@@ -9,6 +9,7 @@ import './scan-progress.css';
 import './workflow.css';
 import './visual-system.css';
 import './workspace.css';
+import './dialogs.css';
 import {OrganizerPanel} from './OrganizerPanel';
 import {HistoryPanel} from './HistoryPanel';
 import {SettingsPanel} from './SettingsPanel';

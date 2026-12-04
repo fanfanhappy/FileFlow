@@ -1,0 +1,133 @@
+/* Dialogs use the same title, scrollable content and fixed action hierarchy. */
+.workflow-dialog{width:600px;max-width:calc(100vw - 40px);max-height:calc(100dvh - 40px)}
+.workflow-dialog .workflow-dialog-title{padding:16px 20px;background:#fff;gap:16px;min-height:72px}
+.dialog-heading{display:flex;align-items:center;gap:12px;min-width:0}
+.dialog-heading>div{min-width:0}
+.dialog-heading strong{display:block;font-size:15px;font-weight:600;color:#344e69;line-height:1.5}
+.dialog-heading p{margin:4px 0 0;color:#78899b;font-size:11px;line-height:1.6;overflow-wrap:anywhere}
+.dialog-heading-icon{display:flex;align-items:center;justify-content:center;width:36px;height:36px;flex-shrink:0;border:1px solid #dce7f3;border-radius:5px;background:#eff5fc;color:#5484b4}
+[data-dialog-tone=warning] .dialog-heading-icon{background:#fff6e7;color:#a87a30;border-color:#eedcb8}
+[data-dialog-tone=danger] .dialog-heading-icon{background:#fdf0ee;color:#b3655a;border-color:#efd6d0}
+.workflow-dialog .workflow-dialog-title>button{align-self:flex-start;flex-shrink:0;padding:4px;display:flex;align-items:center;justify-content:center}
+.workflow-dialog .workflow-dialog-title>button>svg{flex-shrink:0}
+.workflow-dialog .workflow-dialog-content{background:#f5f7fa;padding:18px 20px;scrollbar-gutter:stable;overscroll-behavior:contain;overflow-wrap:anywhere;min-width:0}
+.workflow-dialog-content>p{margin:0 0 14px;color:#5b7188;line-height:1.85}
+.workflow-dialog-content>p:last-child{margin-bottom:0}
+.workflow-dialog .workflow-dialog-actions{padding:12px 20px;background:#fff;gap:8px;flex-wrap:wrap}
+.workflow-dialog .workflow-dialog-actions button{font-size:12px;min-height:33px}
+.workflow-dialog .workflow-dialog-content input:not([type=checkbox]),.workflow-dialog .workflow-dialog-content select,.workflow-dialog .workflow-dialog-content textarea{min-width:0;max-width:100%;background:#fff;border:1px solid #cedae7;border-radius:3px;font-size:12px;line-height:1.5}
+.workflow-dialog .workflow-dialog-content textarea{height:88px;min-height:72px;max-height:240px;resize:vertical;padding:9px 10px;font-family:inherit}
+.workflow-dialog-content label{min-width:0}
+.workflow-dialog-content :is(p,small,li,code){overflow-wrap:anywhere}
+.dialog-section{padding:15px 16px;background:#fff;border:1px solid #d9e3ed;border-radius:5px;margin-bottom:14px;min-width:0}
+.dialog-section:last-child{margin-bottom:0}
+.dialog-section>h3{display:flex;gap:8px;align-items:center;font-size:12px;font-weight:600;line-height:1.6;color:#3e5d7c;margin:0 0 13px}
+.dialog-section>h3>span{display:inline-flex;align-items:center;justify-content:center;width:23px;height:23px;background:#edf3fa;color:#6487ae;border-radius:3px;font-size:10px;font-weight:600;flex-shrink:0}
+.dialog-section>p,.dialog-note{font-size:11px;color:#73869a;line-height:1.85;margin:8px 0 12px}
+.dialog-section>p:last-child{margin-bottom:0}
+.dialog-section>label:last-child{margin-bottom:0}
+.dialog-section>small{display:block;line-height:1.8;font-size:11px;color:#7b8c9e}
+.dialog-note{padding:10px 12px;background:#edf3fa;border:1px solid #dce7f2;border-radius:3px}
+.dialog-impact-list{list-style:none;padding:0!important;margin:0}
+.dialog-impact-list li{display:grid;grid-template-columns:90px minmax(0,1fr);gap:12px;padding:9px 0;border-bottom:1px solid #e6ecf2;line-height:1.8;color:#6d8197;font-size:11px}
+.dialog-impact-list li:first-child{padding-top:0}
+.dialog-impact-list li:last-child{border:0;padding-bottom:0}
+.dialog-impact-list b{font-weight:500;color:#4c6884}
+.dialog-path{display:block;padding:12px 14px;border:1px solid #d9e3ed;border-left:3px solid #8cadcf;background:#fff;border-radius:3px;line-height:1.8;word-break:break-word}
+.dialog-field-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.workflow-dialog-content>.workflow-check,.workflow-dialog-content>.dialog-confirmation,.monitor-authority>.workflow-check{padding:12px 14px;background:#edf4fe;border:1px solid #ccdef4;border-radius:4px;color:#42688f;font-size:12px;line-height:1.8}
+.workflow-dialog-content>.workflow-check input,.monitor-authority>.workflow-check input{margin-top:4px}
+.workflow-dialog-content>.workflow-danger{padding:13px 15px;margin:12px 0 16px;border:1px solid #eadbbd;border-left:3px solid #caa15d;background:#fff9ed;color:#8b7047;line-height:1.85}
+.workflow-dialog-content>details{border:1px solid #d9e3ed;background:#fff;border-radius:4px;padding:10px 12px;margin:12px 0}
+.workflow-dialog-content>details>summary{cursor:pointer;color:#517599;font-size:12px}
+.workflow-dialog-content>ul{max-height:180px;overflow:auto;background:#fff;border:1px solid #d9e3ed;border-radius:4px;padding:9px 14px 9px 30px;margin:10px 0 16px}
+.workflow-dialog-content>ul>li{padding:3px 0}
+.workflow-dialog-content .workflow-dialog-error{margin-top:14px;line-height:1.8}
+.workflow-dialog-content .dialog-section .workflow-check{margin:10px 0}
+.dialog-section .workflow-roots{background:#f8fafd;max-height:170px;overflow:auto}
+.workflow-dialog .profile-workspace{gap:14px}
+.workflow-dialog:has(.profile-workspace){width:860px}
+.profile-manager-content .profile-manager-tabs{margin:-2px 0 15px;padding-bottom:12px;flex-wrap:wrap}
+.profile-manager-content .dialog-section{background:#fbfcfe}
+.profile-manager-content .dialog-section .workflow-toolbar{padding-top:8px;border-top:1px solid #e3eaf2;margin-bottom:0}
+.profile-manager-content .dialog-section>label>small{font-size:10px;color:#8191a4;line-height:1.7}
+.profile-manager-content>.dialog-note{margin:0 0 14px}
+.workflow-dialog.monitor-settings-dialog{width:720px}
+.monitor-settings-dialog .monitor-form-grid{margin-bottom:0;gap:14px}
+.monitor-settings-dialog .monitor-form-grid>label{margin-bottom:0}
+.monitor-settings-dialog .monitor-authority{border:1px solid #e9d7b3;border-left:3px solid #cda45f;background:#fffaf0;padding:13px;border-radius:4px}
+.monitor-settings-dialog .monitor-authority p{font-size:11px;line-height:1.85;color:#86704d;margin:8px 0}
+.monitor-settings-dialog .monitor-authority>b{font-size:12px;color:#8a682b}
+.monitor-settings-dialog .dialog-section>label>textarea{margin-top:3px}
+.workflow-dialog.history-detail-dialog{width:940px}
+.history-detail-dialog .detail-batch-heading{padding:11px 13px;background:#fff;border:1px solid #d9e3ed;border-radius:4px;margin:0 0 14px}
+.history-detail-dialog .record-table-wrap{border:1px solid #d9e3ed;background:#fff;border-radius:4px;padding:0 8px}
+.history-detail-dialog .workflow-pager{border:0;background:transparent;padding:13px 0 0;flex-wrap:wrap}
+/* Rule editing: basic information first; conditions and actions are peers. */
+.rules-card-page .rule-dialog{width:980px;max-height:calc(100dvh - 40px);max-width:calc(100vw - 40px)}
+.rule-dialog .rule-dialog-bar{padding:16px 20px;min-height:74px;background:#fff;gap:16px}
+.rule-dialog .rule-editor-title{gap:12px;min-width:0}
+.rule-dialog .rule-editor-title>svg{padding:8px;box-sizing:content-box;background:var(--rule-tint,#edf3fa);border:1px solid #dce5ee;border-radius:5px;flex-shrink:0}
+.rule-dialog .rule-editor-title>span{min-width:0;font-size:15px;line-height:1.5}
+.rule-dialog .rule-editor-title small{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:400;color:#8190a0}
+.rule-editor-title small>span{max-width:600px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.rule-editor-draft-state{font-size:10px;font-style:normal;background:#eff3f7;color:#71849a;padding:1px 6px;border-radius:3px;white-space:nowrap}
+.rule-editor-draft-state.is-dirty{background:#fff4df;color:#a27b3c}
+.rule-dialog .editable-rule-card{flex:0 1 auto;min-height:0;padding:16px 20px 18px;background:#f5f7fa;border:0!important}
+.rule-dialog .rule-mode-tabs{align-self:flex-start;background:#e9eef5;border:1px solid #dce4ee;border-radius:4px;padding:3px;margin:0 0 16px;gap:3px;flex-shrink:0}
+.rule-dialog .rule-mode-tabs button{border:0;background:transparent;padding:5px 15px;font-size:12px;color:#7c8b9e}
+.rule-dialog .rule-mode-tabs button[aria-pressed=true]{background:#fff;color:#4679b3;box-shadow:0 1px 3px #233a5312}
+.rule-dialog .rule-editor-grid{flex-shrink:0;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.rule-dialog .rule-editor-basics{display:block;padding:14px 16px;border-radius:5px}
+.rule-editor-basic-fields{display:grid;grid-template-columns:minmax(0,1fr) 82px minmax(130px,.65fr);gap:14px}
+.rule-dialog .rule-editor-basics .rule-editor-basic-fields>label{margin-bottom:0}
+.rule-dialog .rule-section-heading{display:flex;align-items:flex-start;gap:9px;margin-bottom:14px;padding-bottom:11px;border-bottom:1px solid #e5ebf2}
+.rule-section-index{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:25px;height:25px;background:#eaf1fa;color:#6486ae;border-radius:4px;font-size:10px;font-weight:600}
+.rule-section-heading>div{min-width:0}
+.rule-dialog .rule-section-heading h4{font-size:12px;line-height:1.7;margin:0;color:#3c5b7a;gap:6px}
+.rule-section-heading p{font-size:10px;line-height:1.7;color:#8594a6;margin:2px 0 0}
+.rule-dialog .rule-card-section{padding:14px 16px}
+.rule-dialog .rule-editor-action{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:12px}
+.rule-dialog .rule-editor-action>label:not(.workflow-check){grid-column:auto}
+.rule-dialog .rule-editor-action>label:has(input[placeholder]),.rule-dialog .rule-editor-action[data-action=rename]>label:has(select),.rule-dialog .rule-editor-action[data-action=ignore]>label,.rule-dialog .rule-editor-action[data-action=recycle]>label{grid-column:1/-1}
+.rule-dialog .rule-editor-action>label.workflow-check{grid-column:1/-1}
+.rule-dialog .rule-editor-action[data-action=rename]{display:block}
+.rule-dialog .rule-card-fields label{font-size:11px;color:#71849a;line-height:1.65;gap:6px;margin-bottom:13px}
+.rule-dialog .rule-card-fields input:not([type=checkbox]),.rule-dialog .rule-card-fields select{height:33px;min-height:33px;min-width:0;width:100%;font-size:12px;color:#3d5771}
+.rule-dialog .rule-card-fields .workflow-check{display:flex;flex-direction:row;align-items:flex-start;background:#f5f8fc;border:1px solid #e0e8f2;border-radius:3px;padding:8px 10px;color:#5d7793;font-size:11px}
+.rule-dialog .workflow-check input{flex-shrink:0;margin-top:3px}
+.rule-dialog .rule-card-fields textarea{width:100%;height:86px;min-height:70px;max-height:220px;resize:vertical;font:12px/1.7 'Segoe UI','Microsoft YaHei',sans-serif;padding:9px 10px;border:1px solid #d2dce8;border-radius:3px}
+.rule-dialog .rule-json-label textarea{height:340px;min-height:260px;max-height:none;font:12px/1.8 Consolas,monospace;padding:14px;tab-size:2}
+.rule-dialog .rule-editor-advanced{margin-top:14px;padding:10px 11px;background:#f7f9fc;border:1px solid #e0e7f0;border-radius:4px;color:#607f9f;font-size:11px}
+.rule-editor-advanced>summary{cursor:pointer;font-weight:500;line-height:1.8}
+.rule-editor-advanced>summary>small{font-size:10px;font-weight:400;color:#8b9aab;margin-left:6px}
+.rule-dialog .rule-editor-advanced[open]>label{margin-top:12px}
+.rule-dialog .rule-editor-advanced .rule-template-details{border-top:0;padding:0;margin:8px 0 12px}
+.rule-editor-advanced>small{display:block;line-height:1.8;color:#8191a3}
+.rule-dialog .rule-editor-scope{padding:10px 16px}
+.rule-dialog .condition-node{background:#f8fafd;border-color:#e0e7f0;padding:10px;margin:0}
+.rule-dialog .condition-children{margin-top:10px}
+.rule-dialog .condition-child{margin-bottom:10px}
+.rule-dialog .rule-editor-test{flex-shrink:0;border:1px solid #d9e3ed;border-radius:5px;background:#fff;padding:13px 16px;margin-top:14px}
+.rule-editor-test-head{display:flex;align-items:center;gap:14px;justify-content:space-between;flex-wrap:wrap}
+.rule-editor-test-head strong{display:block;font-size:12px;color:#4a6785}
+.rule-editor-test-head p{font-size:10px;color:#8493a5;line-height:1.7;margin:3px 0 0}
+.rule-dialog .rule-editor-test .rule-test-button{flex-shrink:0;font-size:11px;background:#edf4fe;border-color:#cddff5;color:#507eb1;margin:0}
+.rule-dialog .rule-editor-footer{padding:12px 20px;gap:4px 18px}
+.rule-dialog .rule-editor-footer .rule-dialog-note{font-size:10px;overflow-wrap:anywhere}
+.rule-dialog .rule-editor-footer .rule-card-actions>button:last-child{background:transparent;border-color:transparent;color:#a77670}
+.rule-dialog .rule-editor-footer .rule-card-actions>button:last-child:hover{border-color:#ead6d3;background:#fff4f1}
+@media(max-width:760px){
+ .workflow-dialog,.rules-card-page .rule-dialog{max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}
+ .workflow-dialog .workflow-dialog-title,.rule-dialog .rule-dialog-bar{padding:13px 14px}
+ .workflow-dialog .workflow-dialog-content,.rule-dialog .editable-rule-card{padding:14px}
+ .workflow-dialog .workflow-dialog-actions,.rule-dialog .rule-editor-footer{padding:11px 14px}
+ .dialog-field-grid,.rule-dialog .rule-editor-grid{grid-template-columns:1fr}
+ .rule-dialog .rule-editor-action{display:block}
+ .rule-editor-basic-fields{grid-template-columns:minmax(0,1fr) 78px}
+ .rule-editor-basic-fields>label:last-child{grid-column:1/-1}
+ .dialog-section{padding:13px}
+ .dialog-heading p{font-size:10px}
+ .workflow-dialog .profile-workspace{grid-template-columns:1fr}
+ .workflow-dialog .profile-manager-list{max-height:130px}
+}

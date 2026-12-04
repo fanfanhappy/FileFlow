@@ -100,3 +100,28 @@ test('shell and dialogs share a consistent corner scale and fit a compact deskto
  expect(await confirm.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('8px');
  await expect(confirm.getByRole('button',{name:'确认删除',exact:true})).toBeInViewport();
 });
+
+
+test('optional naming variables stay compact and persist through save without requiring JSON',async({page})=>{
+ await page.locator('.compact-rule-card').first().getByRole('button',{name:/^编辑规则/}).click();
+ const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
+ const advanced=editor.locator('.rule-editor-advanced');
+ await expect(advanced).not.toHaveAttribute('open','');
+ await advanced.locator(':scope > summary').click();
+ const variables=advanced.getByRole('textbox');
+ await expect(variables).toBeVisible();
+ const bounds=await variables.boundingBox();expect(bounds!.height).toBeLessThan(120);
+ await variables.fill('项目=客户甲\n批次=冬季');
+ await editor.getByLabel('规则名称',{exact:true}).click();
+ await editor.getByRole('button',{name:'验证并保存',exact:true}).click();
+ await expect(editor).not.toBeVisible();
+ await page.locator('.compact-rule-card').first().getByRole('button',{name:/^编辑规则/}).click();
+ await expect(advanced.getByRole('textbox')).toHaveValue('项目=客户甲\n批次=冬季');
+ await editor.getByRole('combobox',{name:'处理动作',exact:true}).selectOption('recycle');
+ await expect(advanced).toHaveCount(0);
+ await expect(editor.getByRole('textbox',{name:'规则JSON',exact:true})).toHaveCount(0);
+ await page.screenshot({path:'work/dialogs/rule-recycle-wide.png',fullPage:true});
+ await page.setViewportSize({width:1000,height:650});
+ await expect(editor.getByRole('button',{name:'验证并保存',exact:true})).toBeInViewport();
+ await page.screenshot({path:'work/dialogs/rule-recycle-compact.png',fullPage:true});
+});
