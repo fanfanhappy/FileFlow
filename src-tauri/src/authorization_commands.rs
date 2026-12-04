@@ -86,39 +86,37 @@ pub async fn authorization_open(id: String, app: tauri::AppHandle) -> Result<(),
             .find(|r| r.id == id)
             .ok_or("目录未授权")?
     };
-    tauri::async_runtime::spawn_blocking(move || {
-        core::authorized(std::path::Path::new(&root.path))?;
-        let _guard = fileflow::secure::pin_root(std::path::Path::new(&root.path))?;
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            let explorer = std::path::PathBuf::from(
-                std::env::var_os("SystemRoot").ok_or("无法定位资源管理器")?,
-            )
-            .join("explorer.exe");
-            if !explorer.is_absolute() {
-                return Err("无法定位资源管理器".into());
-            }
-            let path = if let Some(unc) = root.path.strip_prefix(r"\\?\UNC\") {
-                format!(r"\\{unc}")
-            } else {
-                root.path
-                    .strip_prefix(r"\\?\")
-                    .unwrap_or(&root.path)
-                    .to_string()
-            };
-            std::process::Command::new(explorer)
-                .arg(path)
-                .creation_flags(0x08000000)
-                .spawn()
-                .map_err(|e| format!("无法打开资源管理器：{e}"))?;
-            Ok(())
+    tauri::async_runtime::spawn_blocking(move || open_directory(std::path::Path::new(&root.path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+pub(super) fn open_directory(directory: &std::path::Path) -> Result<(), String> {
+    core::authorized(directory)?;
+    let _guard = fileflow::secure::pin_root(directory)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let explorer =
+            std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("无法定位资源管理器")?)
+                .join("explorer.exe");
+        if !explorer.is_absolute() {
+            return Err("无法定位资源管理器".into());
         }
-        #[cfg(not(windows))]
-        {
-            Err("当前仅支持Windows资源管理器".into())
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+        let raw = directory.to_string_lossy();
+        let path = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+        };
+        std::process::Command::new(explorer)
+            .arg(path)
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| format!("无法打开资源管理器：{e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("当前仅支持Windows资源管理器".into())
+    }
 }

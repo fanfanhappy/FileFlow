@@ -1,6 +1,9 @@
 import {test,expect} from '@playwright/test';
+import {installSettingsFixture} from './settings-fixture';
+test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 test('Chinese action chain can be configured, reordered and saved',async({page})=>{
  await page.addInitScript(()=>{let rules:any[]=[];Object.assign(window,{chainRules:()=>rules});Object.defineProperty(window,'isTauri',{value:true});Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
   if(cmd==='root_list'||cmd==='queue_list'||cmd==='preview_list')return[];if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];if(cmd==='rules_list')return rules;if(cmd==='rule_save'){rules=[args.rule];return;}throw Error(cmd);
  }}});});
  await page.goto('/');await page.getByRole('button',{name:'规则管理'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});

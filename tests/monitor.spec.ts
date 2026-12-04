@@ -1,6 +1,9 @@
 import {test,expect} from '@playwright/test';
+import {installSettingsFixture} from './settings-fixture';
+test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 test('Chinese monitor requires explicit automatic authority and supports pause/resume/close/removal',async({page})=>{
  await page.addInitScript(()=>{let monitors:any[]=[];Object.assign(window,{monitorWrites:[],monitorControls:[]});Object.defineProperty(window,'isTauri',{value:true});Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
  if(['rules_list','queue_list','preview_list','folder_monitor_runs','folder_monitor_latest_runs','folder_monitor_archives'].includes(cmd))return[];
  if(cmd==='root_list')return[{id:'r',name:'下载',path:'D:\\测试\\下载',access:'readWrite'}];
  if(cmd==='profiles_list')return[{id:'default',name:'下载整理',rootIds:[],enabled:true,monitorEnabled:false,intervalSeconds:60}];

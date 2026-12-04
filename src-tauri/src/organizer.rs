@@ -118,7 +118,7 @@ pub struct Progress {
 
 pub fn init(c: &Connection) -> Result<()> {
     let schema: u32 = sql(c.query_row("PRAGMA user_version", [], |r| r.get(0)))?;
-    if schema > 7 {
+    if schema > 8 {
         return Err("数据库由更新版本创建，请使用更新版本的软件".into());
     }
     sql(c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
@@ -135,9 +135,10 @@ pub fn init(c: &Connection) -> Result<()> {
  CREATE TABLE IF NOT EXISTS preview_snapshots(id TEXT PRIMARY KEY,payload TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS duplicate_reports(id TEXT PRIMARY KEY,root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,payload TEXT NOT NULL,created INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS duplicate_reports_root_time ON duplicate_reports(root_id,created DESC);
- PRAGMA user_version=7;"))?;
+ PRAGMA user_version=8;"))?;
     crate::folder_monitor::init(c)?;
     crate::authorization::init(c)?;
+    crate::settings::init(c)?;
     let profile = Profile {
         id: "default".into(),
         name: "默认方案".into(),
@@ -654,7 +655,7 @@ pub fn create_custom_preview(
         profile_name: profile.name.clone(),
         scan_id: scan.id.clone(),
         created_at: core::now(),
-        expires_at: core::now() + 900,
+        expires_at: core::now() + crate::settings::get(c)?.values.preview_ttl_minutes * 60,
         status: "preview".into(),
         token: uuid::Uuid::new_v4().to_string(),
         rules_hash: rules_hash(c, &profile)?,
@@ -679,7 +680,13 @@ pub fn create_custom_preview(
         }
     }
     sql(tx.commit())?;
-    page(c, &batch.id, 0, 200, "all")
+    page(
+        c,
+        &batch.id,
+        0,
+        crate::settings::get(c)?.values.preview_page_size,
+        "all",
+    )
 }
 pub fn batch(c: &Connection, id: &str) -> Result<Batch> {
     let (payload, status): (String, String) = sql(c.query_row(
@@ -780,7 +787,13 @@ pub fn resume_preview(c: &mut Connection, id: &str) -> Result<Page> {
     if !roots(c)?.iter().any(|r| r.id == b.root_id) {
         return Err("来源目录已撤销授权".into());
     }
-    page(c, id, 0, 200, "all")
+    page(
+        c,
+        id,
+        0,
+        crate::settings::get(c)?.values.preview_page_size,
+        "all",
+    )
 }
 pub fn discard_preview(c: &Connection, id: &str) -> Result<()> {
     if sql(c.execute(
@@ -1048,7 +1061,13 @@ pub fn execute_controlled(
         total: ops.len() as u64,
         state: state.into(),
     });
-    page(c, id, 0, 200, "all")
+    page(
+        c,
+        id,
+        0,
+        crate::settings::get(c)?.values.preview_page_size,
+        "all",
+    )
 }
 fn receipt_state(receipt: &Receipt) -> Result<&'static str> {
     let a = secure::pin_root(Path::new(&receipt.source_root))?;
@@ -1145,7 +1164,13 @@ pub fn recover(c: &Connection, id: &str) -> Result<Page> {
             }
         }
     }
-    page(c, id, 0, 200, "all")
+    page(
+        c,
+        id,
+        0,
+        crate::settings::get(c)?.values.preview_page_size,
+        "all",
+    )
 }
 pub fn undo(
     c: &mut Connection,
@@ -1249,7 +1274,13 @@ pub fn undo(
         "UPDATE batches SET status=?1 WHERE id=?2",
         params![if failed { "partialUndo" } else { "undone" }, id],
     ))?;
-    page(c, id, 0, 200, "all")
+    page(
+        c,
+        id,
+        0,
+        crate::settings::get(c)?.values.preview_page_size,
+        "all",
+    )
 }
 
 #[cfg(all(test, windows))]
@@ -1720,7 +1751,7 @@ mod tests {
         assert_eq!(
             c.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
                 .unwrap(),
-            7
+            8
         );
         c.execute_batch("PRAGMA user_version=99;").unwrap();
         assert!(init(&c).is_err());

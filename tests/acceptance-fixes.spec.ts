@@ -1,4 +1,6 @@
 import {test,expect} from '@playwright/test';
+import {installSettingsFixture} from './settings-fixture';
+test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 
 test.beforeEach(async({page})=>{
  await page.addInitScript(()=>{
@@ -13,6 +15,7 @@ test.beforeEach(async({page})=>{
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:(event:string,id:number)=>listeners.get(event)?.delete(id)}});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{transformCallback:(fn:any)=>{callbacks.set(++sequence,fn);return sequence;},invoke:async(cmd:string,args:any)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='plugin:event|listen'){const ids=listeners.get(args.event)||new Set<number>();ids.add(args.handler);listeners.set(args.event,ids);return args.handler;}
    if(cmd==='plugin:event|unlisten')return;
    if(cmd==='root_list')return[root];if(cmd==='profiles_list')return[profile];

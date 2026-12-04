@@ -1,6 +1,9 @@
 import {test,expect} from '@playwright/test';
+import {installSettingsFixture} from './settings-fixture';
+test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 test('Explorer integration installs and removes only after explicit Chinese confirmation',async({page})=>{
  await page.addInitScript(()=>{let installed=false;Object.assign(window,{shellWrites:[]});Object.defineProperty(window,'isTauri',{value:true});Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
  if(['root_list','rules_list','queue_list','preview_list'].includes(cmd))return[];if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];
  if(cmd==='app_info')return{version:'1.7.0',buildTimestamp:'1796260000',executable:'D:\\FileFlow.exe',dataDirectory:'D:\\test',upgradeMode:'手动升级'};
  if(cmd==='authorization_overview')return[];

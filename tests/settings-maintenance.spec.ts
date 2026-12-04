@@ -1,0 +1,89 @@
+import {test,expect} from '@playwright/test';
+import {settingsFixture} from './settings-fixture';
+test.use({timezoneId:'Asia/Hong_Kong'});
+test.beforeEach(async({page})=>{
+ await page.addInitScript(initial=>{
+  let snapshot=structuredClone(initial);const calls:any[]=[];let backups:any[]=[];let rules:any[]=[];let profiles=[{id:'default',name:'默认方案',enabled:true,rootIds:[],monitorEnabled:false,intervalSeconds:60}];
+  const roots=[{id:'r',name:'测试资料',path:'D:\\测试资料',access:'readWrite'}];
+  Object.assign(window,{settingsCalls:calls,readSavedSettings:()=>structuredClone(snapshot),externalSettingsUpdate:()=>{snapshot.revision++;snapshot.values.previewTtlMinutes=25;}});
+  Object.defineProperty(window,'isTauri',{value:true});
+  Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   calls.push({cmd,args});
+   if(cmd==='settings_get')return structuredClone(snapshot);
+   if(cmd==='settings_set'){if(args.revision!==snapshot.revision)throw Error('设置已被其他操作更新，请重新加载');if(args.values.previewTtlMinutes<5||args.values.previewTtlMinutes>60)throw Error('新预览有效期应为5至60分钟');snapshot={...snapshot,values:structuredClone(args.values),revision:snapshot.revision+1};return structuredClone(snapshot);}
+   if(cmd==='settings_reset'){const groups:Record<string,string[]>={general:['startupPage','defaultProfileId'],scan:['includeSpecial','scanPageSize','previewPageSize','previewTtlMinutes','restoreSnapshot'],safety:['defaultConflict'],monitor:['monitorIntervalSeconds','monitorStableSeconds','monitorRecursive','monitorExcluded']};const values=structuredClone(args.values);for(const key of groups[args.group])values[key]=(snapshot.defaults as any)[key];return values;}
+   if(cmd==='root_list')return roots;if(cmd==='profiles_list')return profiles;if(cmd==='rules_list')return rules;
+   if(cmd==='queue_list'||cmd==='preview_list'||cmd==='history_list')return[];
+   if(cmd==='scan_latest')return null;
+   if(cmd==='scan_start')return{id:'s',rootId:'r',entries:[{path:'',parent:'',name:'测试资料',directory:true,size:0,files:0,modified:null,category:'其他',categories:{}}],timestamp:1796371200,warnings:[],skipped:0,cancelled:false};
+   if(cmd==='scan_progress')return null;
+   if(cmd==='app_info')return{version:'1.8.8',buildTimestamp:'1796371200',executable:'D:\\FileFlow.exe',dataDirectory:'D:\\data',upgradeMode:'手动升级'};
+   if(cmd==='shell_status')return{installed:false,needsUpdate:false,command:null};
+   if(cmd==='authorization_overview')return roots.map(root=>({root,profiles:[],monitors:[],rules:[],pendingBatches:0,historyBatches:0,queuedTasks:0,scanCount:0,lastScanAt:null,unused:true,token:'t'}));
+   if(cmd==='authorization_probe')return{state:'available',message:'可访问',driveType:'local',availableBytes:10000,totalBytes:20000,checkedAt:1796371200};
+   if(cmd==='folder_monitor_list'||cmd==='folder_monitor_latest_runs')return[];
+   if(cmd==='maintenance_overview')return{databaseBytes:524288,databaseWalBytes:8192,schemaVersion:8,historyBatches:14,pendingPreviews:2,scanSnapshots:7,profiles:profiles.length,rules:rules.length,profileBackups:3,monitors:0,backups:structuredClone(backups),backupIssues:0,backupListLimited:false};
+   if(cmd==='maintenance_backup'){backups.unshift({id:'local',createdAt:1796371200,bytes:1234,profiles:1,rules:2});return'local';}
+   if(cmd==='maintenance_export')return true;
+   if(cmd==='maintenance_prepare_restore')return{ticket:'ticket',createdAt:1796371200,version:'1.8.8',profileNames:['办公归档备份'],ruleCount:2};
+   if(cmd==='maintenance_discard_restore')return;
+   if(cmd==='maintenance_restore'){if(!args.confirmed)throw Error('需确认');profiles.push({id:'restored',name:'办公归档备份（恢复）',enabled:false,rootIds:[],monitorEnabled:false,intervalSeconds:60});return{profileIds:['restored'],suggestedSettings:{...snapshot.defaults,previewTtlMinutes:20}};}
+   if(cmd==='maintenance_areas')return[{kind:'overwrite',state:'ready',bytes:5120,files:2,message:'只读统计，不提供清空操作'},{kind:'recycle',state:'ready',bytes:10240,files:3,message:'只读统计，不提供清空操作'},{kind:'duplicates',state:'absent',bytes:0,files:0,message:'尚未创建'}];
+   if(cmd==='maintenance_open')return;
+   if(cmd==='profile_backups'||cmd==='profile_templates')return[];
+   throw Error('Unexpected settings command '+cmd);
+  }}});
+ },settingsFixture);
+ await page.goto('/');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+});
+
+test('search locates settings, drafts survive groups and navigation requires a decision',async({page})=>{
+ await page.getByRole('textbox',{name:'搜索全部设置'}).fill('隐藏文件');await page.getByRole('button',{name:'默认包含隐藏和系统项 扫描与预览',exact:true}).click();
+ await page.getByRole('checkbox',{name:'默认包含隐藏和系统项',exact:true}).check();
+ await page.getByRole('button',{name:'设置分组：监控与通知',exact:true}).click();await page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）',exact:true}).fill('75');
+ await expect(page.locator('.settings-savebar')).toBeVisible();await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();
+ const leave=page.getByRole('dialog',{name:'全局设置尚未保存',exact:true});await expect(leave).toBeVisible();await leave.getByRole('button',{name:'留在设置',exact:true}).click();
+ expect((await page.evaluate(()=>(window as any).readSavedSettings())).revision).toBe(0);
+ await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();await leave.getByRole('button',{name:'保存并离开',exact:true}).click();await expect(leave).not.toBeVisible();
+ const saved=await page.evaluate(()=>(window as any).readSavedSettings());expect(saved.values.includeSpecial).toBe(true);expect(saved.values.monitorStableSeconds).toBe(75);
+ await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'恢复本组默认',exact:true}).click();await expect(page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）',exact:true})).toHaveValue('30');
+ expect((await page.evaluate(()=>(window as any).readSavedSettings())).values.monitorStableSeconds).toBe(75);await page.getByRole('button',{name:'放弃修改',exact:true}).click();await expect(page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）',exact:true})).toHaveValue('75');
+});
+
+test('invalid and conflicting saves preserve the draft and reload needs explicit discard',async({page})=>{
+ await page.getByRole('button',{name:'设置分组：扫描与预览',exact:true}).click();const ttl=page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true});await ttl.fill('4');
+ await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();await page.getByRole('dialog',{name:'全局设置尚未保存',exact:true}).getByRole('button',{name:'保存并离开',exact:true}).click();
+ await expect(page.getByRole('alert')).toContainText('5至60');await expect(ttl).toHaveValue('4');await ttl.fill('10');
+ await page.evaluate(()=>(window as any).externalSettingsUpdate());await page.getByRole('button',{name:'保存设置',exact:true}).click();await expect(page.getByRole('alert')).toContainText('重新加载');await expect(ttl).toHaveValue('10');
+ await page.getByRole('button',{name:'重新加载设置',exact:true}).click();const confirm=page.getByRole('dialog',{name:'重新加载已保存设置',exact:true});await confirm.getByRole('button',{name:'保留草稿',exact:true}).click();await expect(ttl).toHaveValue('10');
+ await page.getByRole('button',{name:'重新加载设置',exact:true}).click();await confirm.getByRole('button',{name:'放弃草稿并重新加载',exact:true}).click();await expect(ttl).toHaveValue('25');await expect(page.locator('.settings-savebar')).not.toBeVisible();
+});
+
+test('saved defaults are consumed by scan, new rule and new monitor without modifying existing data',async({page})=>{
+ await page.getByRole('button',{name:'设置分组：扫描与预览',exact:true}).click();await page.getByRole('checkbox',{name:'默认包含隐藏和系统项',exact:true}).check();await page.getByRole('checkbox',{name:'恢复上次扫描快照',exact:true}).uncheck();
+ await page.getByRole('button',{name:'设置分组：执行与安全',exact:true}).click();await page.getByRole('combobox',{name:'新规则默认冲突策略',exact:true}).selectOption('autoRename');
+ await page.getByRole('button',{name:'设置分组：监控与通知',exact:true}).click();await page.getByRole('spinbutton',{name:'新监控默认扫描间隔（秒）',exact:true}).fill('80');await page.getByRole('textbox',{name:'新监控默认排除目录',exact:true}).fill('临时\n备份');await page.getByRole('button',{name:'保存设置',exact:true}).click();await expect(page.locator('.settings-savebar')).not.toBeVisible();
+ await page.getByRole('button',{name:'文件扫描 分析目录与存储空间',exact:true}).click();await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');await page.getByRole('button',{name:'扫描',exact:true}).click();
+ const calls=await page.evaluate(()=>(window as any).settingsCalls);expect(calls.find((c:any)=>c.cmd==='scan_start').args.includeSpecial).toBe(true);expect(calls.some((c:any)=>c.cmd==='scan_latest')).toBe(false);
+ await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();const rule=page.getByRole('dialog',{name:'编辑规则',exact:true});await expect(rule.getByRole('combobox',{name:'目标冲突',exact:true})).toHaveValue('autoRename');await rule.getByRole('button',{name:'关闭编辑',exact:true}).click();
+ await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();await page.getByRole('button',{name:'新建监控',exact:true}).click();const monitor=page.getByRole('dialog',{name:'设置文件夹监控',exact:true});await expect(monitor.getByRole('spinbutton',{name:'定期扫描间隔（秒）',exact:true})).toHaveValue('80');await expect(monitor.getByRole('textbox',{name:/排除目录/})).toHaveValue('临时\n备份');
+});
+
+test('maintenance backup, safe restore, draft defaults and area statistics are separate from execution',async({page})=>{
+ await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();await page.getByRole('button',{name:'立即备份配置',exact:true}).click();await expect(page.getByRole('button',{name:'检查并恢复',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'检查并恢复',exact:true}).click();const restore=page.getByRole('dialog',{name:'确认恢复配置副本',exact:true});await expect(restore.getByRole('button',{name:'确认恢复为新方案',exact:true})).toBeDisabled();
+ await restore.getByRole('checkbox',{name:/将备份中的全局默认值/}).check();await restore.getByRole('checkbox',{name:/我确认恢复为停用的新方案/}).check();await restore.getByRole('button',{name:'确认恢复为新方案',exact:true}).click();await expect(restore).not.toBeVisible();
+ expect((await page.evaluate(()=>(window as any).readSavedSettings())).values.previewTtlMinutes).toBe(15);await expect(page.locator('.settings-savebar')).toBeVisible();await page.getByRole('button',{name:'保存设置',exact:true}).click();expect((await page.evaluate(()=>(window as any).readSavedSettings())).values.previewTtlMinutes).toBe(20);
+ await page.getByRole('button',{name:'统计此目录空间',exact:true}).click();await expect(page.getByText('10 KB',{exact:true})).toBeVisible();await expect(page.getByRole('button',{name:/清空|永久删除/})).toHaveCount(0);
+ await page.getByRole('button',{name:'导出脱敏诊断',exact:true}).click();const calls=await page.evaluate(()=>(window as any).settingsCalls);expect(calls.some((c:any)=>['plan_execute','batch_undo','root_permissions','authorization_change'].includes(c.cmd))).toBe(false);
+});
+
+test('global forms, search, save bar and maintenance fit wide and compact settings workspaces',async({page})=>{
+ for(const [size,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){
+  await page.setViewportSize({width,height});
+  await page.getByRole('button',{name:'设置分组：扫描与预览',exact:true}).click();await page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true}).fill('20');await expect(page.getByRole('button',{name:'保存设置',exact:true})).toBeInViewport();
+  expect(await page.locator('.settings-controller').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await page.screenshot({path:`work/settings-center/defaults-${size}.png`,fullPage:true});await page.getByRole('button',{name:'放弃修改',exact:true}).click();
+  await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();await expect(page.locator('.maintenance-metrics')).toBeVisible();await page.screenshot({path:`work/settings-center/maintenance-${size}.png`,fullPage:true});
+  await page.locator('#setting-configurationBackups').scrollIntoViewIfNeeded();await page.screenshot({path:`work/settings-center/maintenance-actions-${size}.png`,fullPage:true});
+ }
+});

@@ -1,9 +1,12 @@
 import {test,expect} from '@playwright/test';
+import {installSettingsFixture} from './settings-fixture';
+test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 test('pending preview can be resumed after page reload and explicitly regenerated when expired',async({page})=>{
  await page.addInitScript(()=>{
   const preview={batch:{id:'persisted',rootId:'r',profileId:'default',profileName:'默认方案',createdAt:1796260000,expiresAt:0,status:'preview',token:'token'},rows:[],counts:{ready:2},total:0,offset:0};
   Object.assign(window,{resumes:[]});Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='root_list')return[{id:'r',path:'D:\\test',name:'test'}];if(cmd==='rules_list'||cmd==='queue_list'||cmd==='monitor_status')return[];
    if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];if(cmd==='scan_latest')return null;
    if(cmd==='preview_list')return[{batch:preview.batch,counts:preview.counts}];
@@ -24,6 +27,7 @@ test('duplicate copies leave an original and only create a preview',async({page}
   const result={id:'dup',rootId:'r',createdAt:1796260000,cancelled:false,groups:[{hash:'abc',size:4,files:[{path:'original.pdf'},{path:'copy.pdf'}]}],total:1,offset:0,reclaimableBytes:4,warnings:[],filesHashed:2,bytesHashed:8};
   Object.assign(window,{duplicatePreviews:[],fileExecutions:0});Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='root_list')return[{id:'r',path:'D:\\test',name:'test'}];if(cmd==='rules_list'||cmd==='queue_list'||cmd==='preview_list')return[];
    if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];if(cmd==='scan_latest'||cmd==='duplicates_latest')return null;
    if(cmd==='duplicates_start')return result;

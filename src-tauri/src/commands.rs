@@ -189,7 +189,9 @@ pub async fn preview_page(
     app: tauri::AppHandle,
 ) -> Result<organizer::Page, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        organizer::page(&open_db(&app)?, &id, offset, 200, &filter)
+        let c = open_db(&app)?;
+        let size = fileflow::settings::get(&c)?.values.preview_page_size;
+        organizer::page(&c, &id, offset, size, &filter)
     })
     .await
     .map_err(|e| e.to_string())?

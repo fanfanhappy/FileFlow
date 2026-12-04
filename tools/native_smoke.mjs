@@ -251,7 +251,57 @@ try{
  await page.getByRole('button',{name:'授权日志',exact:true}).click();await until(async()=>await page.getByRole('dialog',{name:'目录授权日志',exact:true}).locator('.auth-audit-list article').count());
  await page.screenshot({path:path.join(project,'work','native-authorization-audit.png'),fullPage:true});
  console.log('PASS real directory inventory, disk probe, confirmed unused removal without deleting files, readonly change, preview invalidation and persistent audit');
- const result={version:info.version,scratch,checks:['directory authorization center, disk probe, confirmed metadata-only removal, readonly and audit','per-directory run dialog and retained records of removed monitors','snapshot recovery time/source labels and configuration-change invalidation','independent Folder Monitor UI authority, native events, stability, exclusions, automatic move and undo','profile templates, independent copies, disable gate and backup recovery','old schema migration and database backup','native scan IPC','redesigned editor and card deletion confirmation','read-only default and explicit writable permission','move UI confirmation and history','undo UI confirmation','copy and rename IPC plus undo','backend rejects missing confirmation','30-second monitor detects changes and queues only','duplicate detection, isolation confirmation and undo'],completedAt:new Date().toISOString()};
+ // Global defaults and maintenance use only this test's isolated database and files.
+ await page.getByRole('dialog',{name:'目录授权日志',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
+ await page.getByRole('button',{name:'设置分组：扫描与预览',exact:true}).click();
+ await page.getByRole('checkbox',{name:'默认包含隐藏和系统项',exact:true}).check();
+ await page.getByRole('checkbox',{name:'恢复上次扫描快照',exact:true}).uncheck();
+ await page.getByRole('combobox',{name:'整理预览每页条数',exact:true}).selectOption('500');
+ await page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true}).fill('10');
+ await page.getByRole('button',{name:'设置分组：监控与通知',exact:true}).click();
+ await page.getByRole('spinbutton',{name:'新监控默认扫描间隔（秒）',exact:true}).fill('75');
+ await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();
+ const unsavedSettings=page.getByRole('dialog',{name:'全局设置尚未保存',exact:true});await until(async()=>await unsavedSettings.count());
+ assert.equal((await invoke('settings_get')).revision,0);
+ await unsavedSettings.getByRole('button',{name:'保存并离开',exact:true}).click();await until(async()=>!await unsavedSettings.count());
+ const globalConfigSnapshot=await invoke('settings_get');assert.equal(globalConfigSnapshot.revision,1);assert.equal(globalConfigSnapshot.values.previewPageSize,500);assert.equal(globalConfigSnapshot.values.monitorIntervalSeconds,75);
+ await fs.writeFile(path.join(source,'.设置隐藏样本.txt'),'hidden fixture content');
+ await page.getByRole('button',{name:'文件扫描 分析目录与存储空间',exact:true}).click();
+ await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('test-root');
+ assert.equal(await page.getByRole('status',{name:'扫描快照状态'}).count(),0);
+ await page.getByRole('button',{name:'扫描',exact:true}).click();await until(async()=>await page.getByText('.设置隐藏样本.txt',{exact:true}).count());
+ assert.ok((await invoke('scan_latest',{rootId:'test-root'})).entries.some(e=>e.name==='.设置隐藏样本.txt'));
+ await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：常规与启动',exact:true}).click();
+ await page.getByRole('combobox',{name:'启动页面',exact:true}).selectOption('history');await delay(200);
+ await invoke('plugin:window|close',{label:'main'});await until(async()=>await unsavedSettings.count());
+ await unsavedSettings.getByRole('button',{name:'留在设置',exact:true}).click();await page.getByRole('button',{name:'放弃修改',exact:true}).click();assert.equal((await invoke('settings_get')).values.startupPage,'scanner');
+ await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();
+ await page.getByRole('button',{name:'立即备份配置',exact:true}).click();await until(async()=>await page.getByRole('button',{name:'检查并恢复',exact:true}).count());
+ const maintenanceInfo=await invoke('maintenance_overview');assert.equal(maintenanceInfo.schemaVersion,8);assert.ok(maintenanceInfo.databaseBytes>0);assert.equal(maintenanceInfo.backups.length,1);
+ const configBackupId=maintenanceInfo.backups[0].id,configBackupPath=path.join(data,'configuration-backups',configBackupId+'.fileflow.json');
+ const backupText=await fs.readFile(configBackupPath,'utf8');assert.ok(!backupText.includes('disposable-original-content'));const storedConfig=JSON.parse(backupText);assert.equal(storedConfig.content.settings.previewTtlMinutes,10);
+ const oldProfileIds=new Set((await invoke('profiles_list')).map(p=>p.id));
+ await page.getByRole('button',{name:'检查并恢复',exact:true}).click();const configRestoreDialog=page.getByRole('dialog',{name:'确认恢复配置副本',exact:true});
+ assert.equal(await configRestoreDialog.getByRole('button',{name:'确认恢复为新方案',exact:true}).isEnabled(),false);
+ await configRestoreDialog.getByRole('checkbox',{name:/我确认恢复为停用的新方案/}).check();await configRestoreDialog.getByRole('button',{name:'确认恢复为新方案',exact:true}).click();await until(async()=>!await configRestoreDialog.count());
+ const newProfiles=(await invoke('profiles_list')).filter(p=>!oldProfileIds.has(p.id));assert.equal(newProfiles.length,maintenanceInfo.profiles);assert.ok(newProfiles.every(p=>!p.enabled&&!p.monitorEnabled&&!p.rootIds.length));
+ assert.equal((await invoke('settings_get')).revision,1);assert.equal((await invoke('root_list'))[0].access,'readOnly');
+ const areaFolder=path.join(source,'.FileFlow_回收暂存');await fs.mkdir(areaFolder,{recursive:true});const retainedAreaFile=path.join(areaFolder,'维护保留样本.txt');await fs.writeFile(retainedAreaFile,'retain safety sample');
+ await page.getByRole('button',{name:'统计此目录空间',exact:true}).click();const areaStats=await invoke('maintenance_areas',{rootId:'test-root'});assert.ok(areaStats.find(a=>a.kind==='recycle').files>=1);assert.equal(await fs.readFile(retainedAreaFile,'utf8'),'retain safety sample');
+ await fs.writeFile(configBackupPath,'corrupted disposable backup');await assert.rejects(invoke('maintenance_prepare_restore',{id:configBackupId}));const incompleteBackupOverview=await invoke('maintenance_overview');assert.equal(incompleteBackupOverview.backupIssues,1);assert.equal(incompleteBackupOverview.backups.length,0);
+ await page.screenshot({path:path.join(project,'work','native-maintenance.png'),fullPage:true});
+ console.log('PASS saved global defaults, hidden-file scanning, snapshot preference, unsaved navigation/close guard, independent backup, disabled restore, corrupt-backup rejection and readonly area statistics');
+ await page.getByRole('button',{name:'设置分组：扫描与预览',exact:true}).click();await page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true}).fill('-1.5');
+ await page.getByRole('button',{name:'恢复本组默认',exact:true}).click();await until(async()=>(await page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true}).inputValue())==='15');assert.equal((await invoke('settings_get')).values.previewTtlMinutes,10);
+ await page.getByRole('button',{name:'放弃修改',exact:true}).click();
+ // Exercise save-and-close on the test-owned native window, then read its own database.
+ await page.getByRole('button',{name:'设置分组：常规与启动',exact:true}).click();await page.getByRole('combobox',{name:'启动页面',exact:true}).selectOption('history');await delay(200);
+ await invoke('plugin:window|close',{label:'main'});await until(async()=>await unsavedSettings.count());
+ await unsavedSettings.getByRole('button',{name:'保存并关闭',exact:true}).click({noWaitAfter:true});await until(async()=>child.exitCode!==null,10000);assert.equal(child.exitCode,0);
+ const closedState=spawnSync('python',['-c',`import sqlite3,json,sys
+c=sqlite3.connect(sys.argv[1]);value,revision=c.execute("SELECT value,revision FROM settings WHERE key='global.v1'").fetchone();assert revision==2;assert json.loads(value)['startupPage']=='history'`,path.join(data,'fileflow.db')],{encoding:'utf8'});assert.equal(closedState.status,0,closedState.stderr);
+ console.log('PASS native save-and-close confirms the draft, persists revision 2 and exits only the isolated test application');
+ const result={version:info.version,scratch,checks:['native confirmed save-and-close persisted to isolated database','global defaults, unsaved close guard, config backup restore and readonly maintenance','directory authorization center, disk probe, confirmed metadata-only removal, readonly and audit','per-directory run dialog and retained records of removed monitors','snapshot recovery time/source labels and configuration-change invalidation','independent Folder Monitor UI authority, native events, stability, exclusions, automatic move and undo','profile templates, independent copies, disable gate and backup recovery','old schema migration and database backup','native scan IPC','redesigned editor and card deletion confirmation','read-only default and explicit writable permission','move UI confirmation and history','undo UI confirmation','copy and rename IPC plus undo','backend rejects missing confirmation','30-second monitor detects changes and queues only','duplicate detection, isolation confirmation and undo'],completedAt:new Date().toISOString()};
  await fs.writeFile(path.join(project,'work','native-smoke-result.json'),JSON.stringify(result,null,2));
  console.log(JSON.stringify(result,null,2));
 }finally{if(browser)await browser.close().catch(()=>{});child.kill();}

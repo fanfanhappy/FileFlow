@@ -1,4 +1,6 @@
 import {test,expect} from '@playwright/test';
+import {installSettingsFixture} from './settings-fixture';
+test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 test('desktop shell, scanner hierarchy, rule saving and preview require explicit execution',async({page})=>{
  await page.addInitScript(()=>{
   const root={id:'fixture',path:'D:\\FileFlow 测试',name:'FileFlow 测试'};
@@ -8,6 +10,7 @@ test('desktop shell, scanner hierarchy, rule saving and preview require explicit
   const rules:unknown[]=[];
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:Record<string,any>)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;switch(cmd){case 'profiles_list':return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];case 'root_list':return[root];case 'rules_list':return rules;case 'scan_latest':case 'scan_start':return scan;case 'rule_save':rules.push(args.rule);return;case 'preview_create':return{batch:{id:'batch',rootId:'fixture',profileId:'default',profileName:'默认方案',status:'preview',token:'token'},rows:[{id:'op',source:file.path,target:'文档归档\\report.pdf',targetRootName:root.name,rule:'PDF 文档归档',state:'blocked',action:'move',matchedRules:['PDF 文档归档'],reasons:['目标目录只有只读权限']}],counts:{blocked:1},total:1,offset:0};default:throw new Error('Unexpected command: '+cmd);}
   }}});
  });
@@ -43,6 +46,7 @@ test('rule cards preserve independent drafts, save independently and keep JSON e
   Object.assign(window,{savedRuleIds:saves});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:Record<string,any>)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;
    if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];
    if(cmd==='root_list')return[];
@@ -123,6 +127,7 @@ test('rule switches save status only, block duplicate requests and roll back fai
   Object.assign(window,{toggleRequests:requests,persistedRules:()=>structuredClone(rules)});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:Record<string,any>)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;
    if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];
    if(cmd==='root_list')return[];if(cmd==='rules_list')return structuredClone(rules);
@@ -177,6 +182,7 @@ test('long scans show live counts and elapsed time and remain cancellable',async
   let finish:((value:unknown)=>void)|undefined;
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;
    if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];
    if(cmd==='root_list')return[{id:'fixture',path:'D:\\fixture',name:'fixture'}];

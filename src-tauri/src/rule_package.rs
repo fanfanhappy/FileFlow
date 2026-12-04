@@ -2,11 +2,11 @@ use crate::{core, organizer};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize)]
-struct Package {
+pub(crate) struct Package {
     #[serde(rename = "formatVersion")]
     format_version: u32,
-    profile: organizer::Profile,
-    rules: Vec<core::Rule>,
+    pub(crate) profile: organizer::Profile,
+    pub(crate) rules: Vec<core::Rule>,
 }
 fn import_error(error: serde_json::Error) -> String {
     let detail = error.to_string();
@@ -57,6 +57,13 @@ pub fn import_with_suffix(
     bytes: &[u8],
     suffix: &str,
 ) -> Result<String, String> {
+    let package = prepare_import(bytes, suffix)?;
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    insert_package(&tx, &package)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(package.profile.id)
+}
+pub(crate) fn prepare_import(bytes: &[u8], suffix: &str) -> Result<Package, String> {
     if bytes.len() > 2 * 1024 * 1024 {
         return Err("规则文件不能超过2MB".into());
     }
@@ -86,10 +93,12 @@ pub fn import_with_suffix(
         }
         core::validate_rule(rule)?;
     }
-    let tx = c.transaction().map_err(|e| e.to_string())?;
-    organizer::save_profile(&tx, &package.profile)?;
-    for rule in package.rules {
-        tx.execute(
+    Ok(package)
+}
+pub(crate) fn insert_package(c: &Connection, package: &Package) -> Result<(), String> {
+    organizer::save_profile(c, &package.profile)?;
+    for rule in &package.rules {
+        c.execute(
             "INSERT INTO rules VALUES(?1,?2)",
             params![
                 rule.id,
@@ -98,8 +107,7 @@ pub fn import_with_suffix(
         )
         .map_err(|e| e.to_string())?;
     }
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(package.profile.id)
+    Ok(())
 }
 #[cfg(test)]
 mod tests {

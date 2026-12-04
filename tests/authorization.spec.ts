@@ -1,4 +1,6 @@
 import {test,expect} from '@playwright/test';
+import {installSettingsFixture} from './settings-fixture';
+test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 
 test.use({timezoneId:'Asia/Hong_Kong'});
 test.beforeEach(async({page})=>{
@@ -16,6 +18,7 @@ test.beforeEach(async({page})=>{
   Object.defineProperty(navigator,'clipboard',{value:{writeText:async(text:string)=>{(window as any).copiedPath=text;}}});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    calls.push({cmd,args});
    if(cmd==='root_list')return structuredClone(roots);
    if(cmd==='profiles_list')return[{id:'default',name:'办公归档方案',enabled:true,rootIds:['downloads'],monitorEnabled:false,intervalSeconds:60}];

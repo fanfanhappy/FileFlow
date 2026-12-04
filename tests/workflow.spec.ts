@@ -1,4 +1,6 @@
 import {test,expect} from '@playwright/test';
+import {installSettingsFixture} from './settings-fixture';
+test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 
 test('execution and undo each require a separate checked confirmation; queued tasks only preview',async({page})=>{
  await page.addInitScript(()=>{
@@ -9,6 +11,7 @@ test('execution and undo each require a separate checked confirmation; queued ta
   Object.assign(window,{workflowCalls:calls});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    calls.push({cmd,args});
    if(cmd==='root_list')return[root];if(cmd==='rules_list')return[];if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;
    if(cmd==='profiles_list')return[profile];if(cmd==='scan_latest')return null;
@@ -55,6 +58,7 @@ test('write access requires confirmation; compound rule and monitored profile sa
   Object.assign(window,{savedProfiles:()=>structuredClone(profiles),savedRules:()=>structuredClone(rules),grants:0});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='root_list')return structuredClone(roots);if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;
    if(cmd==='profiles_list')return structuredClone(profiles);if(cmd==='rules_list')return structuredClone(rules);if(cmd==='scan_latest')return null;if(cmd==='queue_list'||cmd==='monitor_status')return[];
    if(cmd==='app_info')return{version:'1.1.0',buildTimestamp:'1796260000',executable:'D:\\FileFlow.exe',dataDirectory:'D:\\data',upgradeMode:'关闭后替换程序'};

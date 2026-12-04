@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react';
 import {Folder,History,ShieldCheck,Settings2,Pause,Play,Square,Trash2,Eye,Zap,ChevronRight,Info,Clock3,RefreshCw,Plus,Archive} from 'lucide-react';
 import {Modal} from './Modal';
 import type {Call,Root,Profile,Preview} from './domain';
+import type {SettingsValues} from './settings';
 import './folder-monitor.css';
 
 type Monitor={id:string;rootId:string;profileId:string;state:string;intervalSeconds:number;stableSeconds:number;recursive:boolean;excluded:string[];automatic:boolean;approval?:string};
@@ -35,7 +36,7 @@ function displayPath(path=''){
 function runDate(timestamp:number){return new Date(timestamp*1000).toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'});}
 function runTime(timestamp:number){return new Date(timestamp*1000).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});}
 
-export function FolderMonitorPanel({active,call,roots,profiles,onPick,onPreview,onHistory}:{active:boolean;call:Call;roots:Root[];profiles:Profile[];onPick:()=>Promise<void>;onPreview:(p:Preview)=>void;onHistory:()=>void}){
+export function FolderMonitorPanel({defaults,active,call,roots,profiles,onPick,onPreview,onHistory}:{defaults?:SettingsValues;active:boolean;call:Call;roots:Root[];profiles:Profile[];onPick:()=>Promise<void>;onPreview:(p:Preview)=>void;onHistory:()=>void}){
  const [items,setItems]=useState<Monitor[]>([]),[runs,setRuns]=useState<Run[]>([]),[draft,setDraft]=useState<Monitor|null>(null),[excluded,setExcluded]=useState(''),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[removing,setRemoving]=useState<Monitor|null>(null);
  const [selectedHistory,setSelectedHistory]=useState<HistorySelection|null>(null),[historyRows,setHistoryRows]=useState<Run[]>([]),[historyLoading,setHistoryLoading]=useState(false),[historyError,setHistoryError]=useState(''),[historyRevision,setHistoryRevision]=useState(0);
  const [archiveOpen,setArchiveOpen]=useState(false),[archived,setArchived]=useState<Run[]>([]),[archiveLoading,setArchiveLoading]=useState(false),[archiveError,setArchiveError]=useState('');
@@ -56,7 +57,7 @@ export function FolderMonitorPanel({active,call,roots,profiles,onPick,onPreview,
   return()=>{live=false;};
  },[archiveOpen]);
  async function inspectRun(r:Run){if(!r.batchId)return;setBusy(true);setHistoryError('');try{const p=await call<Preview>('preview_resume',{id:r.batchId});setSelectedHistory(null);onPreview(p);}catch(e){setHistoryError(String(e));}finally{setBusy(false);}}
- function edit(m?:Monitor){setDraft(m?{...m}:{id:crypto.randomUUID(),rootId:roots[0]?.id||'',profileId:profiles[0]?.id||'default',state:'running',intervalSeconds:60,stableSeconds:30,recursive:true,excluded:[],automatic:false});setExcluded(m?.excluded.join('\n')||'');setConfirmed(false);setError('');}
+ function edit(m?:Monitor){if(!m&&!defaults)return;setDraft(m?{...m}:{id:crypto.randomUUID(),rootId:roots[0]?.id||'',profileId:profiles.find(p=>p.id===defaults?.defaultProfileId&&p.enabled!==false)?.id||profiles.find(p=>p.enabled!==false)?.id||profiles[0]?.id||'default',state:'running',intervalSeconds:defaults!.monitorIntervalSeconds,stableSeconds:defaults!.monitorStableSeconds,recursive:defaults!.monitorRecursive,excluded:[...defaults!.monitorExcluded],automatic:false});setExcluded((m?.excluded||defaults?.monitorExcluded||[]).join('\n'));setConfirmed(false);setError('');}
  async function action(fn:()=>Promise<unknown>){setBusy(true);setError('');try{await fn();await refresh();}catch(e){setError(String(e));}finally{setBusy(false);}}
  async function save(){if(!draft)return;await action(async()=>{await call('folder_monitor_save',{monitor:{...draft,excluded:excluded.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)},confirmed});setDraft(null);});}
  const selectedRoot=roots.find(r=>r.id===draft?.rootId);
@@ -67,7 +68,7 @@ export function FolderMonitorPanel({active,call,roots,profiles,onPick,onPreview,
    <button disabled={busy} onClick={()=>setArchiveOpen(true)}><Archive size={14}/>已移除监控</button>
    <button disabled={busy} onClick={()=>void refresh()}><RefreshCw size={14}/>刷新</button>
    <button disabled={busy} onClick={()=>void onPick()}><Folder size={14}/>添加授权目录</button>
-   <button className="primary" disabled={busy||!roots.length} onClick={()=>edit()}><Plus size={15}/>新建监控</button>
+   <button className="primary" disabled={busy||!roots.length||!defaults} onClick={()=>edit()}><Plus size={15}/>新建监控</button>
   </div></div>
   {error&&!draft&&<div className="error" role="alert">{error}</div>}
   <div className="workflow-body monitor-workspace">
@@ -97,7 +98,7 @@ export function FolderMonitorPanel({active,call,roots,profiles,onPick,onPreview,
       </div>
      </article>;
     })}</div>
-    {!items.length&&<div className="monitor-empty"><Folder size={26}/><b>添加第一个监控目录</b><p>为目录绑定规则方案，先通过预览检查整理结果。</p><button disabled={busy||!roots.length} onClick={()=>edit()}>创建第一个监控</button></div>}
+    {!items.length&&<div className="monitor-empty"><Folder size={26}/><b>添加第一个监控目录</b><p>为目录绑定规则方案，先通过预览检查整理结果。</p><button disabled={busy||!roots.length||!defaults} onClick={()=>edit()}>创建第一个监控</button></div>}
    </section>
    <details className="monitor-help"><summary><Info size={14}/>监控说明与注意事项</summary><ul><li>Windows事件监听配合定期扫描补漏，文件连续稳定后才加入处理。</li><li>方案中的旧版监听仅生成待办。相同目录启用独立监控后，建议关闭旧版监听，避免重复提示。</li><li>下载临时文件默认跳过。大小与修改时间稳定不代表下载已完成，建议使用临时扩展名，下载完成后再改为最终名称。</li></ul></details>
   </div>

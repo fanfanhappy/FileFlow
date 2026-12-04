@@ -6,6 +6,7 @@ import {ActionChainEditor,type ActionStep} from './ActionChainEditor';
 import {ConditionEditor} from './ConditionEditor';
 import {ProfilesManager} from './ProfilesManager';
 import type {Call,Profile,Root} from './domain';
+import type {SettingsValues} from './settings';
 import './rules.css';
 import './rules-compact.css';
 import './rules-colors.css';
@@ -13,12 +14,12 @@ import './rules-refinement.css';
 import './rules-editor.css';
 
 export type Rule={id:string;name:string;enabled:boolean;priority:number;condition:Record<string,unknown>;targetFolder:string;renameTemplate:string;action?:'move'|'copy'|'rename'|'recycle'|'ignore';actions?:ActionStep[];profileId?:string;sourceRootIds?:string[];targetRootId?:string|null;variables?:Record<string,string>;conflict?:'skip'|'autoRename'|'backupReplace';preserveStructure?:boolean};
-type Props={active:boolean;rules:Rule[];roots:Root[];rootId:string;profiles:Profile[];profileId:string;call:Call;onProfileChange:(id:string)=>void;onRefresh:()=>Promise<void>;onSave:(rule:Rule)=>Promise<void>;onDelete:(id:string)=>Promise<void>;onToggle:(id:string,enabled:boolean)=>Promise<Rule>;onDuplicate:(id:string)=>Promise<void>};
+type Props={defaults?:SettingsValues;active:boolean;rules:Rule[];roots:Root[];rootId:string;profiles:Profile[];profileId:string;call:Call;onProfileChange:(id:string)=>void;onRefresh:()=>Promise<void>;onSave:(rule:Rule)=>Promise<void>;onDelete:(id:string)=>Promise<void>;onToggle:(id:string,enabled:boolean)=>Promise<Rule>;onDuplicate:(id:string)=>Promise<void>};
 const CARD_COLORS=['violet','cyan','gold','green','orange','rose','teal','indigo'];
 const COLOR_STORAGE_KEY='fileflow.rule-colors.v1';
 function loadCardColors():Map<string,string>{try{const value:unknown=JSON.parse(localStorage.getItem(COLOR_STORAGE_KEY)||'[]');if(!Array.isArray(value))return new Map();return new Map(value.filter((entry):entry is [string,string]=>Array.isArray(entry)&&entry.length===2&&typeof entry[0]==='string'&&typeof entry[1]==='string'&&CARD_COLORS.includes(entry[1])).slice(0,5000));}catch{return new Map();}}
 function RuleSwitch({enabled,busy,disabled,label,onToggle}:{enabled:boolean;busy:boolean;disabled?:boolean;label:string;onToggle:()=>void}){return <button type="button" role="switch" aria-label={label} aria-checked={enabled} aria-busy={busy} disabled={disabled||busy} className={`rule-switch ${enabled?'is-on':''}`} title={busy?'正在保存状态':enabled?'点击停用规则':'点击启用规则'} onClick={e=>{e.stopPropagation();onToggle();}}><span className="rule-switch-track">{busy?<LoaderCircle size={11} className="rule-saving"/>:<span/>}</span><span>{busy?'保存中':enabled?'已启用':'已停用'}</span></button>;}
-const createRule=(profileId:string):Rule=>({id:crypto.randomUUID(),name:'新规则',enabled:true,priority:100,condition:{type:'extension',value:'pdf'},targetFolder:'文档归档',renameTemplate:'{stem}.{ext}',profileId,action:'move',sourceRootIds:[],targetRootId:null,conflict:'skip',preserveStructure:false});
+const createRule=(profileId:string,defaults:SettingsValues):Rule=>({id:crypto.randomUUID(),name:'新规则',enabled:true,priority:100,condition:{type:'extension',value:'pdf'},targetFolder:'文档归档',renameTemplate:'{stem}.{ext}',profileId,action:'move',sourceRootIds:[],targetRootId:null,conflict:defaults.defaultConflict,preserveStructure:false});
 function parseRule(json:string,id:string):Rule {
  const value:unknown=JSON.parse(json);
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('规则配置必须是一个对象');
@@ -65,7 +66,7 @@ function RuleCard({rule,color,saved,visible,expanded,onOpen,onClose,onSave,onDel
     <section className="rule-editor-basics"><div className="rule-section-heading"><span className="rule-section-index">01</span><div><h4>基本信息</h4><p>设置规则名称、匹配顺序与所属方案</p></div></div><div className="rule-editor-basic-fields"><label>规则名称<input autoFocus value={draft.name} onChange={e=>change({...draft,name:e.target.value})}/></label><label>优先级<input type="number" value={draft.priority} onChange={e=>change({...draft,priority:Number(e.target.value)})}/></label><label>所属方案<select value={draft.profileId||'default'} onChange={e=>change({...draft,profileId:e.target.value})}>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div></section>
     <section className="rule-card-section rule-editor-match"><div className="rule-section-heading"><span className="rule-section-index">02</span><div><h4><ListFilter size={13}/>匹配条件</h4><p>哪些文件需要处理，可组合多个条件</p></div></div><ConditionEditor value={draft.condition} onChange={condition=>change({...draft,condition})}/></section>
     <section className="rule-card-section rule-editor-action" data-action={draft.action||'move'}><div className="rule-section-heading"><span className="rule-section-index">03</span><div><h4><Folder size={13}/>整理方式</h4><p>设置命中后执行的动作与目标</p></div></div>
-     <label className="workflow-check"><input type="checkbox" checked={!!draft.actions?.length} onChange={e=>change({...draft,actions:e.target.checked?[{action:draft.action||'move',targetRootId:draft.targetRootId,targetFolder:draft.targetFolder,renameTemplate:draft.renameTemplate}]:[]})}/>使用多个动作，按顺序处理</label>
+     <label className="workflow-check"><input type="checkbox" checked={!!draft.actions?.length} onChange={e=>change({...draft,conflict:e.target.checked&&draft.conflict==='backupReplace'?'skip':draft.conflict,actions:e.target.checked?[{action:draft.action||'move',targetRootId:draft.targetRootId,targetFolder:draft.targetFolder,renameTemplate:draft.renameTemplate}]:[]})}/>使用多个动作，按顺序处理</label>
      {draft.actions?.length?<ActionChainEditor steps={draft.actions} roots={roots} onChange={actions=>change({...draft,actions})}/>:<>     <label>处理动作<select value={draft.action||'move'} onChange={e=>change({...draft,action:e.target.value as Rule['action']})}><option value="move">移动（可同时重命名）</option><option value="copy">复制</option><option value="rename">仅重命名，保留原目录</option><option value="ignore">忽略匹配文件</option><option value="recycle">回收暂存（应用内，可撤销）</option></select></label>
      {!['rename','ignore','recycle'].includes(draft.action||'move')&&<><label>目标授权目录<select value={draft.targetRootId||''} onChange={e=>change({...draft,targetRootId:e.target.value||null})}><option value="">与源目录相同</option>{roots.map(root=><option key={root.id} value={root.id}>{root.path}</option>)}</select></label><label>目标文件夹<input placeholder="例如：资料/{year}/{month}；. 表示根目录" value={draft.targetFolder} onChange={e=>change({...draft,targetFolder:e.target.value})}/></label><label className="workflow-check"><input type="checkbox" checked={draft.preserveStructure||false} onChange={e=>change({...draft,preserveStructure:e.target.checked})}/>保留源目录层级</label></>}
      {!['ignore','recycle'].includes(draft.action||'move')&&<><label>命名模板<input value={draft.renameTemplate} onChange={e=>change({...draft,renameTemplate:e.target.value})}/></label><label>目标冲突<select value={draft.conflict||'skip'} onChange={e=>change({...draft,conflict:e.target.value as Rule['conflict']})}><option value="skip">保留已有文件，冲突项不执行</option><option value="backupReplace">先备份原目标再替换（可撤销，仅单动作）</option><option value="autoRename">自动添加序号，例如 文件 (2).pdf</option></select></label></>}
@@ -82,7 +83,7 @@ function RuleCard({rule,color,saved,visible,expanded,onOpen,onClose,onSave,onDel
   <div className="rule-card-actions"><button className="primary" disabled={working} onClick={()=>void save()}>{pending?<LoaderCircle size={14} className="rule-saving"/>:<Check size={14}/>} 验证并保存</button>{saved&&<button disabled={working} onClick={()=>void duplicate()}>复制规则</button>}<button disabled={working} title={saved?'删除此规则':'丢弃未保存的卡片'} onClick={()=>void remove()}><Trash2 size={14}/>{saved?'删除规则':'移除卡片'}</button></div>
  <div className="rule-dialog-note">{saved?'启停在卡片上设置；其他修改点击保存后生效。':'新规则需保存后生效。'}关闭面板保留草稿。</div></div></dialog></>;
 }
-export function RulesPanel({active,rules,onSave,onDelete,onToggle,roots,rootId,profiles,profileId,call,onProfileChange,onRefresh,onDuplicate}:Props){
+export function RulesPanel({defaults,active,rules,onSave,onDelete,onToggle,roots,rootId,profiles,profileId,call,onProfileChange,onRefresh,onDuplicate}:Props){
  const [newRules,setNewRules]=useState<Rule[]>([]),[openId,setOpenId]=useState<string|null>(null);
  const [search,setSearch]=useState(''),[manageProfiles,setManageProfiles]=useState(false),[pageError,setPageError]=useState('');
  const [selectionMode,setSelectionMode]=useState(false),[selectedIds,setSelectedIds]=useState(new Set<string>()),[deleting,setDeleting]=useState<Rule[]>([]),[deleteBusy,setDeleteBusy]=useState(false),[deleteError,setDeleteError]=useState(''),[deleteNotice,setDeleteNotice]=useState('');
@@ -96,7 +97,7 @@ export function RulesPanel({active,rules,onSave,onDelete,onToggle,roots,rootId,p
  for(const rule of cards)if(!colorMap.has(rule.id))colorMap.set(rule.id,CARD_COLORS[colorMap.size%CARD_COLORS.length]);
  const colorAssignments=JSON.stringify([...colorMap]);
  useEffect(()=>{try{localStorage.setItem(COLOR_STORAGE_KEY,colorAssignments);}catch{/* Keep in-memory colors if local preferences cannot be saved. */}},[colorAssignments]);
- const add=()=>{const rule=createRule(profileId);setNewRules(current=>[...current,rule]);setOpenId(rule.id);};
+ const add=()=>{if(!defaults)return;const rule=createRule(profileId,defaults);setNewRules(current=>[...current,rule]);setOpenId(rule.id);};
  const isVisible=(rule:Rule)=>(rule.profileId||'default')===profileId&&`${rule.name} ${rule.targetFolder}`.toLowerCase().includes(search.toLowerCase());
  const visibleCards=cards.filter(isVisible);
  const selectedVisible=visibleCards.filter(r=>selectedIds.has(r.id));

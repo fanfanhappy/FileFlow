@@ -16,7 +16,9 @@ mod commands;
 mod duplicate_commands;
 mod entrypoints;
 mod input;
+mod maintenance_commands;
 mod monitor_commands;
+mod settings_commands;
 mod shell_menu;
 struct State {
     db: Mutex<Connection>,
@@ -29,6 +31,8 @@ struct State {
     pending_drops: Mutex<std::collections::HashMap<String, Vec<PathBuf>>>,
     pending_proposals: Mutex<std::collections::VecDeque<input::DropProposal>>,
     authorization_cache: Mutex<fileflow::authorization::InventoryCache>,
+    maintenance_imports:
+        Mutex<std::collections::HashMap<String, maintenance_commands::PreparedRestore>>,
 }
 struct BusyGuard<'a>(&'a AtomicBool);
 fn data_directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -145,17 +149,19 @@ async fn scan_start(
         let _guard = BusyGuard(&s.busy);
         let result = (|| {
             let path = root_path(&s, &root_id)?;
-            let scan = core::scan_with_options(
-                &path,
-                root_id,
-                &s.cancel,
-                include_special.unwrap_or(false),
-                |progress| {
+            let include_special = match include_special {
+                Some(value) => value,
+                None => {
+                    let c = s.db.lock().map_err(|e| e.to_string())?;
+                    fileflow::settings::get(&c)?.values.include_special
+                }
+            };
+            let scan =
+                core::scan_with_options(&path, root_id, &s.cancel, include_special, |progress| {
                     if let Ok(mut current) = s.progress.lock() {
                         *current = Some(progress);
                     }
-                },
-            )?;
+                })?;
             let payload = serde_json::to_string(&scan).map_err(|e| e.to_string())?;
             s.db.lock()
                 .map_err(|e| e.to_string())?
@@ -289,7 +295,7 @@ fn initialize_database(dir: &std::path::Path) -> Result<Connection, Box<dyn std:
         [],
         |r| r.get(0),
     )?;
-    if schema < 7 && tables > 0 {
+    if schema < 8 && tables > 0 {
         let backup = dir.join(format!(
             "fileflow-before-v{}-{}.db",
             env!("CARGO_PKG_VERSION"),
@@ -316,6 +322,7 @@ fn main() {
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
 
             app.manage(State {
+                maintenance_imports: Mutex::new(std::collections::HashMap::new()),
                 db: Mutex::new(c),
                 cancel: AtomicBool::new(false),
                 pause: AtomicBool::new(false),
@@ -334,6 +341,17 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             root_list,
+            settings_commands::settings_get,
+            settings_commands::settings_set,
+            settings_commands::settings_reset,
+            maintenance_commands::maintenance_overview,
+            maintenance_commands::maintenance_areas,
+            maintenance_commands::maintenance_backup,
+            maintenance_commands::maintenance_export,
+            maintenance_commands::maintenance_prepare_restore,
+            maintenance_commands::maintenance_restore,
+            maintenance_commands::maintenance_discard_restore,
+            maintenance_commands::maintenance_open,
             authorization_commands::authorization_overview,
             authorization_commands::authorization_audit,
             authorization_commands::authorization_change,
@@ -502,6 +520,7 @@ mod tests {
             1
         );
         let state = State {
+            maintenance_imports: Mutex::new(std::collections::HashMap::new()),
             db: Mutex::new(Connection::open(&path).unwrap()),
             cancel: AtomicBool::new(false),
             pause: AtomicBool::new(false),

@@ -1,4 +1,6 @@
 import {test,expect} from '@playwright/test';
+import {installSettingsFixture} from './settings-fixture';
+test.beforeEach(async({page})=>{await installSettingsFixture(page);});
 test('native drop proposal needs explicit read permission and opens a scoped read-only preview',async({page})=>{
  await page.addInitScript(()=>{
   const callbacks=new Map<number,(event:any)=>void>(),listeners=new Map<string,Set<number>>();let sequence=0,accepted=0,queued=false;
@@ -6,6 +8,7 @@ test('native drop proposal needs explicit read permission and opens a scoped rea
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:(event:string,id:number)=>listeners.get(event)?.delete(id)}});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{transformCallback:(callback:any)=>{callbacks.set(++sequence,callback);return sequence;},invoke:async(cmd:string,args:any)=>{
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='plugin:event|listen'){const set=listeners.get(args.event)||new Set<number>();set.add(args.handler);listeners.set(args.event,set);return args.handler;}
    if(cmd==='plugin:event|unlisten')return;
    if(cmd==='preview_list')return[];if(cmd==='scan_latest')return null;if(cmd==='duplicates_latest')return null;
