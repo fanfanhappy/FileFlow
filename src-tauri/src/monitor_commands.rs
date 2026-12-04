@@ -7,8 +7,23 @@ pub fn folder_monitor_list(s: tauri::State<State>) -> Result<Vec<fm::Monitor>, S
     fm::list(&*s.db.lock().map_err(|e| e.to_string())?)
 }
 #[tauri::command]
-pub fn folder_monitor_runs(s: tauri::State<State>) -> Result<Vec<fm::Run>, String> {
-    fm::runs(&*s.db.lock().map_err(|e| e.to_string())?)
+pub fn folder_monitor_runs(
+    monitor_id: Option<String>,
+    s: tauri::State<State>,
+) -> Result<Vec<fm::Run>, String> {
+    let c = s.db.lock().map_err(|e| e.to_string())?;
+    match monitor_id {
+        Some(id) => fm::runs_for(&c, &id),
+        None => fm::runs(&c),
+    }
+}
+#[tauri::command]
+pub fn folder_monitor_latest_runs(s: tauri::State<State>) -> Result<Vec<fm::Run>, String> {
+    fm::latest_runs(&*s.db.lock().map_err(|e| e.to_string())?)
+}
+#[tauri::command]
+pub fn folder_monitor_archives(s: tauri::State<State>) -> Result<Vec<fm::Run>, String> {
+    fm::archives(&*s.db.lock().map_err(|e| e.to_string())?)
 }
 #[tauri::command]
 pub fn folder_monitor_save(

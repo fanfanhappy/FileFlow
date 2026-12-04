@@ -30,7 +30,8 @@ pub fn init(c: &Connection) -> Result<()> {
     CREATE TABLE IF NOT EXISTS folder_observations(monitor_id TEXT NOT NULL REFERENCES folder_monitors(id) ON DELETE CASCADE,path TEXT NOT NULL,signature TEXT NOT NULL,since INTEGER NOT NULL,handled INTEGER NOT NULL,PRIMARY KEY(monitor_id,path));
     CREATE TABLE IF NOT EXISTS folder_outputs(path TEXT PRIMARY KEY,signature TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS folder_runs(id TEXT PRIMARY KEY,monitor_id TEXT NOT NULL,created INTEGER NOT NULL,payload TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS folder_runs_time ON folder_runs(created DESC);"))?;
+    CREATE INDEX IF NOT EXISTS folder_runs_time ON folder_runs(created DESC);
+    CREATE INDEX IF NOT EXISTS folder_runs_monitor_time ON folder_runs(monitor_id,created DESC);"))?;
     // A process restart must observe a complete stability window again.
     sql(c.execute(
         "UPDATE folder_observations SET since=?1 WHERE handled=0",
@@ -309,6 +310,24 @@ pub fn runs(c: &Connection) -> Result<Vec<Run>> {
     rows.map(|r| serde_json::from_str(&sql(r)?).map_err(|e| e.to_string()))
         .collect()
 }
+pub fn runs_for(c: &Connection, monitor_id: &str) -> Result<Vec<Run>> {
+    let mut q = sql(c.prepare("SELECT payload FROM folder_runs WHERE monitor_id=?1 ORDER BY created DESC,rowid DESC LIMIT 200"))?;
+    let rows = sql(q.query_map([monitor_id], |r| r.get::<_, String>(0)))?;
+    rows.map(|r| serde_json::from_str(&sql(r)?).map_err(|e| e.to_string()))
+        .collect()
+}
+pub fn latest_runs(c: &Connection) -> Result<Vec<Run>> {
+    let mut q = sql(c.prepare("SELECT r.payload FROM folder_monitors m JOIN folder_runs r ON r.rowid=(SELECT rowid FROM folder_runs WHERE monitor_id=m.id ORDER BY created DESC,rowid DESC LIMIT 1) ORDER BY r.created DESC,r.rowid DESC"))?;
+    let rows = sql(q.query_map([], |r| r.get::<_, String>(0)))?;
+    rows.map(|r| serde_json::from_str(&sql(r)?).map_err(|e| e.to_string()))
+        .collect()
+}
+pub fn archives(c: &Connection) -> Result<Vec<Run>> {
+    let mut q = sql(c.prepare("SELECT r.payload FROM (SELECT DISTINCT monitor_id FROM folder_runs) ids JOIN folder_runs r ON r.rowid=(SELECT rowid FROM folder_runs WHERE monitor_id=ids.monitor_id ORDER BY created DESC,rowid DESC LIMIT 1) WHERE NOT EXISTS(SELECT 1 FROM folder_monitors m WHERE m.id=ids.monitor_id) ORDER BY r.created DESC,r.rowid DESC"))?;
+    let rows = sql(q.query_map([], |r| r.get::<_, String>(0)))?;
+    rows.map(|r| serde_json::from_str(&sql(r)?).map_err(|e| e.to_string()))
+        .collect()
+}
 fn mark_handled(c: &Connection, m: &Monitor, scan: &core::Scan) -> Result<()> {
     for e in &scan.entries {
         sql(c.execute("UPDATE folder_observations SET handled=1 WHERE monitor_id=?1 AND path=?2 AND signature=?3",params![m.id,e.path,fingerprint(e)?]))?;
@@ -545,6 +564,59 @@ mod tests {
             [core::now() - 10],
         )
         .unwrap();
+    }
+    #[test]
+    fn directory_records_have_independent_limits_summaries_and_removed_archives() {
+        let (_dir, mut c, quiet) = fixture();
+        save(&mut c, quiet.clone(), false).unwrap();
+        record(
+            &c,
+            &quiet,
+            "preview",
+            "quiet directory",
+            1,
+            Some("quiet-preview".into()),
+        )
+        .unwrap();
+        let other = tempfile::tempdir().unwrap();
+        c.execute(
+            "INSERT INTO roots VALUES('other',?1,'繁忙目录')",
+            [other.path().to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        let busy = Monitor {
+            id: "busy".into(),
+            root_id: "other".into(),
+            ..quiet.clone()
+        };
+        save(&mut c, busy.clone(), false).unwrap();
+        for i in 0..206 {
+            record(&c, &busy, "observing", &format!("busy {i}"), 0, None).unwrap();
+        }
+        assert!(runs(&c).unwrap().iter().all(|r| r.monitor_id == "busy"));
+        let summaries = latest_runs(&c).unwrap();
+        assert_eq!(summaries.len(), 2);
+        assert!(summaries
+            .iter()
+            .any(|r| r.monitor_id == quiet.id && r.message == "quiet directory"));
+        let scoped = runs_for(&c, &quiet.id).unwrap();
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].batch_id.as_deref(), Some("quiet-preview"));
+        let scoped = runs_for(&c, &busy.id).unwrap();
+        assert_eq!(scoped.len(), 200);
+        assert_eq!(scoped[0].message, "busy 205");
+        assert_eq!(scoped[199].message, "busy 6");
+        assert!(runs_for(&c, "missing").unwrap().is_empty());
+        assert!(archives(&c).unwrap().is_empty());
+        delete(&c, &quiet.id, true).unwrap();
+        assert_eq!(latest_runs(&c).unwrap().len(), 1);
+        let archived = archives(&c).unwrap();
+        assert_eq!(archived.len(), 1);
+        assert_eq!(archived[0].monitor_id, quiet.id);
+        assert_eq!(archived[0].root_name, "中文目录");
+        assert_eq!(runs_for(&c, &quiet.id).unwrap().len(), 1);
+        init(&c).unwrap();
+        assert_eq!(runs_for(&c, &quiet.id).unwrap().len(), 1);
     }
     #[test]
     fn stability_resets_on_changes_missing_files_and_restart() {

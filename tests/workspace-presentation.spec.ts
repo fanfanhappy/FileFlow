@@ -36,7 +36,7 @@ test.beforeEach(async({page})=>{
    if(cmd==='app_info')return{version:'1.8.3',buildTimestamp:String(now),executable:'D:\\AI_Work\\FileFlow\\FileFlow.exe',dataDirectory:'C:\\Users\\测试用户\\AppData\\Roaming\\app.fileflow.desktop',upgradeMode:'关闭旧窗口后启动新版，保留独立的数据目录。'};
    if(cmd==='shell_status')return{installed:true,needsUpdate:false,command:null};
    if(cmd==='folder_monitor_list')return[{id:'m',rootId:'r',profileId:'default',state:'running',intervalSeconds:30,stableSeconds:15,recursive:true,excluded:[],automatic:false}];
-   if(cmd==='folder_monitor_runs')return[{id:'run',monitorId:'m',createdAt:now,status:'preview',message:'已生成待确认预览',stableFiles:3,batchId:'fresh',rootName:roots[0].name,profileName:profiles[0].name}];
+   if(cmd==='folder_monitor_runs'||cmd==='folder_monitor_latest_runs')return[{id:'run',monitorId:'m',createdAt:now,status:'preview',message:'已生成待确认预览',stableFiles:3,batchId:'fresh',rootName:roots[0].name,profileName:profiles[0].name}];
    if(cmd==='profile_backups')return[{id:'b',name:'办公资料归档备份',createdAt:now-86400}];
    if(cmd==='profile_templates')return[{id:'office',name:'办公文件整理',description:'Word、Excel、PDF分类归档'}];
    throw Error('Presentation fixture forbids '+cmd);

@@ -23,13 +23,17 @@ test.beforeEach(async({page})=>{
    {id:'review',monitorId:'m3',createdAt:now-24,status:'review',message:'目标目录中存在同名文件，请检查冲突后再处理。',stableFiles:1,batchId:'review-batch'},
    {id:'idle',monitorId:'m1',createdAt:now-30,status:'unmatched',message:'文件未命中当前方案，无需处理。',stableFiles:0,batchId:null}
   ].map(run=>{const m=monitors.find(m=>m.id===run.monitorId)!;const root=roots.find(r=>r.id===m.rootId)!;return{...run,rootName:root.name,rootPath:root.path,profileName:profiles.find(p=>p.id===m.profileId)!.name};});
-  Object.assign(window,{presentationCalls:[]});
+  const archivedRun={...runs[0],id:'old-log',monitorId:'removed',rootName:'旧下载目录',rootPath:'D:\\历史下载',status:'completed',message:'旧监控已处理完成',stableFiles:1,batchId:'old-batch'};
+  Object.assign(window,{presentationCalls:[],delayMonitor:false});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
    (window as any).presentationCalls.push({cmd,args});
    if(['rules_list','queue_list','preview_list'].includes(cmd))return[];
    if(cmd==='root_list')return roots;if(cmd==='profiles_list')return profiles;
-   if(cmd==='scan_latest')return null;if(cmd==='folder_monitor_list')return monitors;if(cmd==='folder_monitor_runs')return runs;
+   if(cmd==='scan_latest')return null;if(cmd==='folder_monitor_list')return monitors;if(cmd==='folder_monitor_latest_runs')return monitors.map(m=>runs.find(r=>r.monitorId===m.id)).filter(Boolean);
+   if(cmd==='folder_monitor_archives')return[archivedRun];
+   if(cmd==='history_list')return[];
+   if(cmd==='folder_monitor_runs'){if(args?.monitorId==='m1'&&(window as any).delayMonitor)await new Promise<void>(resolve=>{(window as any).releaseMonitorRecords=resolve;});return [...runs,archivedRun].filter(r=>!args?.monitorId||r.monitorId===args.monitorId);}
    if(cmd==='preview_resume')return{batch:{id:args.id,rootId:'downloads',profileId:'default',profileName:profiles[0].name,status:'preview',token:'test',expiresAt:9999999999},rows:[],counts:{ready:0},total:0,offset:0};
    throw Error(cmd);
   }}});
@@ -39,17 +43,21 @@ test.beforeEach(async({page})=>{
  await expect(page.locator('.monitor-card')).toHaveCount(3);
 });
 
-test('monitor records filter by attention and confirmation without losing rows or executing files',async({page})=>{
- const table=page.getByRole('table');const filter=page.getByRole('combobox',{name:'筛选运行记录'});
- await expect(table.locator('tbody tr')).toHaveCount(6);
- await filter.selectOption('attention');await expect(table.locator('tbody tr')).toHaveCount(2);
- await expect(table).toContainText('检查失败');await expect(table).toContainText('需人工检查');
+test('directory records are opened from their card and only preview the selected directory',async({page})=>{
+ await expect(page.getByRole('table')).toHaveCount(0);
+ await page.getByRole('button',{name:'查看下载目录的运行记录',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'目录运行记录',exact:true});
+ const table=dialog.getByRole('table'),filter=dialog.getByRole('combobox',{name:'筛选运行记录'});
+ await expect(table.locator('tbody tr')).toHaveCount(3);
+ await expect(dialog).not.toContainText('自动整理授权已失效');
+ await filter.selectOption('attention');await expect(table.locator('tbody tr')).toHaveCount(0);
  await filter.selectOption('pending');await expect(table.locator('tbody tr')).toHaveCount(1);
- await filter.selectOption('all');await expect(table.locator('tbody tr')).toHaveCount(6);
+ await filter.selectOption('all');await expect(table.locator('tbody tr')).toHaveCount(3);
  await filter.selectOption('pending');await table.getByRole('button',{name:'检查预览',exact:true}).click();
- await expect(page.getByText('方案：下载目录分类',{exact:true})).toBeVisible();
+ await expect(dialog).not.toBeVisible();await expect(page.getByText('方案：下载目录分类',{exact:true})).toBeVisible();
  const calls=await page.evaluate(()=>(window as any).presentationCalls);
  expect(calls.filter((c:any)=>c.cmd==='preview_resume').map((c:any)=>c.args.id)).toEqual(['preview-batch']);
+ expect(calls.filter((c:any)=>c.cmd==='folder_monitor_runs').every((c:any)=>c.args.monitorId==='m1')).toBe(true);
  expect(calls.some((c:any)=>c.cmd==='plan_execute')).toBe(false);
 });
 
@@ -66,11 +74,58 @@ test('multiple monitor states and long paths fit wide and compact desktop layout
  await page.screenshot({path:'work/monitor-layout-wide.png',fullPage:true});
  await page.setViewportSize({width:1000,height:650});
  await expect.poll(()=>page.locator('.monitor-workspace').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
- const tableWrap=page.locator('.monitor-record-table-wrap');
- await tableWrap.scrollIntoViewIfNeeded();
+ await expect(page.getByRole('table')).toHaveCount(0);
+ await page.screenshot({path:'work/monitor-layout-compact.png',fullPage:true});
+ await page.getByRole('button',{name:'查看下载目录的运行记录',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'目录运行记录',exact:true});
+ await expect(dialog.getByRole('table').locator('tbody tr')).toHaveCount(3);
+ const tableWrap=dialog.locator('.monitor-record-table-wrap');
  expect(await tableWrap.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
- for(const button of await page.getByRole('region',{name:'运行记录'}).getByRole('button').all()){
+ for(const button of await dialog.getByRole('button').all()){
   const bounds=await button.boundingBox();if(bounds)expect(bounds.x+bounds.width).toBeLessThanOrEqual(1000);
  }
- await page.screenshot({path:'work/monitor-layout-compact.png',fullPage:true});
+ await page.screenshot({path:'work/monitor-records-compact.png',fullPage:true});
+});
+
+
+test('switching cards resets filters and footer settings do not open records',async({page})=>{
+ const dialog=page.getByRole('dialog',{name:'目录运行记录',exact:true});
+ await page.getByRole('button',{name:'查看下载目录的运行记录',exact:true}).click();
+ await dialog.getByRole('combobox',{name:'筛选运行记录'}).selectOption('pending');
+ await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+ await page.getByRole('button',{name:'查看办公文件的运行记录',exact:true}).click();
+ await expect(dialog.getByRole('combobox',{name:'筛选运行记录'})).toHaveValue('all');
+ await expect(dialog.getByRole('table').locator('tbody tr')).toHaveCount(2);
+ await expect(dialog).toContainText('自动整理授权已失效');await expect(dialog).not.toContainText('发现3个稳定文件');
+ await dialog.getByRole('button',{name:'历史记录',exact:true}).click();
+ await expect(dialog).not.toBeVisible();await expect(page.getByText('操作历史与撤销',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();
+ await page.locator('[data-monitor-id="m2"]').getByRole('button',{name:'设置',exact:true}).click();
+ await expect(page.getByRole('dialog',{name:'设置文件夹监控',exact:true})).toBeVisible();
+ await expect(dialog).not.toBeVisible();
+});
+
+test('late responses from a closed directory cannot replace another directory records',async({page})=>{
+ await page.evaluate(()=>{(window as any).delayMonitor=true;});
+ await page.getByRole('button',{name:'查看下载目录的运行记录',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>typeof (window as any).releaseMonitorRecords)).toBe('function');
+ const dialog=page.getByRole('dialog',{name:'目录运行记录',exact:true});
+ await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+ await page.getByRole('button',{name:'查看办公文件的运行记录',exact:true}).click();
+ await expect(dialog.getByRole('table').locator('tbody tr')).toHaveCount(2);
+ await page.evaluate(()=>(window as any).releaseMonitorRecords());
+ await expect(dialog).toContainText('自动整理授权已失效');await expect(dialog).not.toContainText('发现3个稳定文件');
+});
+
+test('removed monitor records remain accessible without restarting that monitor',async({page})=>{
+ await page.getByRole('button',{name:'已移除监控',exact:true}).click();
+ const archive=page.getByRole('dialog',{name:'已移除的监控',exact:true});
+ await archive.locator('.monitor-archive-list button').click();
+ const dialog=page.getByRole('dialog',{name:'目录运行记录',exact:true});
+ await expect(archive).not.toBeVisible();await expect(dialog).toContainText('旧下载目录');await expect(dialog).toContainText('已移除');await expect(dialog).toContainText('最后方案');
+ await expect(dialog.getByRole('table').locator('tbody tr')).toHaveCount(1);
+ await expect(dialog).toContainText('旧监控已处理完成');
+ await dialog.getByRole('button',{name:'返回已移除监控',exact:true}).click();await expect(archive).toBeVisible();
+ const calls=await page.evaluate(()=>(window as any).presentationCalls);
+ expect(calls.some((c:any)=>['plan_execute','folder_monitor_control','folder_monitor_save'].includes(c.cmd))).toBe(false);
 });

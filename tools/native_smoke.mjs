@@ -202,10 +202,22 @@ try{
  const automaticRun=await until(async()=>(await invoke('folder_monitor_runs')).find(r=>r.monitorId===independent.id&&r.status==='completed'));
  assert.ok(automaticRun.createdAt*1000>Date.now()-60000); // periodic fallback is 60s; Windows events expedited this run.
  assert.equal(await fs.readFile(path.join(source,'排除','监控_排除.pdf'),'utf8'),'excluded disposable');
- await until(async()=>await page.getByText('自动整理完成',{exact:true}).count());
+ await page.locator(`[data-monitor-id="${independent.id}"]`).getByRole('button',{name:/的运行记录$/}).click();
+ const runDialog=page.getByRole('dialog',{name:'目录运行记录',exact:true});
+ await until(async()=>await runDialog.getByText('自动整理完成',{exact:true}).count());
+ const scopedRuns=await invoke('folder_monitor_runs',{monitorId:independent.id});assert.ok(scopedRuns.length&&scopedRuns.every(r=>r.monitorId===independent.id));
+ await runDialog.getByRole('button',{name:'关闭',exact:true}).click();
  await page.screenshot({path:path.join(project,'work','native-monitor.png'),fullPage:true});
  await invoke('folder_monitor_control',{id:independent.id,state:'stopped'});
  await assert.rejects(invoke('folder_monitor_delete',{id:independent.id,confirmed:false}));await invoke('folder_monitor_delete',{id:independent.id,confirmed:true});
+ await page.getByRole('button',{name:'已移除监控',exact:true}).click();
+ const archivedDialog=page.getByRole('dialog',{name:'已移除的监控',exact:true});
+ await until(async()=>await archivedDialog.locator('.monitor-archive-list button').count());
+ await archivedDialog.locator('.monitor-archive-list button').first().click();
+ await until(async()=>await runDialog.getByText('自动整理完成',{exact:true}).count());
+ assert.match(await runDialog.innerText(),/已移除/);
+ await runDialog.getByRole('button',{name:'关闭',exact:true}).click();
+
  const automaticBatch=await invoke('preview_page',{id:automaticRun.batchId,offset:0,filter:'all'});
  const automaticUndo=await invoke('batch_undo',{id:automaticBatch.batch.id,token:automaticBatch.batch.token,confirmed:true});assert.equal(automaticUndo.counts.undone,1);
  await fs.unlink(finished);await fs.unlink(path.join(source,'排除','监控_排除.pdf'));
@@ -221,7 +233,7 @@ try{
  assert.equal(await fs.readFile(path.join(source,'b.pdf'),'utf8'),'new disposable content');
  assert.equal((await fs.readdir(path.join(source,'docs'))).length,0);
  console.log('PASS real interval monitor, SQLite pending queue, changed snapshot preview; no automatic file mutations');
- const result={version:info.version,scratch,checks:['snapshot recovery time/source labels and configuration-change invalidation','independent Folder Monitor UI authority, native events, stability, exclusions, automatic move and undo','profile templates, independent copies, disable gate and backup recovery','old schema migration and database backup','native scan IPC','redesigned editor and card deletion confirmation','read-only default and explicit writable permission','move UI confirmation and history','undo UI confirmation','copy and rename IPC plus undo','backend rejects missing confirmation','30-second monitor detects changes and queues only','duplicate detection, isolation confirmation and undo'],completedAt:new Date().toISOString()};
+ const result={version:info.version,scratch,checks:['per-directory run dialog and retained records of removed monitors','snapshot recovery time/source labels and configuration-change invalidation','independent Folder Monitor UI authority, native events, stability, exclusions, automatic move and undo','profile templates, independent copies, disable gate and backup recovery','old schema migration and database backup','native scan IPC','redesigned editor and card deletion confirmation','read-only default and explicit writable permission','move UI confirmation and history','undo UI confirmation','copy and rename IPC plus undo','backend rejects missing confirmation','30-second monitor detects changes and queues only','duplicate detection, isolation confirmation and undo'],completedAt:new Date().toISOString()};
  await fs.writeFile(path.join(project,'work','native-smoke-result.json'),JSON.stringify(result,null,2));
  console.log(JSON.stringify(result,null,2));
 }finally{if(browser)await browser.close().catch(()=>{});child.kill();}

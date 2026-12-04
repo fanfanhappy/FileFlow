@@ -45,6 +45,25 @@
 .monitor-card-actions .monitor-toggle{color:#426fa5;background:#edf4fd;border-color:#cbdcf0}
 .monitor-card-actions .monitor-remove{margin-left:auto;border-color:transparent;background:transparent;color:#a27676;padding-inline:5px}
 .monitor-card-actions .monitor-remove:hover{background:#fff0ee;color:#a34c4c;border-color:#eed3cf}
+.monitor-card-open{display:block;width:100%;min-height:0;border:0;border-radius:0;padding:0;text-align:left;background:#fff;font:inherit;cursor:pointer}
+.monitor-card-open:hover{background:#f8fbff}
+.monitor-card-open:focus-visible{outline:2px solid #7aa5d8;outline-offset:-3px}
+.monitor-record-entry{display:flex;align-items:center;gap:6px;margin:0 14px;padding:10px 0;border-top:1px solid #e1e8f0;color:#547da8;font-size:11px}
+.monitor-record-entry strong{font-weight:500}.monitor-record-entry>span{font-size:10px;color:#8a9bad;margin-left:auto}.monitor-record-entry>svg:last-child{color:#8aa8c7}
+.folder-monitor-records-dialog{width:1020px;max-width:calc(100vw - 40px)}
+.folder-monitor-records-dialog .workflow-dialog-content{padding:14px}
+.monitor-history-context{display:flex;align-items:flex-start;gap:10px;margin-bottom:12px;padding:0 1px 12px;border-bottom:1px solid #dce5ee;color:#6183a5}
+.monitor-history-context>svg{flex-shrink:0;margin-top:3px}.monitor-history-context>div{flex:1;min-width:0}.monitor-history-context strong{display:block;font-size:14px;font-weight:600;color:#3f5e7a;line-height:1.7}
+.monitor-history-context p{font-size:11px;color:#6e869c;line-height:1.7;margin:2px 0 4px;overflow-wrap:anywhere}.monitor-history-context small{font-size:10px;color:#8496a7}
+.folder-monitor-records-dialog .workflow-dialog-content .monitor-record-filter{display:flex;flex-direction:row;align-items:center;gap:8px;margin:0}
+.folder-monitor-records-dialog .monitor-record-filter select{min-width:135px;width:auto}
+.folder-monitor-records-dialog .run-time-col{width:14%}.folder-monitor-records-dialog .run-state-col{width:18%}.folder-monitor-records-dialog .run-count-col{width:11%}
+.run-record-profile{display:block;font-size:10px;color:#8597a9;line-height:1.7;margin-top:3px}
+.monitor-record-loading{font-size:11px;color:#7d91a5;padding:10px 14px}
+.monitor-archives-dialog{width:740px}.monitor-archive-note{font-size:11px;color:#7c8fa2;line-height:1.8;margin:0 0 12px}
+.monitor-archive-list{display:flex;flex-direction:column;gap:9px}
+.monitor-archive-list>button{display:flex;width:100%;text-align:left;gap:10px;padding:11px;border:1px solid #d7e1eb;border-radius:4px;background:#f9fbfd;color:#7896b3}
+.monitor-archive-list>button:hover{background:#edf5ff;border-color:#aac7e6}.monitor-archive-list>button>span{flex:1;min-width:0}.monitor-archive-list strong{display:block;font-size:12px;font-weight:500;color:#4d6e8c}.monitor-archive-list small{display:block;font-size:10px;color:#8a9dad;line-height:1.8;overflow-wrap:anywhere}
 .monitor-empty{display:flex;align-items:center;flex-direction:column;justify-content:center;gap:8px;min-height:160px;border:1px dashed #c7d4df;border-radius:5px;background:#f8fafd;margin-bottom:18px;color:#7a91a7}
 .monitor-empty b{font-size:13px;font-weight:500;color:#526e88}.monitor-empty p{font-size:11px;margin:0 0 4px}
 .monitor-records{border:1px solid #cdd8e3;border-radius:5px;background:#fff;overflow:hidden}

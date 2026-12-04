@@ -340,6 +340,8 @@ fn main() {
             monitor_commands::folder_monitor_control,
             monitor_commands::folder_monitor_delete,
             monitor_commands::folder_monitor_runs,
+            monitor_commands::folder_monitor_latest_runs,
+            monitor_commands::folder_monitor_archives,
             commands::profiles_list,
             commands::profile_save,
             commands::profile_delete,
