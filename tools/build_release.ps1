@@ -59,7 +59,7 @@ try {
     )
     if (Test-Path -LiteralPath $identity) { $checksums += "$($entryHashes.identity)  modern/$([IO.Path]::GetFileName($identity))" }
     Set-Content -LiteralPath (Join-Path $releasePath 'SHA256SUMS.txt') -Value $checksums -Encoding ascii
-    $launcher = '@echo off' + "`r`n" + 'start "" "%~dp0releases\FileFlow-' + $version + '-windows-x64\FileFlow.exe"' + "`r`n"
+    $launcher = '@echo off' + "`r`n" + 'start "" "%~dp0FileFlow.exe"' + "`r`n"
     if ($OutputDirectory -eq (Join-Path $projectPath 'releases')) {
         $rootCli = '@echo off' + "`r`n" + 'call "%~dp0releases\FileFlow-' + $version + '-windows-x64\FileFlow-CLI.cmd" %*' + "`r`n" + 'exit /b %errorlevel%' + "`r`n"
         Set-Content -LiteralPath (Join-Path $projectPath 'FileFlow-CLI.cmd') -Value $rootCli -Encoding ascii -NoNewline

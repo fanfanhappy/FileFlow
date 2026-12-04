@@ -338,6 +338,16 @@ npm run tauri -- dev
 
 `npm run dev` 只启动浏览器界面；本地文件功能需运行桌面程序。调试时可设置绝对路径环境变量 `FILEFLOW_DEV_DATA_DIR`，使用独立数据库；正式优化构建忽略该变量。
 
+### 本地体验最新源码（不发包）
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_local.ps1
+```
+
+完成后先从托盘退出旧程序，再双击项目根目录的 `FileFlow.exe` 或 `Start-FileFlow.cmd`。该脚本构建当前源码、检查窗口程序类型并更新本地入口，不生成ZIP、不发布GitHub版本，也不操作应用数据。
+
+`src-tauri\target\debug\fileflow.exe` 是调试程序，直接双击会同时出现控制台；日常体验请使用上述本地运行入口。程序版本号在阶段发布时统一调整，同为1.0.0不代表构建时间相同。
+
 ### 构建发布包
 
 ```powershell
