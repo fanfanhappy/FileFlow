@@ -13,7 +13,7 @@
   <p>
     <a href="https://github.com/fanfanhappy/FileFlow/releases/latest"><strong>下载 Windows 正式版</strong></a>
     &nbsp;·&nbsp; <a href="#快速开始">快速开始</a>
-    &nbsp;·&nbsp; <a href="docs/1.0.0-正式版使用说明.md">使用指南</a>
+    &nbsp;·&nbsp; <a href="docs/2.0.0-安装与使用.md">安装与使用</a>
     &nbsp;·&nbsp; <a href="RELEASE_NOTES.md">更新记录</a>
     &nbsp;·&nbsp; <a href="https://github.com/fanfanhappy/FileFlow/issues">反馈问题</a>
   </p>
@@ -106,26 +106,26 @@ flowchart LR
 
 ## 快速开始
 
-### 1. 下载与运行
+### 1. 下载与安装
 
-从 [Releases](https://github.com/fanfanhappy/FileFlow/releases/latest) 下载 **`FileFlow-1.0.0-windows-x64.zip`**，完整解压后运行 `FileFlow.exe`。
+从 [Releases](https://github.com/fanfanhappy/FileFlow/releases/latest) 下载 **`FileFlow-2.0.0-windows-x64-setup.exe`**，按中文向导完成安装，从开始菜单打开 FileFlow。2.0.0 提供的是 `.exe` 安装程序，支持安装和卸载。
 
 | 项目 | 要求或说明 |
 | --- | --- |
 | 操作系统 | Windows 10／11，x64 |
-| 运行依赖 | Microsoft Edge WebView2 Runtime（建议保持最新） |
-| 安装方式 | ZIP 解压运行，无需部署开发环境 |
+| 运行依赖 | Microsoft Edge WebView2 Runtime 135+；缺失或过旧时安装向导尝试联网补齐 |
+| 安装方式 | 中文安装向导，默认仅当前用户，无需部署开发环境 |
 | 界面语言 | 简体中文 |
 | 数据位置 | 当前 Windows 用户的应用数据目录，可在设置中查看 |
 | 当前签名状态 | 主程序未作数字签名；现代 Win11 一级菜单仍待签名部署 |
 
-发布页同时提供 `SHA256SUMS.txt`。可用 PowerShell 计算下载包的 SHA-256，与清单中的对应项比较：
+发布页同时提供 `FileFlow-2.0.0-SHA256SUMS.txt`。可用 PowerShell 计算安装包的 SHA-256，与清单中的对应项比较：
 
 ```powershell
-Get-FileHash .\FileFlow-1.0.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\FileFlow-2.0.0-windows-x64-setup.exe -Algorithm SHA256
 ```
 
-请从本仓库发布页获取程序。升级前，从托盘明确退出旧版，再替换程序文件；免安装分发不表示数据库保存在程序目录。
+请从本仓库发布页获取程序。升级前从托盘明确退出旧版，再运行安装程序；配置与历史保存在独立用户数据目录，数据库结构仍为10。旧免安装目录中的程序及手动快捷方式不会自动消失，升级后请使用安装后的入口。
 
 ### 2. 完成第一次整理
 
@@ -346,15 +346,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_local.ps1
 
 完成后先从托盘退出旧程序，再双击项目根目录的 `FileFlow.exe` 或 `Start-FileFlow.cmd`。该脚本构建当前源码、检查窗口程序类型并更新本地入口，不生成ZIP、不发布GitHub版本，也不操作应用数据。
 
-`src-tauri\target\debug\fileflow.exe` 是调试程序，直接双击会同时出现控制台；日常体验请使用上述本地运行入口。程序版本号在阶段发布时统一调整，同为1.0.0不代表构建时间相同。
+`src-tauri\target\debug\fileflow.exe` 是调试程序，直接双击会同时出现控制台；日常体验请使用上述本地运行入口。程序版本号在阶段发布时统一调整，同一版本号不代表构建时间相同。
 
-### 构建发布包
+### 构建中文安装程序
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_release.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_installer.ps1
 ```
 
-产物为 `releases\FileFlow-1.0.0-windows-x64.zip`，校验清单位于对应解压目录的 `SHA256SUMS.txt`。打包不会安装系统入口或修改证书信任。
+产物为 `releases\FileFlow-2.0.0-windows-x64-setup.exe`，校验清单为 `FileFlow-2.0.0-SHA256SUMS.txt`。包含主程序、系统入口辅助文件和使用说明；现代菜单仍待签名，构建不会安装系统入口或修改证书信任。旧免安装ZIP构建流程仍可通过 `tools/build_release.ps1` 使用，2.0.0以安装程序为主要交付。
 
 ### 回归检查
 
@@ -366,16 +366,16 @@ npm run build
 npx playwright test --workers=1
 ```
 
-| 1.0.0 已记录的验证 | 结果 |
+| 2.0.0 已记录的验证 | 结果 |
 | --- | --- |
-| Rust 常规后台测试 | 109 项通过 |
+| Rust 常规后台测试 | 111 项通过 |
 | 独立菜单扩展测试 | 2 项通过 |
-| 界面回归 | 60 项通过，使用模拟接口 |
-| 原生桌面集成 | 维护、全模块、托盘后台、系统入口四组通过，使用隔离数据与样本 |
-| 记录维护与恢复 | 回收 633 条过期应用记录后撤销成功，源样本 SHA-256 不变 |
-| 静态检查与发布包 | Clippy、正式构建、CRC、版本与校验清单核对通过 |
+| 界面回归 | 73 项通过，使用模拟接口 |
+| 原生桌面集成 | 2.0.0全模块通过，使用隔离数据与样本，包含异常计数与恢复 |
+| 安装程序 | 中文／空格目录安装、重新安装、快捷方式、卸载与保留自建文件通过；运行中升级／卸载安全拦截通过 |
+| 静态检查与构建 | Clippy、优化窗口程序、NSIS构建、版本与内容校验通过 |
 
-跨卷与性能专项默认忽略，不计入上述常规通过数。原生验证脚本位于 `tools/native_*_smoke.mjs`，须先构建调试程序与独立菜单 DLL；只操作项目 `work` 内自建样本。界面测试的 Edge 路径见 `playwright.config.ts`。这些结果是版本验收记录，并非持续集成覆盖率声明。
+跨卷与性能专项默认忽略，不计入上述常规通过数。原生验证使用 `tools/native_smoke.mjs` 与隔离调试构建；安装程序通过 `tools/test_installer.ps1` 在自建目录验证，检测到既有安装／快捷方式时停止，避免覆盖用户环境。安装测试不启动正式应用，不代替干净Windows机器上的首次运行验收。完整结果与未验证范围见[STATUS.md](STATUS.md)，不代表持续集成覆盖率声明。
 
 <details>
 <summary><strong>仓库结构与文档截图复现</strong></summary>
@@ -440,6 +440,7 @@ node tools/capture_readme.mjs --write-docs
 
 | 入口 | 内容 |
 | --- | --- |
+| [2.0.0安装与使用](docs/2.0.0-安装与使用.md) | 中文安装程序、升级、卸载、签名与运行环境 |
 | [正式版使用指南](docs/1.0.0-正式版使用说明.md) | 下载、首次使用、模块说明、安全范围与兼容 |
 | [更新记录](RELEASE_NOTES.md) | 正式版变更和开发阶段追溯 |
 | [验收记录](STATUS.md) | 已通过、受限和待验证能力 |

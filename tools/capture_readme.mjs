@@ -23,7 +23,7 @@ try{
  }
  browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
  const context=await browser.newContext({viewport:{width:1440,height:960},deviceScaleFactor:1,locale:'zh-CN',timezoneId:'Asia/Hong_Kong',reducedMotion:'reduce'});
- await context.addInitScript(()=>{
+ await context.addInitScript(version=>{
   const now=Math.floor(Date.now()/1000),MB=1024*1024;
   const roots=[{id:'downloads',name:'下载资料',path:'D:\\示例资料\\下载',access:'readWrite'},{id:'archive',name:'分类归档',path:'D:\\示例资料\\归档',access:'readWrite'},{id:'office',name:'办公文件',path:'D:\\示例资料\\办公',access:'readOnly'}];
   const profiles=[{id:'default',name:'下载目录分类',enabled:true,rootIds:['downloads'],monitorEnabled:false,intervalSeconds:60},{id:'office',name:'办公文件归档',enabled:true,rootIds:['office'],monitorEnabled:false,intervalSeconds:60},{id:'photos',name:'照片按月归档',enabled:true,rootIds:[],monitorEnabled:false,intervalSeconds:60}];
@@ -71,6 +71,8 @@ try{
    if(cmd==='plugin:event|listen')return ++callback;
    if(cmd==='plugin:event|unlisten'||cmd==='retention_hold')return;
    if(cmd==='settings_get')return{schemaVersion:1,revision:0,values,defaults:values};
+   if(cmd==='app_info')return{version};
+   if(cmd==='attention_summary')return{total:1,urgent:0,monitorAttention:0};
    if(cmd==='root_list')return roots;if(cmd==='profiles_list')return profiles;if(cmd==='rules_list')return rules;
    if(cmd==='scan_latest'||cmd==='scan_start')return scan;
    if(cmd==='drop_pending')return null;
@@ -87,7 +89,7 @@ try{
    if(cmd==='modern_menu_status')return{supported:true,extensionReady:true,packageReady:false,installed:false,needsUpdate:false,message:'等待受信任的签名身份包'};
    window.readmeUnknown.push(cmd);throw Error('Documentation fixture refuses '+cmd);
   }}});
- });
+ },JSON.parse(await fs.readFile(path.join(root,'package.json'),'utf8')).version);
  const page=await context.newPage(),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:5196');

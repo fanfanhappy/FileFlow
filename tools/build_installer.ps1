@@ -1,0 +1,49 @@
+﻿param([string]$OutputDirectory = '', [switch]$SkipBuild)
+$ErrorActionPreference = 'Stop'
+$projectPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$previousPath = Get-Location
+try {
+    Set-Location -LiteralPath $projectPath
+    $version = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
+    $stage = Join-Path $projectPath ('work\installer-resources-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    & (Join-Path $PSScriptRoot 'build_modern_menu.ps1') -OutputDirectory $stage -SkipBuild:$SkipBuild
+    if ($LASTEXITCODE -ne 0) { throw 'Shell resources build failed.' }
+    foreach ($file in @('README.md','RELEASE_NOTES.md','STATUS.md')) { Copy-Item -LiteralPath $file -Destination $stage }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'FileFlow-CLI.ps1') -Destination $stage
+    $cli = '@echo off' + "`r`n" + 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0FileFlow-CLI.ps1" %*' + "`r`n" + 'exit /b %errorlevel%' + "`r`n"
+    [IO.File]::WriteAllText((Join-Path $stage 'FileFlow-CLI.cmd'),$cli,[Text.Encoding]::ASCII)
+    $guideDirectory = Join-Path $stage 'docs'
+    New-Item -ItemType Directory -Path $guideDirectory | Out-Null
+    foreach ($file in @('2.0.0-安装与使用.md','1.0.0-正式版使用说明.md','侧栏分组与异常提示.md','下拉菜单与窗口边界.md','滚动布局与固定工具区.md')) {
+        Copy-Item -LiteralPath (Join-Path $projectPath "docs\$file") -Destination $guideDirectory
+    }
+    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\images') -Destination $guideDirectory -Recurse
+    $resources = [ordered]@{}
+    Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object { $resources[$_.FullName] = $_.FullName.Substring($stage.Length+1).Replace('\','/') }
+    $config = Join-Path $projectPath ('work\installer-config-' + [guid]::NewGuid().ToString('N') + '.json')
+    [IO.File]::WriteAllText($config,(@{bundle=@{active=$true;targets=@('nsis');resources=$resources}} | ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))
+    if ($SkipBuild) {
+        $existing = Join-Path $projectPath 'src-tauri\target\release\fileflow.exe'
+        if (-not (Test-Path -LiteralPath $existing) -or (Get-Item -LiteralPath $existing).VersionInfo.ProductVersion -notlike "$version*") { throw 'Matching release executable required for SkipBuild.' }
+        & npm.cmd run tauri -- bundle --bundles nsis --config $config
+    } else { & npm.cmd run tauri -- build --bundles nsis --config $config }
+    if ($LASTEXITCODE -ne 0) { throw 'NSIS installer build failed.' }
+    $built = Join-Path $projectPath "src-tauri\target\release\bundle\nsis\FileFlow_${version}_x64-setup.exe"
+    if (-not (Test-Path -LiteralPath $built -PathType Leaf)) { throw "Installer not found: $built" }
+    if (-not $OutputDirectory) { $OutputDirectory = Join-Path $projectPath 'releases' }
+    $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+    New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+    $installer = Join-Path $OutputDirectory "FileFlow-$version-windows-x64-setup.exe"
+    Copy-Item -LiteralPath $built -Destination $installer -Force
+    $exe = Join-Path $projectPath 'src-tauri\target\release\fileflow.exe'
+    if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notlike "$version*") { throw 'Built executable version mismatch.' }
+    try { Copy-Item -LiteralPath $exe -Destination (Join-Path $projectPath 'FileFlow.exe') -Force }
+    catch { Write-Warning 'Local FileFlow.exe is in use; the installer is ready. Exit the old program before installing.' }
+    $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+    $checksums = "$hash  $([IO.Path]::GetFileName($installer))"
+    [IO.File]::WriteAllText((Join-Path $OutputDirectory "FileFlow-$version-SHA256SUMS.txt"),$checksums+"`r`n",[Text.Encoding]::ASCII)
+    Write-Output "Installer: $installer"
+    Write-Output "SHA256: $hash"
+    Write-Output 'Unsigned installer; no installation, system entry registration, signing trust or GitHub publication was performed.'
+} finally { Set-Location -LiteralPath $previousPath }
