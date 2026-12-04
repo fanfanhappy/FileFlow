@@ -1,5 +1,8 @@
 /* Dialogs use the same title, scrollable content and fixed action hierarchy. */
 .workflow-dialog{width:600px;max-width:calc(100vw - 40px);max-height:calc(100dvh - 40px)}
+.workflow-dialog[data-layout=workspace]{height:min(var(--dialog-workspace-height,780px),calc(100dvh - 40px))}
+.workflow-dialog[data-layout=workspace]>.workflow-dialog-content{flex:1;min-height:0}
+.workflow-dialog.monitor-archives-dialog{--dialog-workspace-height:620px}
 .workflow-dialog .workflow-dialog-title{padding:16px 20px;background:#fff;gap:16px;min-height:72px}
 .dialog-heading{display:flex;align-items:center;gap:12px;min-width:0}
 .dialog-heading>div{min-width:0}
@@ -64,7 +67,7 @@
 .history-detail-dialog .record-table-wrap{border:1px solid #d9e3ed;background:#fff;border-radius:4px;padding:0 8px}
 .history-detail-dialog .workflow-pager{border:0;background:transparent;padding:13px 0 0;flex-wrap:wrap}
 /* Rule editing: basic information first; conditions and actions are peers. */
-.rules-card-page .rule-dialog{width:980px;max-height:calc(100dvh - 40px);max-width:calc(100vw - 40px)}
+.rules-card-page .rule-dialog{width:980px;height:min(820px,calc(100dvh - 40px));max-height:calc(100dvh - 40px);max-width:calc(100vw - 40px)}
 .rule-dialog .rule-dialog-bar{padding:16px 20px;min-height:74px;background:#fff;gap:16px}
 .rule-dialog .rule-editor-title{gap:12px;min-width:0}
 .rule-dialog .rule-editor-title>svg{padding:8px;box-sizing:content-box;background:var(--rule-tint,#edf3fa);border:1px solid #dce5ee;border-radius:5px;flex-shrink:0}
@@ -73,7 +76,9 @@
 .rule-editor-title small>span{max-width:600px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .rule-editor-draft-state{font-size:10px;font-style:normal;background:#eff3f7;color:#71849a;padding:1px 6px;border-radius:3px;white-space:nowrap}
 .rule-editor-draft-state.is-dirty{background:#fff4df;color:#a27b3c}
-.rule-dialog .editable-rule-card{flex:0 1 auto;min-height:0;padding:16px 20px 18px;background:#f5f7fa;border:0!important}
+.rule-dialog .editable-rule-card{flex:1;min-height:0;padding:16px 20px 18px;background:#f5f7fa;border:0!important}
+.rule-editor-modebar{flex-shrink:0;padding:12px 20px;background:#fff;border-bottom:1px solid #dce4ee}
+.rule-dialog .rule-editor-modebar .rule-mode-tabs{display:inline-flex;margin:0}
 .rule-dialog .rule-mode-tabs{align-self:flex-start;background:#e9eef5;border:1px solid #dce4ee;border-radius:4px;padding:3px;margin:0 0 16px;gap:3px;flex-shrink:0}
 .rule-dialog .rule-mode-tabs button{border:0;background:transparent;padding:5px 15px;font-size:12px;color:#7c8b9e}
 .rule-dialog .rule-mode-tabs button[aria-pressed=true]{background:#fff;color:#4679b3;box-shadow:0 1px 3px #233a5312}
@@ -120,6 +125,7 @@
 @media(max-width:760px){
  .workflow-dialog,.rules-card-page .rule-dialog{max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}
  .workflow-dialog .workflow-dialog-title,.rule-dialog .rule-dialog-bar{padding:13px 14px}
+ .rule-editor-modebar{padding:10px 14px}
  .workflow-dialog .workflow-dialog-content,.rule-dialog .editable-rule-card{padding:14px}
  .workflow-dialog .workflow-dialog-actions,.rule-dialog .rule-editor-footer{padding:11px 14px}
  .dialog-field-grid,.rule-dialog .rule-editor-grid{grid-template-columns:1fr}

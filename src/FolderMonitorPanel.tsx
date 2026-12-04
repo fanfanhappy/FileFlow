@@ -102,7 +102,7 @@ export function FolderMonitorPanel({active,call,roots,profiles,onPick,onPreview,
    <details className="monitor-help"><summary><Info size={14}/>监控说明与注意事项</summary><ul><li>Windows事件监听配合定期扫描补漏，文件连续稳定后才加入处理。</li><li>方案中的旧版监听仅生成待办。相同目录启用独立监控后，建议关闭旧版监听，避免重复提示。</li><li>下载临时文件默认跳过。大小与修改时间稳定不代表下载已完成，建议使用临时扩展名，下载完成后再改为最终名称。</li></ul></details>
   </div>
  </section>
- <Modal open={!!selectedHistory} title="目录运行记录" description="按目录独立查看检查结果、预览及执行记录" className="folder-monitor-records-dialog folder-monitor-page" busy={busy} onClose={()=>setSelectedHistory(null)} actions={<>{selectedHistory?.archived&&<button disabled={busy} onClick={()=>{setSelectedHistory(null);setArchiveOpen(true);}}>返回已移除监控</button>}<button disabled={busy||historyLoading} onClick={()=>setHistoryRevision(v=>v+1)}>刷新记录</button><button disabled={busy} onClick={()=>setSelectedHistory(null)}>关闭</button></>}>
+ <Modal open={!!selectedHistory} title="目录运行记录" layout="workspace" description="按目录独立查看检查结果、预览及执行记录" className="folder-monitor-records-dialog folder-monitor-page" busy={busy} onClose={()=>setSelectedHistory(null)} actions={<>{selectedHistory?.archived&&<button disabled={busy} onClick={()=>{setSelectedHistory(null);setArchiveOpen(true);}}>返回已移除监控</button>}<button disabled={busy||historyLoading} onClick={()=>setHistoryRevision(v=>v+1)}>刷新记录</button><button disabled={busy} onClick={()=>setSelectedHistory(null)}>关闭</button></>}>
   {selectedHistory&&<><div className="monitor-history-context"><Folder size={20}/><div><strong>{selectedHistory.name}</strong><p>{selectedHistory.path||'原目录路径未记录'}</p><small>{selectedHistory.archived?'最后方案':'当前方案'}：{selectedHistory.profileName}</small></div>{selectedHistory.archived||!items.some(m=>m.id===selectedHistory.id)?<StatusBadge status="archived"/>:<StatusBadge status={items.find(m=>m.id===selectedHistory.id)?.state||'stopped'}/>}</div>
    <section className="monitor-records" aria-label="该目录的运行记录">
     <div className="monitor-records-header"><div><h3><History size={17}/>运行记录 <span>{historyRows.length}</span></h3><p>此目录卡片的最近200条 · 执行详情及撤销可在历史记录查看</p></div><label className="monitor-record-filter">显示<select aria-label="筛选运行记录" value={runFilter} onChange={e=>setRunFilter(e.target.value as RunFilter)}>{filters.map(f=><option key={f.value} value={f.value}>{f.label}（{countFor(f.value)}）</option>)}</select></label></div>
@@ -117,14 +117,14 @@ export function FolderMonitorPanel({active,call,roots,profiles,onPick,onPreview,
     {!historyLoading&&!historyError&&!visibleRuns.length&&<div className="monitor-record-empty"><History size={22}/><p>{historyRows.length?'此分类暂无运行记录':'该目录暂无运行记录'}</p>{runFilter!=='all'&&<button onClick={()=>setRunFilter('all')}>查看全部记录</button>}</div>}
    </section></>}
  </Modal>
- <Modal open={archiveOpen} title="已移除的监控" description="旧记录保留，按原监控目录查阅" className="monitor-archives-dialog" onClose={()=>setArchiveOpen(false)} actions={<button onClick={()=>setArchiveOpen(false)}>关闭</button>}>
+ <Modal open={archiveOpen} title="已移除的监控" layout="workspace" description="旧记录保留，按原监控目录查阅" className="monitor-archives-dialog" onClose={()=>setArchiveOpen(false)} actions={<button onClick={()=>setArchiveOpen(false)}>关闭</button>}>
   <p className="monitor-archive-note">旧记录按原监控目录保留。选择一项查看记录，不会恢复监控或执行整理。</p>
   {archiveLoading&&<p role="status">正在读取已移除监控…</p>}{archiveError&&<div className="error" role="alert">{archiveError}</div>}
   {!archiveLoading&&!archiveError&&archived.length===0&&<div className="monitor-record-empty">暂无已移除监控的记录。</div>}
   <div className="monitor-archive-list">{archived.map(r=><button key={r.monitorId} onClick={()=>{setArchiveOpen(false);openHistory({id:r.monitorId,name:r.rootName||'已移除目录',path:displayPath(r.rootPath),profileName:r.profileName||'方案未记录',archived:true});}}><Folder size={18}/><span><strong>{r.rootName||'已移除目录'}</strong><small>{displayPath(r.rootPath)||'原目录路径未记录'}</small><small>最后记录：{runDate(r.createdAt)} {runTime(r.createdAt)}</small></span><ChevronRight size={15}/></button>)}</div>
  </Modal>
 
- <Modal open={!!draft} title="设置文件夹监控" description="先选择目录与方案，再设置扫描和处理方式" className="monitor-settings-dialog" busy={busy} onClose={()=>setDraft(null)} actions={<><button disabled={busy} onClick={()=>setDraft(null)}>取消</button><button className="primary" disabled={busy||!draft?.rootId||!draft?.profileId||(draft?.automatic&&!confirmed)} onClick={()=>void save()}>{draft?.automatic?'确认授权并保存':'保存监控'}</button></>}>
+ <Modal open={!!draft} title="设置文件夹监控" layout="workspace" description="先选择目录与方案，再设置扫描和处理方式" className="monitor-settings-dialog" busy={busy} onClose={()=>setDraft(null)} actions={<><button disabled={busy} onClick={()=>setDraft(null)}>取消</button><button className="primary" disabled={busy||!draft?.rootId||!draft?.profileId||(draft?.automatic&&!confirmed)} onClick={()=>void save()}>{draft?.automatic?'确认授权并保存':'保存监控'}</button></>}>
  {draft&&<>
   <section className="dialog-section"><h3><span>01</span>监控范围</h3><div className="monitor-form-grid">
    <label>监控目录<select value={draft.rootId} disabled={busy} onChange={e=>{setDraft({...draft,rootId:e.target.value});setConfirmed(false);}}>{roots.map(r=><option key={r.id} value={r.id}>{r.path}</option>)}</select></label>

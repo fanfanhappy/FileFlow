@@ -33,7 +33,7 @@ test.beforeEach(async({page})=>{
    if(cmd==='monitor_status')return[{rootId:'r',profileId:'default',checkedAt:now-10,error:null}];
    if(cmd==='preview_create'||cmd==='preview_resume'||cmd==='preview_regenerate'||cmd==='queue_preview')return preview;
    if(cmd==='history_list')return history;if(cmd==='exception_list')return history.slice(1);
-   if(cmd==='preview_page')return{...preview,batch:history.find(h=>h.batch.id===args.id)?.batch||preview.batch,counts:{done:1,failed:1,ready:2},rows:operations.map((o,i)=>({...o,state:i===0?'done':i===1?'failed':o.state}))};
+   if(cmd==='preview_page')return{...preview,batch:history.find(h=>h.batch.id===args.id)?.batch||preview.batch,counts:{done:1,failed:1,ready:2},offset:args.offset||0,total:(window as any).pagedHistory?201:preview.total,rows:operations.map((o,i)=>({...o,state:i===0?'done':i===1?'failed':o.state})).slice(0,(window as any).pagedHistory&&args.offset?1:4)};
    if(cmd==='duplicates_latest'||cmd==='duplicates_start'||cmd==='duplicates_page')return duplicates;
    if(cmd==='app_info')return{version:'1.8.3',buildTimestamp:String(now),executable:'D:\\AI_Work\\FileFlow\\FileFlow.exe',dataDirectory:'C:\\Users\\测试用户\\AppData\\Roaming\\app.fileflow.desktop',upgradeMode:'关闭旧窗口后启动新版，保留独立的数据目录。'};
    if(cmd==='shell_status')return{installed:true,needsUpdate:false,command:null};
@@ -153,4 +153,38 @@ test('configuration, record and confirmation dialogs preserve hierarchy and fixe
  }
  const calls=await page.evaluate(()=>(window as any).workspaceCalls);
  expect(calls.some((c:any)=>['plan_execute','batch_undo','plan_resume','root_permissions','shell_install','shell_remove','folder_monitor_save','folder_monitor_delete','rule_delete','profile_delete','drop_preview'].includes(c.cmd))).toBe(false);
+});
+
+
+test('profile tabs, monitor authority and record filters do not resize their workspace dialogs',async({page})=>{
+ for(const [size,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){
+  await page.setViewportSize({width,height});
+  await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();await page.getByRole('button',{name:'管理方案',exact:true}).click();
+  let dialog=page.getByRole('dialog',{name:'管理规则方案',exact:true});
+  const profileBounds=await dialog.boundingBox(),footer=await dialog.locator('.workflow-dialog-actions').boundingBox();
+  for(const name of ['常用模板','备份恢复','方案设置']){
+   await dialog.getByRole('button',{name,exact:true}).click();
+   expect(await dialog.boundingBox()).toEqual(profileBounds);expect(await dialog.locator('.workflow-dialog-actions').boundingBox()).toEqual(footer);
+  }
+  await page.screenshot({path:`work/stable-dialogs/profiles-${size}.png`,fullPage:true});
+  await dialog.getByRole('button',{name:'关闭对话框',exact:true}).click();
+  await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();await page.locator('.monitor-card').getByRole('button',{name:'设置',exact:true}).click();
+  dialog=page.getByRole('dialog',{name:'设置文件夹监控',exact:true});const monitorBounds=await dialog.boundingBox();
+  await dialog.getByLabel('自动整理稳定文件，无需逐次确认',{exact:true}).check();expect(await dialog.boundingBox()).toEqual(monitorBounds);
+  await dialog.getByLabel('自动整理稳定文件，无需逐次确认',{exact:true}).uncheck();expect(await dialog.boundingBox()).toEqual(monitorBounds);
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await page.getByRole('button',{name:'查看下载资料的运行记录',exact:true}).click();
+  dialog=page.getByRole('dialog',{name:'目录运行记录',exact:true});await expect(dialog.locator('tbody tr')).toHaveCount(1);const recordsBounds=await dialog.boundingBox();
+  await dialog.getByRole('combobox',{name:'筛选运行记录',exact:true}).selectOption('attention');await expect(dialog.locator('tbody tr')).toHaveCount(0);expect(await dialog.boundingBox()).toEqual(recordsBounds);
+  await dialog.getByRole('combobox',{name:'筛选运行记录',exact:true}).selectOption('all');await expect(dialog.locator('tbody tr')).toHaveCount(1);expect(await dialog.boundingBox()).toEqual(recordsBounds);
+  await page.screenshot({path:`work/stable-dialogs/records-${size}.png`,fullPage:true});await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.evaluate(()=>{(window as any).pagedHistory=true;});
+  await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();await page.getByRole('button',{name:'查看详情',exact:true}).first().click();
+  dialog=page.getByRole('dialog',{name:'操作批次详情',exact:true});await expect(dialog.locator('tbody tr')).toHaveCount(4);
+  const historyBounds=await dialog.boundingBox(),historyFooter=await dialog.locator('.workflow-dialog-actions').boundingBox();
+  await dialog.getByRole('button',{name:'下一页',exact:true}).click();await expect(dialog.locator('tbody tr')).toHaveCount(1);
+  expect(await dialog.boundingBox()).toEqual(historyBounds);expect(await dialog.locator('.workflow-dialog-actions').boundingBox()).toEqual(historyFooter);
+  await dialog.getByRole('button',{name:'上一页',exact:true}).click();await expect(dialog.locator('tbody tr')).toHaveCount(4);expect(await dialog.boundingBox()).toEqual(historyBounds);
+  await page.screenshot({path:`work/stable-dialogs/history-${size}.png`,fullPage:true});await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+ }
 });

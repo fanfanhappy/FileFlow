@@ -134,3 +134,31 @@ test('optional naming variables stay compact and persist through save without re
  await expect(editor.getByRole('button',{name:'验证并保存',exact:true})).toBeInViewport();
  await page.screenshot({path:'work/dialogs/rule-recycle-compact.png',fullPage:true});
 });
+
+
+test('rule mode switches keep the dialog, tabs and save button in the same place',async({page})=>{
+ await page.locator('.compact-rule-card').first().getByRole('button',{name:/^编辑规则/}).click();
+ const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
+ for(const [size,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){
+  await page.setViewportSize({width,height});
+  const frame=await editor.boundingBox(),tabs=await editor.locator('.rule-mode-tabs').boundingBox(),save=await editor.getByRole('button',{name:'验证并保存',exact:true}).boundingBox();
+  async function stable(){
+   expect(await editor.boundingBox()).toEqual(frame);
+   expect(await editor.locator('.rule-mode-tabs').boundingBox()).toEqual(tabs);
+   const current=await editor.getByRole('button',{name:'验证并保存',exact:true}).boundingBox();
+   for(const key of ['x','y','width','height'] as const)expect(Math.abs(current![key]-save![key])).toBeLessThan(1);
+   expect(await editor.locator('.editable-rule-card').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  }
+  await editor.getByLabel('规则名称',{exact:true}).fill('切换后保留的草稿');
+  await editor.getByRole('combobox',{name:'处理动作',exact:true}).selectOption('recycle');await stable();
+  await editor.getByRole('button',{name:'高级 JSON',exact:true}).click();
+  const json=editor.getByRole('textbox',{name:'规则JSON',exact:true});await expect(json).toBeVisible();await stable();
+  await page.screenshot({path:`work/stable-dialogs/rule-json-${size}.png`,fullPage:true});
+  const value=await json.inputValue();await json.fill('{broken');
+  await editor.getByRole('button',{name:'可视化',exact:true}).click();await expect(json).toBeVisible();await stable();
+  await json.fill(value);await editor.getByRole('button',{name:'可视化',exact:true}).click();
+  await expect(editor.getByLabel('规则名称',{exact:true})).toHaveValue('切换后保留的草稿');await stable();
+  await editor.locator('.editable-rule-card').evaluate(el=>{el.scrollTop=el.scrollHeight;});await stable();
+  await page.screenshot({path:`work/stable-dialogs/rule-visual-${size}.png`,fullPage:true});
+ }
+});
