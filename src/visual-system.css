@@ -112,3 +112,8 @@ header svg{width:21px;height:21px}
 .folder-monitor-page>.workflow-body{padding:16px;background:#f4f6f9}.folder-monitor-page .settings-section{background:#fff;border:1px solid #d7e0e8;border-radius:5px;padding:14px}.folder-monitor-page .history-table td:first-child,.folder-monitor-page .history-table th:first-child{width:185px}
 
 aside nav{min-height:0;overflow-y:auto;flex:1}
+.scan-heading{display:flex;align-items:center;flex-wrap:wrap;gap:5px 14px;min-width:0}
+.scan-snapshot{display:flex;align-items:center;flex-wrap:wrap;gap:3px 10px;font-size:11px;color:#6b7785;line-height:1.5}
+.scan-snapshot strong{font-weight:500;color:#596d80}
+.scan-snapshot[data-source="restored"] strong{color:#99651e}
+.table-options:has(.scan-heading){height:auto;min-height:42px;gap:10px;padding-block:7px}

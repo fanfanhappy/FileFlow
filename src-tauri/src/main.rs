@@ -104,7 +104,7 @@ fn root_path(s: &State, id: &str) -> Result<PathBuf, String> {
         .map_err(|_| "目录未授权".into())
 }
 #[tauri::command]
-fn root_remove(id: String, s: tauri::State<State>) -> Result<(), String> {
+fn root_remove(id: String, s: tauri::State<State>, app: tauri::AppHandle) -> Result<(), String> {
     if s.busy.swap(true, Ordering::SeqCst) {
         return Err("请先结束扫描".into());
     }
@@ -113,6 +113,7 @@ fn root_remove(id: String, s: tauri::State<State>) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .execute("DELETE FROM roots WHERE id=?1", [id])
         .map_err(|e| e.to_string())?;
+    commands::configuration_changed(&app);
     Ok(())
 }
 #[tauri::command]
@@ -206,7 +207,7 @@ fn rules_list(s: tauri::State<State>) -> Result<Vec<Rule>, String> {
         .collect()
 }
 #[tauri::command]
-fn rule_save(rule: Rule, s: tauri::State<State>) -> Result<(), String> {
+fn rule_save(rule: Rule, s: tauri::State<State>, app: tauri::AppHandle) -> Result<(), String> {
     {
         let c = s.db.lock().map_err(|e| e.to_string())?;
         organizer::validate_rule_scope(&c, &rule)?;
@@ -221,12 +222,20 @@ fn rule_save(rule: Rule, s: tauri::State<State>) -> Result<(), String> {
             ],
         )
         .map_err(|e| e.to_string())?;
+    commands::configuration_changed(&app);
     Ok(())
 }
 #[tauri::command]
-fn rule_set_enabled(id: String, enabled: bool, s: tauri::State<State>) -> Result<Rule, String> {
+fn rule_set_enabled(
+    id: String,
+    enabled: bool,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<Rule, String> {
     let c = s.db.lock().map_err(|e| e.to_string())?;
-    set_rule_enabled(&c, &id, enabled)
+    let rule = set_rule_enabled(&c, &id, enabled)?;
+    commands::configuration_changed(&app);
+    Ok(rule)
 }
 fn set_rule_enabled(c: &Connection, id: &str, enabled: bool) -> Result<Rule, String> {
     let payload: String = c
@@ -244,11 +253,12 @@ fn set_rule_enabled(c: &Connection, id: &str, enabled: bool) -> Result<Rule, Str
     Ok(rule)
 }
 #[tauri::command]
-fn rule_delete(id: String, s: tauri::State<State>) -> Result<(), String> {
+fn rule_delete(id: String, s: tauri::State<State>, app: tauri::AppHandle) -> Result<(), String> {
     s.db.lock()
         .map_err(|e| e.to_string())?
         .execute("DELETE FROM rules WHERE id=?1", [id])
         .map_err(|e| e.to_string())?;
+    commands::configuration_changed(&app);
     Ok(())
 }
 #[tauri::command]

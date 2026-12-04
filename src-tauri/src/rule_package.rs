@@ -8,6 +8,24 @@ struct Package {
     profile: organizer::Profile,
     rules: Vec<core::Rule>,
 }
+fn import_error(error: serde_json::Error) -> String {
+    let detail = error.to_string();
+    let reason = match error.classify() {
+        serde_json::error::Category::Eof => "规则文件内容不完整，请检查末尾括号或重新导出",
+        serde_json::error::Category::Syntax => "规则文件不是有效的JSON，请检查引号、逗号和括号",
+        serde_json::error::Category::Data if detail.contains("unknown variant") => {
+            "规则文件包含不支持的条件、动作或选项类型，请检查规则类型或使用兼容版本"
+        }
+        serde_json::error::Category::Data if detail.contains("missing field") => {
+            "规则文件缺少必填字段，请使用完整的FileFlow规则方案"
+        }
+        serde_json::error::Category::Data => {
+            "规则文件字段类型不正确，请检查数字、文本、列表及条件结构"
+        }
+        serde_json::error::Category::Io => "无法读取规则文件，请检查文件是否可访问",
+    };
+    format!("{reason}（第{}行，第{}列）", error.line(), error.column())
+}
 pub fn export(c: &Connection, id: &str) -> Result<Vec<u8>, String> {
     let profile = organizer::profiles(c)?
         .into_iter()
@@ -42,10 +60,13 @@ pub fn import_with_suffix(
     if bytes.len() > 2 * 1024 * 1024 {
         return Err("规则文件不能超过2MB".into());
     }
-    let mut package: Package = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let mut package: Package = serde_json::from_slice(bytes).map_err(import_error)?;
     if package.format_version != 1 || package.rules.len() > 500 {
         return Err("不支持的格式或规则超过500条".into());
     }
+    // Validate the original name before adding an import suffix; an empty name
+    // must not become valid merely because the suffix is nonempty.
+    organizer::validate_profile_fields(&package.profile)?;
     package.profile.id = uuid::Uuid::new_v4().to_string();
     while package.profile.name.len() + suffix.len() > 150 {
         package.profile.name.pop();
@@ -129,5 +150,44 @@ mod tests {
         assert!(organizer::load_rules(&c).unwrap().is_empty());
         assert!(import(&mut c, b"broken").is_err());
         assert!(import(&mut c, &vec![b' '; 2 * 1024 * 1024 + 1]).is_err());
+    }
+    #[test]
+    fn invalid_types_and_names_have_chinese_errors_and_leave_no_partial_import() {
+        let mut c = db();
+        let profile = organizer::profiles(&c).unwrap().remove(0);
+        let mut data = serde_json::json!({"formatVersion":1,"profile":profile,"rules":[{
+            "id":"r","name":"测试","enabled":false,"priority":1,
+            "condition":{"type":"unsupportedContentReader"},"targetFolder":"文档","renameTemplate":"{name}"
+        }]});
+        let error = import(&mut c, &serde_json::to_vec(&data).unwrap()).unwrap_err();
+        assert!(error.contains("不支持的条件、动作或选项类型") && error.contains("行"));
+        assert!(!error.contains("unknown variant") && !error.contains("unsupportedContentReader"));
+        data["rules"] = serde_json::json!([]);
+        data["profile"]["name"] = serde_json::json!("   ");
+        assert_eq!(
+            import(&mut c, &serde_json::to_vec(&data).unwrap()).unwrap_err(),
+            "方案名称不能为空"
+        );
+        data["profile"]["name"] = serde_json::json!("中".repeat(51));
+        assert!(import(&mut c, &serde_json::to_vec(&data).unwrap())
+            .unwrap_err()
+            .contains("超过长度上限"));
+        assert_eq!(organizer::profiles(&c).unwrap().len(), 1);
+        assert!(organizer::load_rules(&c).unwrap().is_empty());
+        assert!(import(&mut c, b"{\"broken\":")
+            .unwrap_err()
+            .contains("内容不完整"));
+        assert!(import(&mut c, b"{nope}")
+            .unwrap_err()
+            .contains("不是有效的JSON"));
+        data["profile"]["name"] = serde_json::json!("测试方案");
+        data["rules"] = serde_json::json!([{
+            "id":"r","name":"正则","enabled":false,"priority":1,
+            "condition":{"type":"nameRegex","value":"["},"targetFolder":"文档","renameTemplate":"{name}"
+        }]);
+        let error = import(&mut c, &serde_json::to_vec(&data).unwrap()).unwrap_err();
+        assert!(error.contains("字符组缺少右方括号"));
+        assert!(!error.contains("regex parse error"));
+        assert_eq!(organizer::profiles(&c).unwrap().len(), 1);
     }
 }

@@ -711,7 +711,7 @@ pub fn validate_condition(c: &Condition, depth: usize) -> Result<(), String> {
                 .case_insensitive(true)
                 .size_limit(1024 * 1024)
                 .build()
-                .map_err(|e| format!("正则表达式无效：{e}"))?;
+                .map_err(crate::rules::pattern_error)?;
         }
         Condition::NameGlob { value } | Condition::PathContains { value }
             if value.trim().is_empty() =>

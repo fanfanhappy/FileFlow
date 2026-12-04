@@ -3,7 +3,10 @@ use fileflow::{core, organizer};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::{sync::atomic::Ordering, time::Duration};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
+pub(super) fn configuration_changed(app: &tauri::AppHandle) {
+    let _ = app.emit("fileflow:configuration-changed", ());
+}
 pub(super) fn open_db(app: &tauri::AppHandle) -> Result<Connection, String> {
     let path = super::data_directory(app)?.join("fileflow.db");
     let c = Connection::open(path).map_err(|e| e.to_string())?;
@@ -62,6 +65,7 @@ pub fn root_permissions(
     access: String,
     confirmed: bool,
     s: tauri::State<State>,
+    app: tauri::AppHandle,
 ) -> Result<Vec<organizer::Root>, String> {
     if s.busy.swap(true, Ordering::SeqCst) {
         return Err("请先结束正在执行的任务".into());
@@ -69,6 +73,7 @@ pub fn root_permissions(
     let _guard = BusyGuard(&s.busy);
     let c = s.db.lock().map_err(|e| e.to_string())?;
     organizer::set_access(&c, &id, &access, confirmed)?;
+    configuration_changed(&app);
     organizer::roots(&c)
 }
 #[tauri::command]
@@ -77,27 +82,42 @@ pub fn profiles_list(s: tauri::State<State>) -> Result<Vec<organizer::Profile>, 
     organizer::profiles(&c)
 }
 #[tauri::command]
-pub fn profile_save(profile: organizer::Profile, s: tauri::State<State>) -> Result<(), String> {
+pub fn profile_save(
+    profile: organizer::Profile,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
     let c = s.db.lock().map_err(|e| e.to_string())?;
-    organizer::save_profile(&c, &profile)
+    organizer::save_profile(&c, &profile)?;
+    configuration_changed(&app);
+    Ok(())
 }
 #[tauri::command]
 pub fn profile_delete(
     id: String,
     confirmed: Option<bool>,
     s: tauri::State<State>,
+    app: tauri::AppHandle,
 ) -> Result<(), String> {
     if s.busy.swap(true, Ordering::SeqCst) {
         return Err("请先结束当前任务".into());
     }
     let _guard = BusyGuard(&s.busy);
     let mut c = s.db.lock().map_err(|e| e.to_string())?;
-    fileflow::profiles::delete(&mut c, &id, confirmed.unwrap_or(false))
+    fileflow::profiles::delete(&mut c, &id, confirmed.unwrap_or(false))?;
+    configuration_changed(&app);
+    Ok(())
 }
 #[tauri::command]
-pub fn profile_duplicate(id: String, s: tauri::State<State>) -> Result<String, String> {
+pub fn profile_duplicate(
+    id: String,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
     let mut c = s.db.lock().map_err(|e| e.to_string())?;
-    fileflow::profiles::duplicate(&mut c, &id)
+    let id = fileflow::profiles::duplicate(&mut c, &id)?;
+    configuration_changed(&app);
+    Ok(id)
 }
 #[tauri::command]
 pub fn profile_backup(id: String, s: tauri::State<State>) -> Result<String, String> {
@@ -110,18 +130,30 @@ pub fn profile_backups(s: tauri::State<State>) -> Result<Vec<fileflow::profiles:
     fileflow::profiles::backups(&c)
 }
 #[tauri::command]
-pub fn profile_restore(id: String, s: tauri::State<State>) -> Result<String, String> {
+pub fn profile_restore(
+    id: String,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
     let mut c = s.db.lock().map_err(|e| e.to_string())?;
-    fileflow::profiles::restore(&mut c, &id)
+    let id = fileflow::profiles::restore(&mut c, &id)?;
+    configuration_changed(&app);
+    Ok(id)
 }
 #[tauri::command]
 pub fn profile_templates() -> Vec<fileflow::profiles::Template> {
     fileflow::profiles::templates()
 }
 #[tauri::command]
-pub fn profile_from_template(id: String, s: tauri::State<State>) -> Result<String, String> {
+pub fn profile_from_template(
+    id: String,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
     let mut c = s.db.lock().map_err(|e| e.to_string())?;
-    fileflow::profiles::from_template(&mut c, &id)
+    let id = fileflow::profiles::from_template(&mut c, &id)?;
+    configuration_changed(&app);
+    Ok(id)
 }
 #[tauri::command]
 pub async fn preview_create(
@@ -360,7 +392,11 @@ pub async fn batch_undo(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub fn rule_duplicate(id: String, s: tauri::State<State>) -> Result<(), String> {
+pub fn rule_duplicate(
+    id: String,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
     let c = s.db.lock().map_err(|e| e.to_string())?;
     let mut rule = organizer::load_rules(&c)?
         .into_iter()
@@ -377,6 +413,7 @@ pub fn rule_duplicate(id: String, s: tauri::State<State>) -> Result<(), String> 
         ],
     )
     .map_err(|e| e.to_string())?;
+    configuration_changed(&app);
     Ok(())
 }
 #[tauri::command]
@@ -412,10 +449,9 @@ pub async fn rules_import(app: tauri::AppHandle) -> Result<Option<String>, Strin
             .take(2 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        Ok(Some(fileflow::rule_package::import(
-            &mut open_db(&app)?,
-            &bytes,
-        )?))
+        let id = fileflow::rule_package::import(&mut open_db(&app)?, &bytes)?;
+        configuration_changed(&app);
+        Ok(Some(id))
     })
     .await
     .map_err(|e| e.to_string())?

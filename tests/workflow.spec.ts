@@ -4,7 +4,7 @@ test('execution and undo each require a separate checked confirmation; queued ta
  await page.addInitScript(()=>{
   const root={id:'root',name:'测试目录',path:'D:\\Disposable',access:'readWrite'};
   const profile={id:'default',name:'默认方案',rootIds:['root'],monitorEnabled:true,intervalSeconds:30};
-  let preview={batch:{id:'batch',rootId:'root',profileId:'default',profileName:'默认方案',scanId:'scan',createdAt:1796260000,expiresAt:1796260900,status:'preview',token:'secret'},rows:[{id:'op',source:'a.pdf',target:'docs\\a.pdf',sourceRootId:'root',targetRootId:'root',targetRootName:'测试目录',rule:'PDF',matchedRules:['PDF'],action:'move',size:16,state:'ready',reasons:[]}],counts:{ready:1} as Record<string,number>,total:1,offset:0};
+  let preview={batch:{id:'batch',rootId:'root',profileId:'default',profileName:'默认方案',scanId:'scan',createdAt:1796260000,expiresAt:Math.floor(Date.now()/1000)+900,status:'preview',token:'secret'},rows:[{id:'op',source:'a.pdf',target:'docs\\a.pdf',sourceRootId:'root',targetRootId:'root',targetRootName:'测试目录',rule:'PDF',matchedRules:['PDF'],action:'move',size:16,state:'ready',reasons:[]}],counts:{ready:1} as Record<string,number>,total:1,offset:0};
   const calls:{cmd:string;args:any}[]=[]; let queued=true;
   Object.assign(window,{workflowCalls:calls});
   Object.defineProperty(window,'isTauri',{value:true});

@@ -178,17 +178,25 @@ pub fn load_rules(c: &Connection) -> Result<Vec<Rule>> {
     let rows = sql(q.query_map([], |r| r.get::<_, String>(0)))?;
     rows.map(|s| decode(&sql(s)?)).collect()
 }
+pub(crate) fn validate_profile_fields(p: &Profile) -> Result<()> {
+    if p.id.trim().is_empty() {
+        return Err("方案标识不能为空".into());
+    }
+    if p.name.trim().is_empty() {
+        return Err("方案名称不能为空".into());
+    }
+    if p.name.len() > 150 {
+        return Err("方案名称超过长度上限（最多150字节，通常为50个汉字）".into());
+    }
+    if !(30..=86400).contains(&p.interval_seconds) {
+        return Err("监听间隔应为30至86400秒".into());
+    }
+    Ok(())
+}
 pub fn save_profile(c: &Connection, p: &Profile) -> Result<()> {
+    validate_profile_fields(p)?;
     if p.monitor_enabled && p.root_ids.is_empty() {
         return Err("启用监听前请选择适用目录".into());
-    }
-    if p.id.is_empty()
-        || p.name.trim().is_empty()
-        || p.name.len() > 150
-        || p.interval_seconds < 30
-        || p.interval_seconds > 86400
-    {
-        return Err("方案名称不能为空，监听间隔为30至86400秒".into());
     }
     let roots = roots(c)?;
     if p.root_ids
@@ -762,6 +770,9 @@ pub fn resume_preview(c: &mut Connection, id: &str) -> Result<Page> {
         .into_iter()
         .find(|p| p.id == b.profile_id)
         .ok_or("方案已删除，请重新生成预览")?;
+    if !profile.enabled {
+        return Err("配置方案已停用，请启用后重新生成预览".into());
+    }
     if b.expires_at < core::now() || b.rules_hash != rules_hash(c, &profile)? {
         return Err("预览已过期或规则已变化；请点击重新生成，重新检查后再确认".into());
     }
@@ -1412,6 +1423,28 @@ mod tests {
         assert!(!root.path().join("docs/new_c.pdf").exists());
         assert!(retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).is_err());
         assert!(!root.path().join("docs/new_c.pdf").exists());
+    }
+    #[test]
+    fn profile_name_validation_distinguishes_empty_length_and_interval_without_writing() {
+        let (_root, _db, c, _) = fixture("copy");
+        let mut p = profiles(&c).unwrap().remove(0);
+        let original = p.clone();
+        p.name = " ".into();
+        assert_eq!(save_profile(&c, &p).unwrap_err(), "方案名称不能为空");
+        p.name = "中".repeat(51);
+        assert!(save_profile(&c, &p).unwrap_err().contains("超过长度上限"));
+        assert_eq!(profiles(&c).unwrap()[0].name, original.name);
+        for name in [
+            "中".repeat(50),
+            "a".repeat(150),
+            format!("{}ab", "😀".repeat(37)),
+        ] {
+            p.name = name;
+            save_profile(&c, &p).unwrap();
+        }
+        p.name = "有效名称".into();
+        p.interval_seconds = 29;
+        assert_eq!(save_profile(&c, &p).unwrap_err(), "监听间隔应为30至86400秒");
     }
     #[test]
     fn moves_copies_and_renames_can_be_undone() {

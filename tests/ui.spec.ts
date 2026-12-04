@@ -194,6 +194,7 @@ test('long scans show live counts and elapsed time and remain cancellable',async
  await expect(page.getByRole('combobox',{name:'扫描目录',exact:true})).toBeDisabled();
  await page.getByRole('button',{name:'取消扫描',exact:true}).click();
  await expect(page.locator('footer')).toContainText('扫描已取消');
- await expect(page.getByRole('status')).toHaveCount(0);
+ await expect(page.locator('.scan-progress')).toHaveCount(0);
+ await expect(page.getByRole('status',{name:'扫描快照状态'})).toContainText('扫描未完成');
  await expect(page.getByRole('combobox',{name:'扫描目录',exact:true})).toBeEnabled();
 });

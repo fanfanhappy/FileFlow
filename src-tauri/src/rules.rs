@@ -2,6 +2,28 @@ use crate::core::Entry;
 use chrono::{Datelike, TimeZone};
 use std::path::Path;
 
+pub fn pattern_error(error: regex::Error) -> String {
+    let detail = error.to_string();
+    let reason = if detail.contains("unclosed character class") {
+        "字符组缺少右方括号 ]"
+    } else if detail.contains("unclosed group") {
+        "分组缺少右括号 )"
+    } else if detail.contains("unopened group") {
+        "存在多余的右括号 )"
+    } else if detail.contains("unrecognized escape") || detail.contains("incomplete escape") {
+        "转义符无效或不完整，请检查反斜杠后的字符"
+    } else if detail.contains("repetition") {
+        "重复次数或量词格式无效"
+    } else if detail.contains("look-around") || detail.contains("backreferences") {
+        "暂不支持前后查找或反向引用，请改写匹配条件"
+    } else if matches!(error, regex::Error::CompiledTooBig(_)) {
+        "表达式过于复杂，请缩短或拆分条件"
+    } else {
+        "表达式语法无效，请检查括号、字符组和转义符"
+    };
+    format!("正则表达式无效：{reason}")
+}
+
 pub fn glob_matches(pattern: &str, value: &str) -> bool {
     glob_regex(pattern).is_ok_and(|r| r.is_match(value))
 }
@@ -45,7 +67,7 @@ impl<'a> Matcher<'a> {
                     .case_insensitive(true)
                     .size_limit(1024 * 1024)
                     .build()
-                    .map_err(|e| e.to_string())?,
+                    .map_err(pattern_error)?,
             ),
             _ => Self::Leaf(condition),
         })
