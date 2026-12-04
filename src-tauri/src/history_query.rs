@@ -3,6 +3,12 @@ use crate::organizer::{self, History};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+// Shared by the exception list and sidebar counts. Never count stale previews
+// or resolved history merely because old operation payloads still mention errors.
+pub const ATTENTION: &str = r#"b.status NOT IN ('superseded','discarded','undone','executing','undoing')
+ AND (b.status<>'preview' OR COALESCE(json_extract(b.payload,'$.expiresAt'),0)>=:now)
+ AND (b.status IN ('paused','interrupted','partialUndo')
+ OR EXISTS(SELECT 1 FROM operations o WHERE o.batch_id=b.id AND o.state IN ('failed','blocked','conflict','copied')))"#;
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Query {
@@ -50,12 +56,12 @@ fn query(c: &Connection, q: &Query, exceptions: bool, previews: bool) -> Result<
         .replace('%', "\\%")
         .replace('_', "\\_");
     let pattern = format!("%{escaped}%");
-    let where_sql = r#"FROM batches b
+    let where_sql = format!(
+        r#"FROM batches b
      LEFT JOIN record_meta m ON m.kind='batches' AND m.id=b.id
      WHERE ((:previews=1 AND b.status='preview') OR (:previews=0 AND (:exceptions=1 OR b.status NOT IN ('preview','superseded','discarded'))))
        AND (:ids IS NULL OR b.id IN (SELECT value FROM json_each(:ids)))
-       AND (:exceptions=0 OR b.status IN ('paused','cancelled','interrupted','partialUndo')
-         OR EXISTS(SELECT 1 FROM operations o WHERE o.batch_id=b.id AND o.state IN ('failed','blocked','conflict','copied')))
+       AND (:exceptions=0 OR ({ATTENTION}))
        AND (:status='' OR (:previews=1 AND :status='expired' AND COALESCE(json_extract(b.payload,'$.expiresAt'),0)<:now) OR (:previews=1 AND :status='pending' AND COALESCE(json_extract(b.payload,'$.expiresAt'),0)>=:now) OR b.status=:status OR EXISTS(SELECT 1 FROM operations o WHERE o.batch_id=b.id AND o.state=:status))
        AND (:profile='' OR CASE WHEN json_valid(b.payload) THEN json_extract(b.payload,'$.profileId') END=:profile)
        AND (:after IS NULL OR b.created>=:after) AND (:before IS NULL OR b.created<=:before)
@@ -65,7 +71,8 @@ fn query(c: &Connection, q: &Query, exceptions: bool, previews: bool) -> Result<
          OR EXISTS(SELECT 1 FROM operations o WHERE o.batch_id=b.id AND (
            (CASE WHEN json_valid(o.payload) THEN json_extract(o.payload,'$.source') END) LIKE :search ESCAPE '\'
            OR (CASE WHEN json_valid(o.payload) THEN json_extract(o.payload,'$.target') END) LIKE :search ESCAPE '\'
-           OR o.error LIKE :search ESCAPE '\')))"#;
+           OR o.error LIKE :search ESCAPE '\')))"#
+    );
     let ids = q
         .ids
         .as_ref()

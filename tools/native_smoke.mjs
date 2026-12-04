@@ -40,6 +40,16 @@ try{
  await page.getByRole('button',{name:'扫描',exact:true}).click();
  await until(async()=>await page.getByText('a.pdf',{exact:true}).count());
  assert.equal(await page.getByRole('status',{name:'扫描快照状态'}).getAttribute('data-source'),'current');
+ const blockedPreview=await invoke('preview_create',{rootId:'test-root',profileId:'default'});
+ assert.ok(blockedPreview.counts.blocked>0);assert.equal((await invoke('attention_summary')).total,1);
+ const exceptionPage=await invoke('exception_list',{query:{limit:10}});assert.equal(exceptionPage.total,1);
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await until(async()=>await page.getByTestId('exception-count').textContent()==='1');
+ await invoke('preview_discard',{id:blockedPreview.batch.id,confirmed:true});
+ assert.equal((await invoke('attention_summary')).total,0);
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await until(async()=>!await page.getByTestId('exception-count').count());
+ console.log('PASS real sidebar exception count matches the complete exception list and clears discarded readonly previews');
  await page.reload();await until(async()=>await page.getByRole('combobox',{name:'扫描目录',exact:true}).count());
  await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('test-root');
  await until(async()=>await page.getByRole('status',{name:'扫描快照状态'}).count());

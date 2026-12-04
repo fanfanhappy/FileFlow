@@ -1,5 +1,6 @@
 pub mod action_chain;
 pub mod advanced;
+pub mod attention;
 pub mod authorization;
 pub mod core;
 pub mod duplicates;

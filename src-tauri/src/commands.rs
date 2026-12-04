@@ -516,6 +516,12 @@ pub fn app_info(app: tauri::AppHandle) -> Result<AppInfo, String> {
 }
 
 #[tauri::command]
+pub fn attention_summary(s: tauri::State<State>) -> Result<fileflow::attention::Summary, String> {
+    let c = s.db.lock().map_err(|e| e.to_string())?;
+    fileflow::attention::summary(&c)
+}
+
+#[tauri::command]
 pub fn operation_pause(s: tauri::State<State>) {
     s.pause.store(true, Ordering::SeqCst);
 }

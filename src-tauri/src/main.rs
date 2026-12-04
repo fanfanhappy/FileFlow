@@ -453,6 +453,7 @@ fn main() {
                     commands::rules_export,
                     commands::rules_import,
                     commands::app_info,
+                    commands::attention_summary,
                     duplicate_commands::duplicates_start,
                     duplicate_commands::duplicates_latest,
                     duplicate_commands::duplicates_page,
