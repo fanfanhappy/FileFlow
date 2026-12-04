@@ -1,4 +1,4 @@
-param([switch]$SkipBuild, [string]$OutputDirectory = '', [string]$CertificateThumbprint = '')
+﻿param([switch]$SkipBuild, [string]$OutputDirectory = '', [string]$CertificateThumbprint = '')
 $ErrorActionPreference = 'Stop'
 $projectPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $previousPath = Get-Location
@@ -21,6 +21,10 @@ try {
     Copy-Item -LiteralPath $binary -Destination $releaseExe -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'README.md') -Destination (Join-Path $releasePath 'README.md') -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'RELEASE_NOTES.md') -Destination (Join-Path $releasePath 'RELEASE_NOTES.md') -Force
+    $guideDirectory=Join-Path $releasePath 'docs'
+    New-Item -ItemType Directory -Path $guideDirectory -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.11.0-侧边投递书签.md') -Destination $guideDirectory -Force
+    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.10.0-快速投递与系统入口.md') -Destination $guideDirectory -Force
     & (Join-Path $PSScriptRoot 'build_modern_menu.ps1') -OutputDirectory $releasePath -SkipBuild:$SkipBuild -CertificateThumbprint $CertificateThumbprint
     if ($LASTEXITCODE -ne 0) { throw 'Modern entry build failed.' }
     $hash = (Get-FileHash -LiteralPath $releaseExe -Algorithm SHA256).Hash
@@ -35,7 +39,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'FileFlow-CLI.ps1') -Destination $cliScript -Force
     $zip = Join-Path $OutputDirectory "FileFlow-$version-windows-x64.zip"
     $files = @($releaseExe, (Join-Path $releasePath 'README.md'), (Join-Path $releasePath 'RELEASE_NOTES.md'), (Join-Path $releasePath 'manifest.json'), $cli, $cliScript)
-    $files += @((Join-Path $releasePath 'FileFlow.Shell.dll'),(Join-Path $releasePath 'modern'))
+    $files += @((Join-Path $releasePath 'FileFlow.Shell.dll'),(Join-Path $releasePath 'modern'),$guideDirectory)
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
     $launcher = '@echo off' + "`r`n" + 'start "" "%~dp0releases\FileFlow-' + $version + '-windows-x64\FileFlow.exe"' + "`r`n"
     if ($OutputDirectory -eq (Join-Path $projectPath 'releases')) {
