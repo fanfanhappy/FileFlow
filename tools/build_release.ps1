@@ -24,7 +24,13 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectPath 'STATUS.md') -Destination (Join-Path $releasePath 'STATUS.md') -Force
     $guideDirectory=Join-Path $releasePath 'docs'
     New-Item -ItemType Directory -Path $guideDirectory -Force | Out-Null
+    $readmeImages = Join-Path $projectPath 'docs\images'
+    if (Test-Path -LiteralPath $readmeImages -PathType Container) {
+        Copy-Item -LiteralPath $readmeImages -Destination $guideDirectory -Recurse -Force
+    }
     Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.0.0-正式版使用说明.md') -Destination $guideDirectory -Force
+    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\07-冲突与异常处理中心.md') -Destination $guideDirectory -Force
+    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\08-重复文件检测.md') -Destination $guideDirectory -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.12.0-界面减负与记录维护.md') -Destination $guideDirectory -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.11.0-侧边投递书签.md') -Destination $guideDirectory -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.10.0-快速投递与系统入口.md') -Destination $guideDirectory -Force
