@@ -26,6 +26,9 @@ test.beforeEach(async({page})=>{
    (window as any).workspaceCalls.push({cmd,args});
    if(cmd==='drop_pending')return(window as any).dialogDrop?{id:'drop-ticket',paths:[roots[0].path+'\\合同.pdf'],authorizationRoots:[roots[0].path],requiresAuthorization:true}:null;
    if(cmd==='drop_dismiss'){(window as any).dialogDrop=false;return;}
+   if(cmd==='authorization_overview')return roots.map((root,i)=>({root,profiles:i===0?[{id:'default',name:profiles[0].name}]:[],monitors:i===0?[{id:'m',name:profiles[0].name}]:[],rules:[],pendingBatches:0,historyBatches:i===0?4:0,queuedTasks:0,scanCount:i===0?2:0,lastScanAt:i===0?now-600:null,unused:false,token:'test-token'}));
+   if(cmd==='authorization_probe')return{state:'available',message:'目录可访问',driveType:args.id==='backup'?'removable':'local',availableBytes:26843545600,totalBytes:536870912000,checkedAt:now};
+   if(cmd==='authorization_audit')return[];
    if(cmd==='root_list')return roots;if(cmd==='profiles_list')return profiles;if(cmd==='rules_list')return rules;
    if(cmd==='scan_latest'||cmd==='scan_start')return scan;
    if(cmd==='queue_list')return[{id:'task',rootId:'r',rootName:roots[0].name,profileId:'default',profileName:profiles[0].name,createdAt:now-60,state:'pending'}];
@@ -122,8 +125,10 @@ test('configuration, record and confirmation dialogs preserve hierarchy and fixe
   dialog=await inspect('已移除的监控','monitor-archives');await dialog.locator('.monitor-archive-list button').click();
   dialog=await inspect('目录运行记录','monitor-records');await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+  await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
   await page.getByRole('button',{name:'授予写入权限…',exact:true}).click();
   dialog=await inspect('确认目录权限变更','permissions');await expect(dialog.getByRole('button',{name:'确认变更',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await page.getByRole('button',{name:'设置分组：集成与高级',exact:true}).click();
   await page.getByRole('button',{name:'更新右键菜单',exact:true}).click();
   dialog=await inspect('安装或更新右键菜单','shell-update');await dialog.getByRole('button',{name:'取消',exact:true}).click();
   await page.getByRole('button',{name:'移除右键菜单',exact:true}).click();

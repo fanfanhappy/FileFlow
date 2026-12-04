@@ -11,6 +11,7 @@ use std::{
     },
 };
 use tauri::Manager;
+mod authorization_commands;
 mod commands;
 mod duplicate_commands;
 mod entrypoints;
@@ -27,6 +28,7 @@ struct State {
     duplicate_progress: Mutex<Option<fileflow::duplicates::Progress>>,
     pending_drops: Mutex<std::collections::HashMap<String, Vec<PathBuf>>>,
     pending_proposals: Mutex<std::collections::VecDeque<input::DropProposal>>,
+    authorization_cache: Mutex<fileflow::authorization::InventoryCache>,
 }
 struct BusyGuard<'a>(&'a AtomicBool);
 fn data_directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -104,18 +106,26 @@ fn root_path(s: &State, id: &str) -> Result<PathBuf, String> {
         .map_err(|_| "目录未授权".into())
 }
 #[tauri::command]
-fn root_remove(id: String, s: tauri::State<State>, app: tauri::AppHandle) -> Result<(), String> {
-    if s.busy.swap(true, Ordering::SeqCst) {
-        return Err("请先结束扫描".into());
-    }
-    let _guard = BusyGuard(&s.busy);
-    s.db.lock()
-        .map_err(|e| e.to_string())?
-        .execute("DELETE FROM roots WHERE id=?1", [id])
-        .map_err(|e| e.to_string())?;
-    commands::configuration_changed(&app);
-    Ok(())
+fn root_remove(
+    id: String,
+    confirmed: Option<bool>,
+    token: Option<String>,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    authorization_commands::authorization_change(
+        vec![fileflow::authorization::Selection {
+            id,
+            token: token.ok_or("请先检查目录影响并确认移除")?,
+        }],
+        "remove".into(),
+        confirmed.unwrap_or(false),
+        s,
+        app,
+    )
+    .map(|_| ())
 }
+
 #[tauri::command]
 async fn scan_start(
     root_id: String,
@@ -279,7 +289,7 @@ fn initialize_database(dir: &std::path::Path) -> Result<Connection, Box<dyn std:
         [],
         |r| r.get(0),
     )?;
-    if schema < 6 && tables > 0 {
+    if schema < 7 && tables > 0 {
         let backup = dir.join(format!(
             "fileflow-before-v{}-{}.db",
             env!("CARGO_PKG_VERSION"),
@@ -315,6 +325,7 @@ fn main() {
                 duplicate_progress: Mutex::new(None),
                 pending_drops: Mutex::new(std::collections::HashMap::new()),
                 pending_proposals: Mutex::new(std::collections::VecDeque::new()),
+                authorization_cache: Mutex::new(fileflow::authorization::InventoryCache::default()),
             });
             entrypoints::start(app.handle().clone(), launch.request);
             input::start_monitor(app.handle().clone());
@@ -323,6 +334,11 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             root_list,
+            authorization_commands::authorization_overview,
+            authorization_commands::authorization_audit,
+            authorization_commands::authorization_change,
+            authorization_commands::authorization_probe,
+            authorization_commands::authorization_open,
             select_directory,
             root_remove,
             scan_start,
@@ -495,6 +511,7 @@ mod tests {
             duplicate_progress: Mutex::new(None),
             pending_drops: Mutex::new(std::collections::HashMap::new()),
             pending_proposals: Mutex::new(std::collections::VecDeque::new()),
+            authorization_cache: Mutex::new(fileflow::authorization::InventoryCache::default()),
         };
         assert!(root_path(&state, "untrusted-id").is_err());
         c.execute("DELETE FROM roots WHERE id='r'", []).unwrap();

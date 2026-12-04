@@ -71,10 +71,22 @@ pub fn root_permissions(
         return Err("请先结束正在执行的任务".into());
     }
     let _guard = BusyGuard(&s.busy);
-    let c = s.db.lock().map_err(|e| e.to_string())?;
-    organizer::set_access(&c, &id, &access, confirmed)?;
+    let mut c = s.db.lock().map_err(|e| e.to_string())?;
+    let item = fileflow::authorization::overview(&c)?
+        .into_iter()
+        .find(|r| r.root.id == id)
+        .ok_or("目录未授权")?;
+    let roots = fileflow::authorization::change(
+        &mut c,
+        &[fileflow::authorization::Selection {
+            id,
+            token: item.token,
+        }],
+        &access,
+        confirmed,
+    )?;
     configuration_changed(&app);
-    organizer::roots(&c)
+    Ok(roots)
 }
 #[tauri::command]
 pub fn profiles_list(s: tauri::State<State>) -> Result<Vec<organizer::Profile>, String> {

@@ -58,6 +58,9 @@ test('write access requires confirmation; compound rule and monitored profile sa
    if(cmd==='root_list')return structuredClone(roots);if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;
    if(cmd==='profiles_list')return structuredClone(profiles);if(cmd==='rules_list')return structuredClone(rules);if(cmd==='scan_latest')return null;if(cmd==='queue_list'||cmd==='monitor_status')return[];
    if(cmd==='app_info')return{version:'1.1.0',buildTimestamp:'1796260000',executable:'D:\\FileFlow.exe',dataDirectory:'D:\\data',upgradeMode:'关闭后替换程序'};
+   if(cmd==='authorization_overview')return roots.map(root=>({root,profiles:[],monitors:[],rules:[],pendingBatches:0,historyBatches:0,queuedTasks:0,scanCount:0,lastScanAt:null,unused:true,token:'test-token'}));
+   if(cmd==='authorization_probe')return{state:'available',message:'目录可访问',driveType:'local',availableBytes:100000,totalBytes:200000,checkedAt:1};
+   if(cmd==='authorization_change'){if(!args.confirmed)throw Error('confirmation required');(window as any).grants++;roots=roots.map(r=>({...r,access:args.action}));return structuredClone(roots);}
    if(cmd==='root_permissions'){if(!args.confirmed)throw Error('confirmation required');(window as any).grants++;roots=roots.map(r=>({...r,access:args.access}));return structuredClone(roots);}
    if(cmd==='profile_save'){profiles=[...profiles.filter(p=>p.id!==args.profile.id),args.profile];return;}
    if(cmd==='rule_save'){rules=[...rules.filter(r=>r.id!==args.rule.id),args.rule];return;}
@@ -71,7 +74,7 @@ test('write access requires confirmation; compound rule and monitored profile sa
  expect(await page.evaluate(()=>(window as any).grants)).toBe(0);
  await permissions.getByRole('checkbox').check();await permissions.getByRole('button',{name:'确认变更'}).click();
  await expect(page.getByText('读写授权',{exact:true})).toBeVisible();
- await expect(page.getByText('手动操作仍须确认，自动监控另行授权',{exact:true})).toBeVisible();
+ await expect(page.getByRole('status')).toContainText('自动整理需重新授权');
  await page.getByRole('button',{name:'规则管理'}).click();await page.getByRole('button',{name:'管理方案'}).click();
  const scheme=page.getByRole('dialog',{name:'管理规则方案',exact:true});
  await scheme.getByRole('button',{name:'＋ 新建方案'}).click();await scheme.getByLabel('方案名称',{exact:true}).fill('发票方案');

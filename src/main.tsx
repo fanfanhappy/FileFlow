@@ -31,7 +31,7 @@ function App(){
  const [profiles,setProfiles]=useState<Profile[]>([{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}]),[profileId,setProfileId]=useState('default'),[taskBusy,setTaskBusy]=useState(false),[historyRefresh,setHistoryRefresh]=useState(0),[initialPreview,setInitialPreview]=useState<Preview|null>(null);
  async function refreshRules(){const [rules,profiles]=await Promise.all([call<Rule[]>('rules_list'),call<Profile[]>('profiles_list')]);setRules(rules);setProfiles(profiles);setInitialPreview(null);setPlanRevision(v=>v+1);if(!profiles.some(p=>p.id===profileId))setProfileId('default');}
  function filesChanged(){setScan(null);setPlanRevision(v=>v+1);setHistoryRefresh(v=>v+1);setMessage('任务已记录；再次整理前请重新扫描');setPage('history');}
- async function removeRoot(id:string){await call('root_remove',{id});setRoots(await call<Root[]>('root_list'));if(rootId===id)setRootId('');}
+
  const [progress,setProgress]=useState<ScanProgress|null>(null),[elapsed,setElapsed]=useState(0);
  const [page,setPage]=useState('scanner'),[roots,setRoots]=useState<Root[]>([]),[rootId,setRootId]=useState(''),[scan,setScan]=useState<Scan|null>(null),[rules,setRules]=useState<Rule[]>([]),[planRevision,setPlanRevision]=useState(0),[busy,setBusy]=useState(false),[message,setMessage]=useState('就绪 · 请选择一个目录'),[error,setError]=useState(''),[query,setQuery]=useState(''),[open,setOpen]=useState(new Set([''])),[selected,setSelected]=useState(''),[limit,setLimit]=useState(500);
  useEffect(()=>{if(!isTauri())return;let disposed=false;let stop:(()=>void)|undefined;void listen('fileflow:files-changed',()=>{setScan(null);setInitialPreview(null);setPlanRevision(v=>v+1);setHistoryRefresh(v=>v+1);setMessage('自动整理已记录，可在监控与历史查看；浏览文件请重新扫描');}).then(fn=>{if(disposed)fn();else stop=fn;}).catch(()=>{});return()=>{disposed=true;stop?.();};},[]);
@@ -81,7 +81,7 @@ function App(){
  <FolderMonitorPanel active={page==='monitor'} call={call} roots={roots} profiles={profiles} onPick={pick} onPreview={p=>{setRootId(p.batch.rootId);setProfileId(p.batch.profileId);setInitialPreview(p);setPage('organizer');}} onHistory={()=>{setHistoryRefresh(v=>v+1);setPage('history');}}/>
  <HistoryPanel active={page==='history'||page==='exceptions'} exceptions={page==='exceptions'} onPreview={p=>{setRootId(p.batch.rootId);setProfileId(p.batch.profileId);setInitialPreview(p);setPage('organizer');}} refreshKey={historyRefresh} call={call} onBusy={setTaskBusy} onChanged={filesChanged}/>
  <DuplicatesPanel active={page==='duplicates'} rootId={rootId} profileId={profileId} call={call} onBusy={setTaskBusy} onPreview={p=>{setRootId(p.batch.rootId);setProfileId(p.batch.profileId);setInitialPreview(p);setPage('organizer');}}/>
- <SettingsPanel active={page==='settings'} roots={roots} busy={busy||taskBusy} call={call} onPick={pick} onRootsChange={value=>{setRoots(value);setPlanRevision(v=>v+1);}} onRemove={removeRoot}/>
+ <SettingsPanel active={page==='settings'} roots={roots} busy={busy||taskBusy} call={call} onPick={pick} onRootsChange={value=>{setRoots(value);setRootId(id=>value.some(r=>r.id===id)?id:'');setPlanRevision(v=>v+1);}}/>
  {scan&&scan.warnings.length>0&&page==='scanner'&&<details className="warnings"><summary>{scan.warnings.length} 条扫描异常（最多保留 500 条）</summary>{scan.warnings.map((w,i)=><div key={i}>{w}</div>)}</details>}
  <footer><span className={busy?'status-dot busy':'status-dot'}/><span>{message}</span><span className="footer-right">{selected||'文件操作仅在明确授权后执行'}<span>Windows · FileFlow V1.8.6</span></span></footer></main></div>;
 }

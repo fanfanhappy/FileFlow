@@ -8,15 +8,16 @@ import assert from 'node:assert/strict';
 const project=path.resolve(import.meta.dirname,'..');
 await fs.mkdir(path.join(project,'work'),{recursive:true});
 const scratch=await fs.mkdtemp(path.join(project,'work','native-smoke-'));
-const data=path.join(scratch,'data'),source=path.join(scratch,'source');
-await fs.mkdir(data);await fs.mkdir(source);await fs.writeFile(path.join(source,'a.pdf'),'disposable-original-content');
+const data=path.join(scratch,'data'),source=path.join(scratch,'source'),unusedSource=path.join(scratch,'unused-source');
+await fs.mkdir(data);await fs.mkdir(unusedSource);await fs.writeFile(path.join(unusedSource,'保留.txt'),'keep unused-root file');await fs.mkdir(source);await fs.writeFile(path.join(source,'a.pdf'),'disposable-original-content');
 // Seed an old-format database to verify migration and the automatic pre-upgrade backup.
 const seed=spawnSync('python',['-c',`import sqlite3,json,sys
 c=sqlite3.connect(sys.argv[1])
 c.executescript('CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,name TEXT NOT NULL);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,payload TEXT NOT NULL,timestamp INTEGER NOT NULL);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT NOT NULL);')
 c.execute('INSERT INTO roots VALUES(?,?,?)',('test-root',sys.argv[2],'临时测试目录'))
+c.execute('INSERT INTO roots VALUES(?,?,?)',('unused-root',sys.argv[3],'未使用测试目录'))
 c.execute('INSERT INTO rules VALUES(?,?)',('test-rule',json.dumps(dict(id='test-rule',name='PDF 测试',enabled=True,priority=100,condition=dict(type='extension',value='pdf'),targetFolder='docs',renameTemplate='new_{stem}.{ext}'))))
-c.commit()`,path.join(data,'fileflow.db'),source],{encoding:'utf8'});
+c.commit()`,path.join(data,'fileflow.db'),source,unusedSource],{encoding:'utf8'});
 assert.equal(seed.status,0,seed.stderr);
 const port=19225;
 let output='';
@@ -44,7 +45,7 @@ try{
  assert.match(await page.getByRole('status',{name:'扫描快照状态'}).innerText(),/历史快照.*上次扫描/s);
  await page.screenshot({path:path.join(scratch,'snapshot-restored.png'),fullPage:true});
  await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
- await page.getByRole('button',{name:'授予写入权限…',exact:true}).click();
+ await page.locator('.auth-root-card[data-root-id="test-root"]').getByRole('button',{name:'授予写入权限…',exact:true}).click();
  let dialog=page.getByRole('dialog',{name:'确认目录权限变更',exact:true});
  assert.equal(await dialog.getByRole('button',{name:'确认变更'}).isEnabled(),false);
  await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认变更'}).click();
@@ -233,7 +234,24 @@ try{
  assert.equal(await fs.readFile(path.join(source,'b.pdf'),'utf8'),'new disposable content');
  assert.equal((await fs.readdir(path.join(source,'docs'))).length,0);
  console.log('PASS real interval monitor, SQLite pending queue, changed snapshot preview; no automatic file mutations');
- const result={version:info.version,scratch,checks:['per-directory run dialog and retained records of removed monitors','snapshot recovery time/source labels and configuration-change invalidation','independent Folder Monitor UI authority, native events, stability, exclusions, automatic move and undo','profile templates, independent copies, disable gate and backup recovery','old schema migration and database backup','native scan IPC','redesigned editor and card deletion confirmation','read-only default and explicit writable permission','move UI confirmation and history','undo UI confirmation','copy and rename IPC plus undo','backend rejects missing confirmation','30-second monitor detects changes and queues only','duplicate detection, isolation confirmation and undo'],completedAt:new Date().toISOString()};
+ await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+ const inventory=await invoke('authorization_overview');const unused=inventory.find(r=>r.root.id==='unused-root');assert.ok(unused.unused);
+ const writable=inventory.find(r=>r.root.id==='test-root');assert.ok(writable.historyBatches>0&&!writable.unused);
+ const probe=await invoke('authorization_probe',{id:'test-root',refresh:true});assert.equal(probe.state,'available');assert.ok(probe.totalBytes>0);
+ await assert.rejects(invoke('root_remove',{id:'unused-root'}));
+ await assert.rejects(invoke('authorization_change',{selections:[{id:unused.root.id,token:unused.token}],action:'removeUnused',confirmed:false}));
+ await page.getByRole('button',{name:'选择未使用目录',exact:true}).click();await page.getByRole('button',{name:'移除未使用授权（1）',exact:true}).click();
+ const removeAuthorization=page.getByRole('dialog',{name:'移除未使用授权',exact:true});assert.equal(await removeAuthorization.getByRole('button',{name:'确认移除',exact:true}).isEnabled(),false);
+ await removeAuthorization.getByRole('checkbox').check();await removeAuthorization.getByRole('button',{name:'确认移除',exact:true}).click();await until(async()=>!await removeAuthorization.count());
+ assert.equal(await fs.readFile(path.join(unusedSource,'保留.txt'),'utf8'),'keep unused-root file');
+ await page.locator('.auth-root-card[data-root-id="test-root"]').getByRole('checkbox').check();await page.getByRole('button',{name:'批量改只读（1）',exact:true}).click();
+ const readOnlyAuthorization=page.getByRole('dialog',{name:'确认目录权限变更',exact:true});await readOnlyAuthorization.getByRole('checkbox').check();await readOnlyAuthorization.getByRole('button',{name:'确认变更',exact:true}).click();await until(async()=>!await readOnlyAuthorization.count());
+ assert.equal((await invoke('root_list'))[0].access,'readOnly');const auditRows=await invoke('authorization_audit');assert.ok(auditRows.some(a=>a.action==='remove'&&a.rootName==='未使用测试目录'));assert.ok(auditRows.some(a=>a.action==='permission'&&a.after==='readOnly'));
+ assert.equal((await invoke('preview_list')).length,0);
+ await page.getByRole('button',{name:'授权日志',exact:true}).click();await until(async()=>await page.getByRole('dialog',{name:'目录授权日志',exact:true}).locator('.auth-audit-list article').count());
+ await page.screenshot({path:path.join(project,'work','native-authorization-audit.png'),fullPage:true});
+ console.log('PASS real directory inventory, disk probe, confirmed unused removal without deleting files, readonly change, preview invalidation and persistent audit');
+ const result={version:info.version,scratch,checks:['directory authorization center, disk probe, confirmed metadata-only removal, readonly and audit','per-directory run dialog and retained records of removed monitors','snapshot recovery time/source labels and configuration-change invalidation','independent Folder Monitor UI authority, native events, stability, exclusions, automatic move and undo','profile templates, independent copies, disable gate and backup recovery','old schema migration and database backup','native scan IPC','redesigned editor and card deletion confirmation','read-only default and explicit writable permission','move UI confirmation and history','undo UI confirmation','copy and rename IPC plus undo','backend rejects missing confirmation','30-second monitor detects changes and queues only','duplicate detection, isolation confirmation and undo'],completedAt:new Date().toISOString()};
  await fs.writeFile(path.join(project,'work','native-smoke-result.json'),JSON.stringify(result,null,2));
  console.log(JSON.stringify(result,null,2));
 }finally{if(browser)await browser.close().catch(()=>{});child.kill();}

@@ -118,7 +118,7 @@ pub struct Progress {
 
 pub fn init(c: &Connection) -> Result<()> {
     let schema: u32 = sql(c.query_row("PRAGMA user_version", [], |r| r.get(0)))?;
-    if schema > 6 {
+    if schema > 7 {
         return Err("数据库由更新版本创建，请使用更新版本的软件".into());
     }
     sql(c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
@@ -135,8 +135,9 @@ pub fn init(c: &Connection) -> Result<()> {
  CREATE TABLE IF NOT EXISTS preview_snapshots(id TEXT PRIMARY KEY,payload TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS duplicate_reports(id TEXT PRIMARY KEY,root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,payload TEXT NOT NULL,created INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS duplicate_reports_root_time ON duplicate_reports(root_id,created DESC);
- PRAGMA user_version=6;"))?;
+ PRAGMA user_version=7;"))?;
     crate::folder_monitor::init(c)?;
+    crate::authorization::init(c)?;
     let profile = Profile {
         id: "default".into(),
         name: "默认方案".into(),
@@ -1719,7 +1720,7 @@ mod tests {
         assert_eq!(
             c.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
                 .unwrap(),
-            6
+            7
         );
         c.execute_batch("PRAGMA user_version=99;").unwrap();
         assert!(init(&c).is_err());

@@ -1,0 +1,83 @@
+import {test,expect} from '@playwright/test';
+
+test.use({timezoneId:'Asia/Hong_Kong'});
+test.beforeEach(async({page})=>{
+ await page.addInitScript(()=>{
+  let revision=1;
+  let roots=[
+   {id:'downloads',name:'下载资料',path:'\\\\?\\D:\\工作资料\\个人下载与项目整理\\客户资料\\2026年冬季合同归档\\输入',access:'readWrite'},
+   {id:'backup',name:'办公备份',path:'E:\\办公备份',access:'readWrite'},
+   {id:'unc',name:'家庭照片',path:'\\\\?\\UNC\\家庭存储\\共享照片\\2026',access:'readOnly'},
+   {id:'empty',name:'临时资料',path:'D:\\临时资料',access:'readOnly'},
+   {id:'offline',name:'移动硬盘',path:'F:\\移动硬盘',access:'readOnly'}
+  ];
+  const calls:any[]=[];let audits:any[]=[];
+  Object.assign(window,{authorizationCalls:calls,changeAuthorizationBindings:()=>{revision++;}});
+  Object.defineProperty(navigator,'clipboard',{value:{writeText:async(text:string)=>{(window as any).copiedPath=text;}}});
+  Object.defineProperty(window,'isTauri',{value:true});
+  Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   calls.push({cmd,args});
+   if(cmd==='root_list')return structuredClone(roots);
+   if(cmd==='profiles_list')return[{id:'default',name:'办公归档方案',enabled:true,rootIds:['downloads'],monitorEnabled:false,intervalSeconds:60}];
+   if(['rules_list','queue_list','preview_list'].includes(cmd))return[];if(cmd==='scan_latest')return null;
+   if(cmd==='app_info')return{version:'1.8.7',buildTimestamp:'1796371200',executable:'D:\\FileFlow\\FileFlow.exe',dataDirectory:'C:\\用户\\本地数据',upgradeMode:'关闭旧窗口后启动新版'};
+   if(cmd==='shell_status')return{installed:false,needsUpdate:false,command:null};
+   if(cmd==='authorization_overview')return roots.map(root=>({root,profiles:root.id==='downloads'?[{id:'default',name:'办公归档方案'}]:[],monitors:root.id==='downloads'?[{id:'monitor',name:'办公归档方案'}]:[],rules:root.id==='backup'?[{id:'chain',name:'复制到办公备份'}]:[],pendingBatches:root.id==='downloads'?2:0,historyBatches:['downloads','backup'].includes(root.id)?6:0,queuedTasks:root.id==='downloads'?1:0,scanCount:root.id==='downloads'?3:0,lastScanAt:root.id==='downloads'?1796371200:null,unused:!['downloads','backup'].includes(root.id),token:root.id+'-'+revision}));
+   if(cmd==='authorization_probe')return{state:args.id==='offline'?'unavailable':'available',message:args.id==='offline'?'设备暂未连接':'目录可访问',driveType:args.id==='unc'?'network':args.id==='backup'?'removable':'local',availableBytes:args.id==='offline'?null:26843545600,totalBytes:args.id==='offline'?null:536870912000,checkedAt:1796371200};
+   if(cmd==='authorization_open'){if(!roots.some(r=>r.id===args.id))throw Error('目录未授权');return;}
+   if(cmd==='authorization_audit')return structuredClone(audits);
+   if(cmd==='authorization_change'){
+    if(!args.confirmed)throw Error('请明确确认');
+    for(const selection of args.selections)if(selection.token!==selection.id+'-'+revision)throw Error('目录引用或任务已变化，请刷新后重新确认');
+    if(args.action==='removeUnused'&&args.selections.some((s:any)=>['downloads','backup'].includes(s.id)))throw Error('目录仍有关联');
+    for(const selection of args.selections){const root=roots.find(r=>r.id===selection.id)!;audits.unshift({id:audits.length+1,createdAt:1796371200,actor:'测试用户',action:args.action.startsWith('remove')?'remove':'permission',rootName:root.name,rootPath:root.path,before:root.access,after:args.action.startsWith('remove')?'removed':args.action});}
+    roots=args.action.startsWith('remove')?roots.filter(r=>!args.selections.some((s:any)=>s.id===r.id)):roots.map(r=>args.selections.some((s:any)=>s.id===r.id)?{...r,access:args.action}:r);revision++;return structuredClone(roots);
+   }
+   throw Error('Unexpected directory command '+cmd);
+  }}});
+ });
+ await page.goto('/');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+ await expect(page.locator('.auth-root-card')).toHaveCount(5);
+ await expect(page.locator('.auth-root-card[data-root-id="downloads"]').getByRole('button',{name:'改为只读',exact:true})).toBeEnabled();
+});
+
+test('directory search, filters and path actions preserve full Chinese and UNC paths',async({page})=>{
+ const cards=page.locator('.auth-root-card');
+ await page.getByRole('textbox',{name:'搜索授权目录'}).fill('家庭存储');await expect(cards).toHaveCount(1);
+ await expect(cards.locator('.auth-root-path')).toHaveText('\\\\家庭存储\\共享照片\\2026');
+ await cards.getByRole('button',{name:'复制路径：家庭照片',exact:true}).click();expect(await page.evaluate(()=>(window as any).copiedPath)).toBe('\\\\家庭存储\\共享照片\\2026');
+ await cards.getByRole('button',{name:'打开目录：家庭照片',exact:true}).click();
+ const opened=await page.evaluate(()=>(window as any).authorizationCalls.filter((c:any)=>c.cmd==='authorization_open'));expect(opened[0].args).toEqual({id:'unc'});
+ await page.getByRole('textbox',{name:'搜索授权目录'}).fill('');await page.getByRole('combobox',{name:'按权限筛选目录'}).selectOption('readWrite');await expect(cards).toHaveCount(2);
+ await page.getByRole('combobox',{name:'按权限筛选目录'}).selectOption('all');await page.getByRole('combobox',{name:'按绑定筛选目录'}).selectOption('monitored');await expect(cards).toHaveCount(1);await expect(cards).toContainText('下载资料');
+ await page.getByRole('combobox',{name:'按绑定筛选目录'}).selectOption('all');await page.getByRole('combobox',{name:'按可用状态筛选目录'}).selectOption('unavailable');await expect(cards).toHaveCount(1);await expect(cards).toContainText('移动硬盘');await expect(cards.getByRole('button',{name:'打开目录：移动硬盘',exact:true})).toBeDisabled();
+});
+
+test('batch readonly and unused removals require explicit confirmation and leave an audit trail',async({page})=>{
+ await page.getByRole('checkbox',{name:'选择授权目录：下载资料',exact:true}).check();await page.getByRole('checkbox',{name:'选择授权目录：办公备份',exact:true}).check();
+ await page.getByRole('button',{name:'批量改只读（2）',exact:true}).click();const readonly=page.getByRole('dialog',{name:'批量改为只读',exact:true});
+ await expect(readonly).toContainText('办公归档方案');await expect(readonly).toContainText('复制到办公备份');await expect(readonly.getByRole('button',{name:'确认变更',exact:true})).toBeDisabled();
+ await readonly.getByRole('button',{name:'取消',exact:true}).click();expect(await page.evaluate(()=>(window as any).authorizationCalls.filter((c:any)=>c.cmd==='authorization_change'))).toEqual([]);
+ await page.getByRole('button',{name:'批量改只读（2）',exact:true}).click();await readonly.getByRole('checkbox').check();await readonly.getByRole('button',{name:'确认变更',exact:true}).click();await expect(readonly).not.toBeVisible();
+ await expect(page.locator('.auth-access.writable')).toHaveCount(0);
+ await page.getByRole('button',{name:'选择未使用目录',exact:true}).click();await page.getByRole('button',{name:'移除未使用授权（3）',exact:true}).click();
+ const removal=page.getByRole('dialog',{name:'移除未使用授权',exact:true});await expect(removal.getByRole('button',{name:'确认移除',exact:true})).toBeDisabled();await removal.getByRole('checkbox').check();await removal.getByRole('button',{name:'确认移除',exact:true}).click();await expect(page.locator('.auth-root-card')).toHaveCount(2);
+ await page.getByRole('button',{name:'授权日志',exact:true}).click();const audit=page.getByRole('dialog',{name:'目录授权日志',exact:true});await expect(audit.locator('.auth-audit-list article')).toHaveCount(5);await audit.getByRole('combobox',{name:'筛选授权日志'}).selectOption('permission');await expect(audit.locator('.auth-audit-list article')).toHaveCount(2);
+});
+
+test('removal impact is explicit and changed references invalidate a prior confirmation',async({page})=>{
+ const root=page.locator('.auth-root-card[data-root-id="downloads"]');await root.getByRole('button',{name:'移除授权',exact:true}).click();const dialog=page.getByRole('dialog',{name:'确认移除授权',exact:true});
+ await expect(dialog).toContainText('无法自动撤销');await expect(dialog).toContainText('办公归档方案');await expect(dialog).toContainText('历史批次');
+ await page.evaluate(()=>(window as any).changeAuthorizationBindings());await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认移除',exact:true}).click();
+ await expect(dialog).not.toBeVisible();await expect(page.getByRole('alert')).toContainText('重新确认');await expect(page.locator('.auth-root-card')).toHaveCount(5);
+});
+
+test('directory center and impact dialogs remain readable and bounded at desktop sizes',async({page})=>{
+ for(const [size,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){
+  await page.setViewportSize({width,height});expect(await page.locator('.settings-controller').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await page.screenshot({path:`work/authorization/center-${size}.png`,fullPage:true});
+  await page.locator('.auth-root-card[data-root-id="downloads"]').getByRole('button',{name:'绑定与影响',exact:true}).click();const dialog=page.getByRole('dialog',{name:'目录绑定与影响',exact:true});
+  await expect(dialog.getByRole('button',{name:'关闭',exact:true})).toBeInViewport();expect(await dialog.locator('.workflow-dialog-content').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await page.screenshot({path:`work/authorization/impact-${size}.png`,fullPage:true});await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+ }
+});
