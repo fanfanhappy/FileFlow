@@ -1,8 +1,9 @@
-.settings-controller{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;padding:16px 18px;background:#f3f5f8;align-items:start;scrollbar-gutter:stable}
+.settings-controller{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;padding:0 18px 16px;background:#f3f5f8;align-items:start;scrollbar-gutter:stable}
 .settings-navigation{position:sticky;top:0;padding:7px;border:1px solid #d4dfea;border-radius:5px;background:#fff;display:flex;flex-direction:column;gap:4px}
 .settings-navigation>button{justify-content:flex-start;min-height:38px;margin:0;padding:8px 11px;font-size:12px;color:#71869c;border:0;background:transparent;border-radius:3px;box-shadow:none}
 .settings-navigation>button:hover{background:#f1f5fa}
 .settings-navigation>button.is-active{background:#e8f1ff;color:#407bbd;box-shadow:inset 3px 0 #79a4dc}
+.settings-navigation,.settings-group-content{margin-top:16px}
 .settings-group-content{min-width:0}
 .settings-group-content>.settings-section{border:1px solid #d3deea;border-radius:5px;padding:16px;background:#fff;min-width:0}
 .settings-group-content>.settings-section[hidden]{display:none}
@@ -80,7 +81,7 @@
 .auth-audit-list article>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:10px;color:#9caec0}
 .auth-audit-list strong{color:#587b9d;font-size:12px;font-weight:500}.auth-audit-list time{margin-left:auto;font-variant-numeric:tabular-nums}
 .auth-audit-list p{margin:5px 0 3px;font-size:11px;color:#829ab0}.auth-audit-list small{font-size:10px;color:#9aabbd}
-@media(max-width:1250px){.auth-filter-bar{grid-template-columns:repeat(4,minmax(0,1fr))}.auth-search{grid-column:1/-1}.auth-batch-bar>div{margin-left:0}.settings-controller{grid-template-columns:132px minmax(0,1fr);gap:12px;padding:12px}.settings-group-content>.settings-section{padding:13px}}
+@media(max-width:1250px){.auth-filter-bar{grid-template-columns:repeat(4,minmax(0,1fr))}.auth-search{grid-column:1/-1}.auth-batch-bar>div{margin-left:0}.settings-controller{grid-template-columns:132px minmax(0,1fr);gap:12px;padding:0 12px 12px}.settings-navigation,.settings-group-content{margin-top:12px}.settings-group-content>.settings-section{padding:13px}}
 @media(max-width:1050px){.auth-root-actions>span{display:none}.auth-binding-groups{grid-template-columns:1fr}.settings-navigation>button{font-size:11px;padding-inline:9px}.auth-overview{gap:8px 13px}.auth-filter-bar{grid-template-columns:repeat(2,minmax(0,1fr))}.auth-space{margin-left:0}}
 
 /* Keep directory identity and state readable at desktop scale. */

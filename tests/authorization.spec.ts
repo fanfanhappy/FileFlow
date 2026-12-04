@@ -81,3 +81,20 @@ test('directory center and impact dialogs remain readable and bounded at desktop
   await page.screenshot({path:`work/authorization/impact-${size}.png`,fullPage:true});await dialog.getByRole('button',{name:'关闭',exact:true}).click();
  }
 });
+
+test('directory filters stick flush to the scroll viewport without exposing cards above',async({page})=>{
+ for(const width of [1440,1000]){
+  await page.setViewportSize({width,height:650});
+  const scroll=page.locator('.settings-controller');
+  await scroll.evaluate(el=>{el.scrollTop=250;});
+  await expect.poll(async()=>page.locator('.auth-controls').evaluate(el=>{
+   const viewport=el.closest('.settings-controller')!.getBoundingClientRect();
+   return Math.abs(el.getBoundingClientRect().top-viewport.top);
+  })).toBeLessThan(1);
+  expect(await page.locator('.auth-controls').evaluate(el=>{
+   const box=el.getBoundingClientRect();
+   return [1,4,8].every(offset=>el.contains(document.elementFromPoint(box.left+box.width/2,box.top+offset)));
+  })).toBe(true);
+  await scroll.evaluate(el=>{el.scrollTop=0;});
+ }
+});
