@@ -277,7 +277,7 @@ try{
  await unsavedSettings.getByRole('button',{name:'留在设置',exact:true}).click();await page.getByRole('button',{name:'放弃修改',exact:true}).click();assert.equal((await invoke('settings_get')).values.startupPage,'scanner');
  await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();
  await page.getByRole('button',{name:'立即备份配置',exact:true}).click();await until(async()=>await page.getByRole('button',{name:'检查并恢复',exact:true}).count());
- const maintenanceInfo=await invoke('maintenance_overview');assert.equal(maintenanceInfo.schemaVersion,8);assert.ok(maintenanceInfo.databaseBytes>0);assert.equal(maintenanceInfo.backups.length,1);
+ const maintenanceInfo=await invoke('maintenance_overview');assert.equal(maintenanceInfo.schemaVersion,9);assert.ok(maintenanceInfo.databaseBytes>0);assert.equal(maintenanceInfo.backups.length,1);
  const configBackupId=maintenanceInfo.backups[0].id,configBackupPath=path.join(data,'configuration-backups',configBackupId+'.fileflow.json');
  const backupText=await fs.readFile(configBackupPath,'utf8');assert.ok(!backupText.includes('disposable-original-content'));const storedConfig=JSON.parse(backupText);assert.equal(storedConfig.content.settings.previewTtlMinutes,10);
  const oldProfileIds=new Set((await invoke('profiles_list')).map(p=>p.id));
@@ -295,9 +295,9 @@ try{
  await page.getByRole('button',{name:'恢复本组默认',exact:true}).click();await until(async()=>(await page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true}).inputValue())==='15');assert.equal((await invoke('settings_get')).values.previewTtlMinutes,10);
  await page.getByRole('button',{name:'放弃修改',exact:true}).click();
  // Exercise save-and-close on the test-owned native window, then read its own database.
- await page.getByRole('button',{name:'设置分组：常规与启动',exact:true}).click();await page.getByRole('combobox',{name:'启动页面',exact:true}).selectOption('history');await delay(200);
+ await page.getByRole('button',{name:'设置分组：常规与启动',exact:true}).click();await page.getByRole('combobox',{name:'关闭主窗口',exact:true}).selectOption('exit');await page.getByRole('combobox',{name:'启动页面',exact:true}).selectOption('history');await delay(200);
  await invoke('plugin:window|close',{label:'main'});await until(async()=>await unsavedSettings.count());
- await unsavedSettings.getByRole('button',{name:'保存并关闭',exact:true}).click({noWaitAfter:true});await until(async()=>child.exitCode!==null,10000);assert.equal(child.exitCode,0);
+ await unsavedSettings.getByRole('button',{name:'保存并关闭',exact:true}).click();await page.getByRole('dialog',{name:'确认退出 FileFlow',exact:true}).getByRole('button',{name:'确认退出',exact:true}).click({noWaitAfter:true});await until(async()=>child.exitCode!==null,10000);assert.equal(child.exitCode,0);
  const closedState=spawnSync('python',['-c',`import sqlite3,json,sys
 c=sqlite3.connect(sys.argv[1]);value,revision=c.execute("SELECT value,revision FROM settings WHERE key='global.v1'").fetchone();assert revision==2;assert json.loads(value)['startupPage']=='history'`,path.join(data,'fileflow.db')],{encoding:'utf8'});assert.equal(closedState.status,0,closedState.stderr);
  console.log('PASS native save-and-close confirms the draft, persists revision 2 and exits only the isolated test application');

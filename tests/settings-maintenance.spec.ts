@@ -9,9 +9,10 @@ test.beforeEach(async({page})=>{
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
    calls.push({cmd,args});
+   if(cmd==='desktop_status')return{trayReady:true,monitoringPaused:false,quitting:false,running:2,paused:1,stopped:0,legacy:0,pending:3,error:''};
    if(cmd==='settings_get')return structuredClone(snapshot);
    if(cmd==='settings_set'){if(args.revision!==snapshot.revision)throw Error('设置已被其他操作更新，请重新加载');if(args.values.previewTtlMinutes<5||args.values.previewTtlMinutes>60)throw Error('新预览有效期应为5至60分钟');snapshot={...snapshot,values:structuredClone(args.values),revision:snapshot.revision+1};return structuredClone(snapshot);}
-   if(cmd==='settings_reset'){const groups:Record<string,string[]>={general:['startupPage','defaultProfileId'],scan:['includeSpecial','scanPageSize','previewPageSize','previewTtlMinutes','restoreSnapshot'],safety:['defaultConflict'],monitor:['monitorIntervalSeconds','monitorStableSeconds','monitorRecursive','monitorExcluded']};const values=structuredClone(args.values);for(const key of groups[args.group])values[key]=(snapshot.defaults as any)[key];return values;}
+   if(cmd==='settings_reset'){const groups:Record<string,string[]>={general:['startupPage','defaultProfileId','closeBehavior'],scan:['includeSpecial','scanPageSize','previewPageSize','previewTtlMinutes','restoreSnapshot'],safety:['defaultConflict'],monitor:['monitorIntervalSeconds','monitorStableSeconds','monitorRecursive','monitorExcluded']};const values=structuredClone(args.values);for(const key of groups[args.group])values[key]=(snapshot.defaults as any)[key];return values;}
    if(cmd==='root_list')return roots;if(cmd==='profiles_list')return profiles;if(cmd==='rules_list')return rules;
    if(cmd==='queue_list'||cmd==='preview_list'||cmd==='history_list')return[];
    if(cmd==='scan_latest')return null;
@@ -22,7 +23,7 @@ test.beforeEach(async({page})=>{
    if(cmd==='authorization_overview')return roots.map(root=>({root,profiles:[],monitors:[],rules:[],pendingBatches:0,historyBatches:0,queuedTasks:0,scanCount:0,lastScanAt:null,unused:true,token:'t'}));
    if(cmd==='authorization_probe')return{state:'available',message:'可访问',driveType:'local',availableBytes:10000,totalBytes:20000,checkedAt:1796371200};
    if(cmd==='folder_monitor_list'||cmd==='folder_monitor_latest_runs')return[];
-   if(cmd==='maintenance_overview')return{databaseBytes:524288,databaseWalBytes:8192,schemaVersion:8,historyBatches:14,pendingPreviews:2,scanSnapshots:7,profiles:profiles.length,rules:rules.length,profileBackups:3,monitors:0,backups:structuredClone(backups),backupIssues:0,backupListLimited:false};
+   if(cmd==='maintenance_overview')return{databaseBytes:524288,databaseWalBytes:8192,schemaVersion:9,historyBatches:14,pendingPreviews:2,scanSnapshots:7,profiles:profiles.length,rules:rules.length,profileBackups:3,monitors:0,backups:structuredClone(backups),backupIssues:0,backupListLimited:false};
    if(cmd==='maintenance_backup'){backups.unshift({id:'local',createdAt:1796371200,bytes:1234,profiles:1,rules:2});return'local';}
    if(cmd==='maintenance_export')return true;
    if(cmd==='maintenance_prepare_restore')return{ticket:'ticket',createdAt:1796371200,version:'1.8.8',profileNames:['办公归档备份'],ruleCount:2};

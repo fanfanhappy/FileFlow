@@ -7,6 +7,8 @@ type Result<T> = std::result::Result<T, String>;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
     pub startup_page: String,
+    #[serde(default = "legacy_close", skip_serializing_if = "is_legacy_close")]
+    pub close_behavior: String,
     pub default_profile_id: String,
     pub include_special: bool,
     pub scan_page_size: u64,
@@ -19,10 +21,17 @@ pub struct Settings {
     pub monitor_recursive: bool,
     pub monitor_excluded: Vec<String>,
 }
+fn legacy_close() -> String {
+    "exit".into()
+}
+fn is_legacy_close(value: &str) -> bool {
+    value == "exit"
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
             startup_page: "scanner".into(),
+            close_behavior: "tray".into(),
             default_profile_id: "default".into(),
             include_special: false,
             scan_page_size: 500,
@@ -37,13 +46,31 @@ impl Default for Settings {
         }
     }
 }
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
 pub struct Snapshot {
     pub schema_version: u32,
     pub revision: u64,
     pub values: Settings,
     pub defaults: Settings,
+}
+pub fn ui_value(s: &Settings) -> serde_json::Value {
+    let mut value = serde_json::to_value(s).expect("settings serialization");
+    value["closeBehavior"] = s.close_behavior.clone().into();
+    value
+}
+pub fn serialize_ui<S: serde::Serializer>(
+    s: &Settings,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    ui_value(s).serialize(serializer)
+}
+impl Serialize for Snapshot {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serde_json::json!({"schemaVersion":self.schema_version,"revision":self.revision,"values":ui_value(&self.values),"defaults":ui_value(&self.defaults)}).serialize(serializer)
+    }
 }
 pub fn init(c: &Connection) -> Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL,revision INTEGER NOT NULL);").map_err(|e|e.to_string())
@@ -73,6 +100,9 @@ pub fn get(c: &Connection) -> Result<Snapshot> {
     })
 }
 pub fn validate(s: &Settings) -> Result<()> {
+    if !["tray", "exit"].contains(&s.close_behavior.as_str()) {
+        return Err("关闭窗口行为应为转入托盘或退出软件".into());
+    }
     if ![
         "scanner",
         "rules",
@@ -141,7 +171,7 @@ pub fn set(c: &mut Connection, values: Settings, expected: u64) -> Result<Snapsh
 /// Reset is a draft transformation, never a persistence or permission operation.
 pub fn reset(mut values: serde_json::Value, group: &str) -> Result<serde_json::Value> {
     let fields: &[&str] = match group {
-        "general" => &["startupPage", "defaultProfileId"],
+        "general" => &["startupPage", "defaultProfileId", "closeBehavior"],
         "scan" => &[
             "includeSpecial",
             "scanPageSize",
@@ -229,6 +259,27 @@ mod tests {
             "directories",
         )
         .is_err()
+    }
+    #[test]
+    fn old_saved_close_behavior_is_preserved_and_wire_snapshots_are_explicit() {
+        let c = db();
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("closeBehavior");
+        c.execute(
+            "INSERT INTO settings VALUES('global.v1',?1,1,1)",
+            [old.to_string()],
+        )
+        .unwrap();
+        let snap = get(&c).unwrap();
+        assert_eq!(snap.values.close_behavior, "exit");
+        let wire = serde_json::to_value(snap).unwrap();
+        assert_eq!(wire["values"]["closeBehavior"], "exit");
+        assert_eq!(wire["defaults"]["closeBehavior"], "tray");
+        assert!(validate(&Settings {
+            close_behavior: "destroy".into(),
+            ..Settings::default()
+        })
+        .is_err());
     }
     #[test]
     fn invalid_values_and_unknown_fields_are_rejected_without_writes() {

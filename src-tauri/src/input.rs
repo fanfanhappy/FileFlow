@@ -347,6 +347,9 @@ pub fn start_monitor(app: tauri::AppHandle) {
         let mut last = HashMap::new();
         loop {
             std::thread::sleep(Duration::from_secs(5));
+            if super::desktop::blocked(&app) {
+                continue;
+            }
             let Ok(mut c) = commands::open_db(&app) else {
                 continue;
             };
@@ -370,6 +373,9 @@ pub fn start_monitor(app: tauri::AppHandle) {
                         continue;
                     }
                     let _guard = BusyGuard(&s.busy);
+                    if super::desktop::blocked(&app) {
+                        continue;
+                    }
                     s.cancel.store(false, Ordering::SeqCst);
                     last.insert(key, core::now());
                     let result = (|| {

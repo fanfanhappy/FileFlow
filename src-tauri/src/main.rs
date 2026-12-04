@@ -13,6 +13,7 @@ use std::{
 use tauri::Manager;
 mod authorization_commands;
 mod commands;
+mod desktop;
 mod duplicate_commands;
 mod entrypoints;
 mod input;
@@ -295,7 +296,7 @@ fn initialize_database(dir: &std::path::Path) -> Result<Connection, Box<dyn std:
         [],
         |r| r.get(0),
     )?;
-    if schema < 8 && tables > 0 {
+    if schema < 9 && tables > 0 {
         let backup = dir.join(format!(
             "fileflow-before-v{}-{}.db",
             env!("CARGO_PKG_VERSION"),
@@ -334,6 +335,7 @@ fn main() {
                 pending_proposals: Mutex::new(std::collections::VecDeque::new()),
                 authorization_cache: Mutex::new(fileflow::authorization::InventoryCache::default()),
             });
+            desktop::start(app.handle());
             entrypoints::start(app.handle().clone(), launch.request);
             input::start_monitor(app.handle().clone());
             monitor_commands::start(app.handle().clone());
@@ -341,6 +343,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             root_list,
+            desktop::desktop_status,
+            desktop::desktop_action,
+            desktop::desktop_close,
             settings_commands::settings_get,
             settings_commands::settings_set,
             settings_commands::settings_reset,
@@ -426,6 +431,10 @@ fn main() {
             input::monitor_status
         ])
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                desktop::request(window.app_handle(), false);
+            }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 input::propose(window.app_handle(), paths.clone());
             }

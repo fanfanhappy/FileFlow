@@ -12,3 +12,5 @@ pub mod rule_package;
 pub mod rules;
 pub mod secure;
 pub mod settings;
+
+pub mod background;

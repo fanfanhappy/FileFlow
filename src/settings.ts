@@ -1,9 +1,10 @@
-export type SettingsValues={startupPage:string;defaultProfileId:string;includeSpecial:boolean;scanPageSize:number;previewPageSize:number;previewTtlMinutes:number;restoreSnapshot:boolean;defaultConflict:'skip'|'autoRename'|'backupReplace';monitorIntervalSeconds:number;monitorStableSeconds:number;monitorRecursive:boolean;monitorExcluded:string[]};
+export type SettingsValues={startupPage:string;closeBehavior:"tray"|"exit";defaultProfileId:string;includeSpecial:boolean;scanPageSize:number;previewPageSize:number;previewTtlMinutes:number;restoreSnapshot:boolean;defaultConflict:'skip'|'autoRename'|'backupReplace';monitorIntervalSeconds:number;monitorStableSeconds:number;monitorRecursive:boolean;monitorExcluded:string[]};
 export type SettingsSnapshot={schemaVersion:number;revision:number;values:SettingsValues;defaults:SettingsValues};
 export type SettingsActions={save:()=>Promise<boolean>;discard:()=>void};
 export const settingsGroups=[['general','常规与启动'],['scan','扫描与预览'],['safety','执行与安全'],['directories','目录与权限'],['monitor','监控与通知'],['maintenance','数据与维护'],['integration','集成与高级'],['about','关于与更新']] as const;
 export const settingsCatalog=[
  {key:'startupPage',group:'general',title:'启动页面',aliases:'启动 首页 打开软件 开机'},
+ {key:'closeBehavior',group:'general',title:'关闭主窗口',aliases:'托盘 后台 常驻 退出 关闭窗口'},
  {key:'defaultProfileId',group:'general',title:'默认方案',aliases:'默认 配置方案 profile'},
  {key:'includeSpecial',group:'scan',title:'默认包含隐藏和系统项',aliases:'隐藏文件 系统文件 扫描 hidden'},
  {key:'scanPageSize',group:'scan',title:'扫描列表显示批量',aliases:'分页 条数 显示更多'},

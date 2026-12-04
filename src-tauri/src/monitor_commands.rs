@@ -133,6 +133,9 @@ pub fn start(app: tauri::AppHandle) {
         let mut states: HashMap<String, Runtime> = HashMap::new();
         loop {
             std::thread::sleep(Duration::from_secs(2));
+            if super::desktop::blocked(&app) {
+                continue;
+            }
             let Ok(mut c) = commands::open_db(&app) else {
                 continue;
             };
@@ -187,6 +190,9 @@ pub fn start(app: tauri::AppHandle) {
                     continue;
                 }
                 let _guard = BusyGuard(&s.busy);
+                if super::desktop::blocked(&app) {
+                    continue;
+                }
                 s.cancel.store(false, Ordering::SeqCst);
                 runtime.last = now;
                 runtime.changed = false;

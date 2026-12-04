@@ -37,6 +37,8 @@ function runDate(timestamp:number){return new Date(timestamp*1000).toLocaleDateS
 function runTime(timestamp:number){return new Date(timestamp*1000).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});}
 
 export function FolderMonitorPanel({defaults,active,call,roots,profiles,onPick,onPreview,onHistory}:{defaults?:SettingsValues;active:boolean;call:Call;roots:Root[];profiles:Profile[];onPick:()=>Promise<void>;onPreview:(p:Preview)=>void;onHistory:()=>void}){
+ const [globalPaused,setGlobalPaused]=useState(false);
+ useEffect(()=>{if(!active)return;let live=true,polling=false;async function refresh(){if(polling)return;polling=true;try{const value=await call<{monitoringPaused:boolean}>('desktop_status');if(live&&value)setGlobalPaused(value.monitoringPaused);}catch{/* Existing directory data remains available if status polling fails. */}finally{polling=false;}}void refresh();const timer=setInterval(()=>void refresh(),3000);return()=>{live=false;clearInterval(timer);};},[active]);
  const [items,setItems]=useState<Monitor[]>([]),[runs,setRuns]=useState<Run[]>([]),[draft,setDraft]=useState<Monitor|null>(null),[excluded,setExcluded]=useState(''),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[removing,setRemoving]=useState<Monitor|null>(null);
  const [selectedHistory,setSelectedHistory]=useState<HistorySelection|null>(null),[historyRows,setHistoryRows]=useState<Run[]>([]),[historyLoading,setHistoryLoading]=useState(false),[historyError,setHistoryError]=useState(''),[historyRevision,setHistoryRevision]=useState(0);
  const [archiveOpen,setArchiveOpen]=useState(false),[archived,setArchived]=useState<Run[]>([]),[archiveLoading,setArchiveLoading]=useState(false),[archiveError,setArchiveError]=useState('');
@@ -72,7 +74,8 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,onPick,o
   </div></div>
   {error&&!draft&&<div className="error" role="alert">{error}</div>}
   <div className="workflow-body monitor-workspace">
-   <div className="monitor-intro"><ShieldCheck size={20}/><div><strong>文件稳定后再处理，默认只生成预览</strong><span>自动整理需单独授权；退出 FileFlow 后监控停止。</span></div></div>
+   <div className="monitor-intro"><ShieldCheck size={20}/><div><strong>文件稳定后再处理，默认只生成预览</strong><span>自动整理需单独授权；转入托盘继续监控，明确退出软件后停止。</span></div></div>
+   {globalPaused&&<div className="settings-readonly-facts" role="status"><strong>全部监控已暂停</strong><p>当前轮次完成后不再开始新轮次，以下目录配置保留。可在系统托盘或设置的“监控与通知”中恢复；不会启用原来已暂停或关闭的目录。</p></div>}
    <section className="monitor-directory-section" aria-label="监控目录">
     <div className="monitor-section-heading"><h3>监控目录 <span>{items.length}</span></h3><p>{items.filter(m=>m.state==='running').length} 个监控中<span>·</span>{items.filter(m=>m.state==='paused').length} 个已暂停</p></div>
     <div className="monitor-cards">{items.map(m=>{

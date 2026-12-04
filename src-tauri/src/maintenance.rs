@@ -106,6 +106,7 @@ pub fn parse(bytes: &[u8]) -> Result<Bundle> {
 #[serde(rename_all = "camelCase")]
 pub struct RestoreResult {
     pub profile_ids: Vec<String>,
+    #[serde(serialize_with = "settings::serialize_ui")]
     pub suggested_settings: settings::Settings,
 }
 pub fn restore(c: &mut Connection, bundle: &Bundle, confirmed: bool) -> Result<RestoreResult> {
@@ -480,6 +481,34 @@ mod tests {
         c.execute("INSERT INTO rules VALUES('r',?1)", [rule.to_string()])
             .unwrap();
         c
+    }
+    #[test]
+    fn previous_version_backup_checksum_survives_the_close_preference_extension() {
+        let content = Content {
+            created_at: 1,
+            version: "1.8.8".into(),
+            settings: settings::Settings {
+                close_behavior: "exit".into(),
+                ..settings::Settings::default()
+            },
+            packages: vec![],
+        };
+        let c = db();
+        let mut content = content;
+        content
+            .packages
+            .push(serde_json::from_slice(&rule_package::export(&c, "default").unwrap()).unwrap());
+        let bundle = Bundle {
+            format_version: 1,
+            checksum: checksum(&content).unwrap(),
+            content,
+        };
+        let old_bytes = serde_json::to_vec(&bundle).unwrap();
+        assert!(!String::from_utf8_lossy(&old_bytes).contains("closeBehavior"));
+        assert_eq!(
+            parse(&old_bytes).unwrap().content.settings.close_behavior,
+            "exit"
+        );
     }
     #[test]
     fn bundle_restore_is_disabled_unbound_and_does_not_overwrite_current_settings() {
