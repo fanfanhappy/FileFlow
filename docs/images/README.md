@@ -4,7 +4,7 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `icon.png` | 复制自项目原有 `src-tauri/icons/icon.png` |
+| `icon.png` | 由仓库自绘 `assets/branding/fileflow.svg` 生成，见 `ASSETS.md` |
 | `overview.png` | 文件扫描、类型容量与层级表 |
 | `rules.png` | 八个分色规则卡片 |
 | `preview.png` | 就绪、目标冲突及未命中状态的整理预览 |

@@ -4,12 +4,15 @@ $projectPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $previousPath = Get-Location
 try {
     Set-Location -LiteralPath $projectPath
+    & node tools/generate_third_party.mjs --check
+    if ($LASTEXITCODE -ne 0) { throw 'Third-party license inventory must be current before packaging.' }
     $version = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
     $stage = Join-Path $projectPath ('work\installer-resources-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     & (Join-Path $PSScriptRoot 'build_modern_menu.ps1') -OutputDirectory $stage -SkipBuild:$SkipBuild
     if ($LASTEXITCODE -ne 0) { throw 'Shell resources build failed.' }
-    foreach ($file in @('README.md','RELEASE_NOTES.md','STATUS.md')) { Copy-Item -LiteralPath $file -Destination $stage }
+    foreach ($file in @('README.md','RELEASE_NOTES.md','STATUS.md','LICENSE','NOTICE','PRIVACY.md','THIRD_PARTY_NOTICES.md','ASSETS.md','TRADEMARKS.md','CONTRIBUTING.md','DCO.txt','SECURITY.md')) { Copy-Item -LiteralPath $file -Destination $stage }
+    Copy-Item -LiteralPath 'licenses' -Destination $stage -Recurse
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'FileFlow-CLI.ps1') -Destination $stage
     $cli = '@echo off' + "`r`n" + 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0FileFlow-CLI.ps1" %*' + "`r`n" + 'exit /b %errorlevel%' + "`r`n"
     [IO.File]::WriteAllText((Join-Path $stage 'FileFlow-CLI.cmd'),$cli,[Text.Encoding]::ASCII)

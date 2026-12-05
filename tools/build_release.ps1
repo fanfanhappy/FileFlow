@@ -4,6 +4,8 @@ $projectPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $previousPath = Get-Location
 try {
     Set-Location -LiteralPath $projectPath
+    & node tools/generate_third_party.mjs --check
+    if ($LASTEXITCODE -ne 0) { throw 'Third-party license inventory must be current before packaging.' }
     if (-not $SkipBuild) {
         & npm.cmd run tauri -- build --no-bundle
         if ($LASTEXITCODE -ne 0) { throw 'FileFlow build failed.' }
@@ -22,6 +24,8 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectPath 'README.md') -Destination (Join-Path $releasePath 'README.md') -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'RELEASE_NOTES.md') -Destination (Join-Path $releasePath 'RELEASE_NOTES.md') -Force
     Copy-Item -LiteralPath (Join-Path $projectPath 'STATUS.md') -Destination (Join-Path $releasePath 'STATUS.md') -Force
+    foreach ($file in @('LICENSE','NOTICE','PRIVACY.md','THIRD_PARTY_NOTICES.md','ASSETS.md','TRADEMARKS.md','CONTRIBUTING.md','DCO.txt','SECURITY.md')) { Copy-Item -LiteralPath $file -Destination $releasePath -Force }
+    Copy-Item -LiteralPath 'licenses' -Destination $releasePath -Recurse -Force
     $guideDirectory=Join-Path $releasePath 'docs'
     New-Item -ItemType Directory -Path $guideDirectory -Force | Out-Null
     $readmeImages = Join-Path $projectPath 'docs\images'
@@ -49,6 +53,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'FileFlow-CLI.ps1') -Destination $cliScript -Force
     $zip = Join-Path $OutputDirectory "FileFlow-$version-windows-x64.zip"
     $files = @($releaseExe, (Join-Path $releasePath 'README.md'), (Join-Path $releasePath 'RELEASE_NOTES.md'), (Join-Path $releasePath 'STATUS.md'), (Join-Path $releasePath 'manifest.json'), $cli, $cliScript)
+    $files += @('LICENSE','NOTICE','PRIVACY.md','THIRD_PARTY_NOTICES.md','ASSETS.md','TRADEMARKS.md','CONTRIBUTING.md','DCO.txt','SECURITY.md','licenses') | ForEach-Object { Join-Path $releasePath $_ }
     $files += @((Join-Path $releasePath 'FileFlow.Shell.dll'),(Join-Path $releasePath 'modern'),$guideDirectory)
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
     $archiveHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash

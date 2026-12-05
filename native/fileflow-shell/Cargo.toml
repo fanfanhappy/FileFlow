@@ -2,6 +2,8 @@
 name = "fileflow-shell"
 version = "2.1.1"
 edition = "2021"
+license = "GPL-3.0-only"
+repository = "https://github.com/fanfanhappy/FileFlow"
 publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]

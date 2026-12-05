@@ -7,7 +7,9 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc && vite build",
     "tauri": "tauri",
-    "test": "cargo test --manifest-path src-tauri/Cargo.toml"
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "licenses:generate": "node tools/generate_third_party.mjs",
+    "licenses:check": "node tools/generate_third_party.mjs --check"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
@@ -22,5 +24,6 @@
     "@types/react-dom": "^19.0.0",
     "typescript": "~5.7.2",
     "vite": "^6.0.0"
-  }
+  },
+  "license": "GPL-3.0-only"
 }

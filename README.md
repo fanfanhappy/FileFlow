@@ -5,6 +5,7 @@
   <p>面向 Windows 的本地文件整理工具<br>可视化规则 · 整理预览 · 动作链 · 监控与投递 · 校验与撤销</p>
   <p>
     <a href="https://github.com/fanfanhappy/FileFlow/releases/latest"><img src="https://img.shields.io/github/v/release/fanfanhappy/FileFlow?style=flat-square&amp;color=2563eb" alt="最新正式版本"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-blue?style=flat-square" alt="GPL-3.0-only"></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square" alt="Windows 10 / 11 x64">
     <img src="https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square" alt="Tauri 2">
     <img src="https://img.shields.io/badge/Rust-filesystem-CE422B?style=flat-square" alt="Rust 文件系统后端">
@@ -459,3 +460,16 @@ node tools/capture_readme.mjs --write-docs
 提交问题时，请附 FileFlow 版本、Windows 版本、显示缩放、重现步骤、预期／实际结果，以及脱敏错误或截图。设置 → 数据与维护可导出脱敏诊断；不要上传私人文件、完整数据库、凭据或未经处理的敏感路径。
 
 欢迎先通过 Issue 讨论改进，再提交范围清晰的 Pull Request。涉及文件操作的变更应保留授权、预览、确认、日志与恢复边界，并提供与改动相称的验证结果。
+
+
+## 开源许可、隐私与贡献
+
+本仓库第一方代码按 **GPL-3.0-only** 发布，许可原文见[LICENSE](LICENSE)。允许商用；分发受许可约束的程序时须遵守对应源码和许可要求，不能将其理解为“禁止商用”。第三方组件继续适用各自条款，见[NOTICE](NOTICE)、[第三方许可清单](THIRD_PARTY_NOTICES.md)及[完整原文与来源](licenses/inventory.json)。
+
+[隐私说明](PRIVACY.md) · [贡献指南与DCO](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [素材来源](ASSETS.md) · [名称／商标风险](TRADEMARKS.md)
+
+普通扫描读取元数据；查重、校验和文件操作可能读取内容。应用没有上传或遥测功能，诊断由用户主动导出；安装器及WebView2可能连接微软服务，不能保证整个系统完全离线。同名商业产品已存在，名称尚未完成正式商标清查。
+
+本次补充源码许可及材料，不替换既有标签／安装包。后续GPL二进制发布须同时审核并提供对应提交的可重建源码、依赖来源、许可和安装材料；当前清单不等于已完成所有发行法律审核。
+
+发行核查状态与复现命令见[开源发布核查](docs/开源发布核查.md)；目录选择的源码改进见[目标位置与权限闭环](docs/目标位置与权限闭环.md)。

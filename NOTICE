@@ -1,0 +1,19 @@
+FileFlow — third-party and distribution notice
+Copyright (C) 2026 FileFlow contributors
+
+FileFlow first-party source and newly authored branding are licensed under GPL-3.0-only; see LICENSE. This notice does not replace or alter any third-party license.
+
+See THIRD_PARTY_NOTICES.md and licenses/inventory.json for the Windows x64 locked dependency inventory, original license expressions, scopes, source references and complete collected license texts. OR expressions allow a choice under upstream terms; AND expressions carry combined obligations. MPL-2.0 components require their applicable source/notice obligations and secondary-license eligibility to be respected; the inventory alone is not a legal compatibility determination.
+
+Lucide includes ISC terms and Feather-derived icons carrying MIT terms. The installed lucide-react license text is preserved in the inventory; do not remove its Feather attribution.
+
+SQLite C amalgamation is dedicated to the public domain by upstream; its embedded notice is in licenses/upstream/SQLite-public-domain.txt. The Rust libsqlite3-sys and rusqlite wrappers retain their own MIT notices.
+
+NSIS installer components have separate licenses, including its compression modules. The NSIS 3.13 COPYRIGHT/APPLICABLE LICENSES notice used by the current build is preserved at licenses/upstream/NSIS-COPYING.txt; retain it when distributing an installer.
+
+Microsoft Edge WebView2 Runtime and its bootstrapper are separately licensed Microsoft components, not FileFlow GPL code. This project uses Evergreen distribution, not a bundled fixed runtime. Consult Microsoft's current terms and deployment documentation before redistributing bootstrapper/runtime components. Their installation and updates may connect to Microsoft servers. No Microsoft font files are redistributed; installer artwork uses system-font rendering.
+Official information: https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution
+
+Binary distribution under GPL requires corresponding source and applicable installation/build materials, with a source delivery method meeting GPL section 6. A GitHub source link or license inventory is not by itself a completed source-compliance review. Include the exact release commit, lockfiles, build scripts and required dependency sources/terms, and verify a clean rebuild before publishing new GPL binary releases. Existing published tags and binaries are not replaced by this source change.
+
+Asset provenance and name-conflict findings: ASSETS.md and TRADEMARKS.md.

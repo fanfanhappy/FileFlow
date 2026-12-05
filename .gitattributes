@@ -9,3 +9,7 @@
 *.ps1 text eol=crlf
 *.png binary
 *.ico binary
+# Preserve upstream legal notices byte-for-byte, including their line endings.
+LICENSE -text -whitespace
+DCO.txt -text -whitespace
+licenses/** -text -whitespace
