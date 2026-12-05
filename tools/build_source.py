@@ -20,8 +20,8 @@ import zipfile
 PROJECT = Path(__file__).resolve().parent.parent
 
 
-def run(args, cwd=PROJECT):
-    return subprocess.run(args, cwd=cwd, check=True, stdout=subprocess.PIPE).stdout
+def run(args, cwd=None):
+    return subprocess.run(args, cwd=cwd or PROJECT, check=True, stdout=subprocess.PIPE).stdout
 
 
 def digest(path):
@@ -87,12 +87,20 @@ def make_archive(args):
             if relative == "SOURCE-MANIFEST.json":
                 continue
             paths.append((file, relative))
-            manifest["files"][relative] = digest(file)
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", "utf-8")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as archive:
-        for file, relative in paths + [(manifest_path, "SOURCE-MANIFEST.json")]:
-            archive.write(file, "FileFlow/" + relative)
+    # npm tarballs may preserve a 1970 timestamp; ZIP starts at 1980. Clamp metadata only.
+    with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True, strict_timestamps=False) as archive:
+        for file, relative in paths:
+            info = zipfile.ZipInfo.from_file(file, "FileFlow/" + relative, strict_timestamps=False)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            content_hash = hashlib.sha256()
+            with file.open("rb") as source, archive.open(info, "w", force_zip64=True) as target:
+                while chunk := source.read(1024 * 1024):
+                    content_hash.update(chunk)
+                    target.write(chunk)
+            manifest["files"][relative] = content_hash.hexdigest()
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", "utf-8")
+        archive.write(manifest_path, "FileFlow/SOURCE-MANIFEST.json")
     with zipfile.ZipFile(output) as archive:
         bad = archive.testzip()
         if bad:
