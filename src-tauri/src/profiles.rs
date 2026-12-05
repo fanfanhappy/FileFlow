@@ -54,9 +54,23 @@ pub fn backup(c: &Connection, id: &str) -> Result<String, String> {
     Ok(id)
 }
 pub fn backups(c: &Connection) -> Result<Vec<Backup>, String> {
-    let mut q=c.prepare("SELECT id,name,created FROM profile_backups ORDER BY created DESC,rowid DESC LIMIT 100").map_err(|e|e.to_string())?;
+    Ok(backups_page(c, 0)?.items)
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupPage {
+    pub items: Vec<Backup>,
+    pub total: u64,
+    pub offset: u64,
+}
+pub fn backups_page(c: &Connection, offset: u64) -> Result<BackupPage, String> {
+    let total: u64 = c
+        .query_row("SELECT COUNT(*) FROM profile_backups", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    let offset = offset.min(total.saturating_sub(1) / 50 * 50);
+    let mut q=c.prepare("SELECT id,name,created FROM profile_backups ORDER BY created DESC,rowid DESC LIMIT 50 OFFSET ?1").map_err(|e|e.to_string())?;
     let result = q
-        .query_map([], |r| {
+        .query_map([offset], |r| {
             Ok(Backup {
                 id: r.get(0)?,
                 name: r.get(1)?,
@@ -66,7 +80,11 @@ pub fn backups(c: &Connection) -> Result<Vec<Backup>, String> {
         .map_err(|e| e.to_string())?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string());
-    result
+    Ok(BackupPage {
+        items: result?,
+        total,
+        offset,
+    })
 }
 pub fn restore(c: &mut Connection, id: &str) -> Result<String, String> {
     let bytes: Vec<u8> = c

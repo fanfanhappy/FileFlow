@@ -161,6 +161,36 @@ pub fn control(c: &mut Connection, id: &str, state: &str) -> Result<()> {
     sql(tx.commit())?;
     Ok(())
 }
+pub fn bulk_stop(c: &mut Connection, ids: &[String], state: &str, confirmed: bool) -> Result<()> {
+    if !confirmed || !["paused", "stopped"].contains(&state) || ids.is_empty() || ids.len() > 1000 {
+        return Err("请确认1至1000个监控的暂停或关闭范围；此入口不能启用监控".into());
+    }
+    let chosen: HashSet<_> = ids.iter().collect();
+    if chosen.len() != ids.len() {
+        return Err("监控选择存在重复".into());
+    }
+    let tx = sql(c.transaction())?;
+    let selected: Vec<_> = list(&tx)?
+        .into_iter()
+        .filter(|m| chosen.contains(&m.id))
+        .collect();
+    if selected.len() != ids.len() {
+        return Err("监控列表已变化，请刷新并重新确认".into());
+    }
+    for mut m in selected {
+        m.state = state.into();
+        sql(tx.execute(
+            "UPDATE folder_monitors SET payload=?1 WHERE id=?2",
+            params![json(&m)?, m.id],
+        ))?;
+        sql(tx.execute(
+            "UPDATE folder_observations SET since=?1 WHERE monitor_id=?2 AND handled=0",
+            params![core::now(), m.id],
+        ))?;
+    }
+    sql(tx.commit())?;
+    Ok(())
+}
 pub fn delete(c: &Connection, id: &str, confirmed: bool) -> Result<()> {
     if !confirmed {
         return Err("请确认移除监控配置，不会删除文件".into());
@@ -564,6 +594,19 @@ fn output_fingerprint(e: &core::Entry) -> Result<String> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    #[test]
+    fn bulk_stop_is_confirmed_atomic_and_cannot_enable_or_erase_monitor_data() {
+        let (_dir, mut c, m) = fixture();
+        save(&mut c, m.clone(), false).unwrap();
+        record(&c, &m, "error", "保留历史", 0, None).unwrap();
+        assert!(bulk_stop(&mut c, std::slice::from_ref(&m.id), "paused", false).is_err());
+        assert!(bulk_stop(&mut c, std::slice::from_ref(&m.id), "running", true).is_err());
+        assert!(bulk_stop(&mut c, &[m.id.clone(), "missing".into()], "stopped", true).is_err());
+        assert_eq!(list(&c).unwrap()[0].state, "running");
+        bulk_stop(&mut c, std::slice::from_ref(&m.id), "paused", true).unwrap();
+        assert_eq!(list(&c).unwrap()[0].state, "paused");
+        assert_eq!(runs_for(&c, &m.id).unwrap().len(), 1);
+    }
     use std::{
         fs,
         time::{Duration, SystemTime},

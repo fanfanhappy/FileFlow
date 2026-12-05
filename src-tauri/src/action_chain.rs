@@ -88,6 +88,8 @@ pub fn plan(
             cancelled: false,
             timestamp: scan.timestamp,
             duration_ms: 0,
+            metadata_ms: 0,
+            storage_ms: 0,
         };
         let mut op = organizer::build_leaf_operations(
             c,

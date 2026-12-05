@@ -214,6 +214,7 @@ pub struct BackupInfo {
     pub bytes: u64,
     pub profiles: usize,
     pub rules: usize,
+    pub validated: bool,
 }
 #[derive(Default)]
 pub struct BackupListing {
@@ -290,9 +291,73 @@ pub fn list_backups(data: &Path) -> Result<BackupListing> {
             bytes: bytes.len() as u64,
             profiles: b.content.packages.len(),
             rules,
+            validated: true,
         });
     }
     Ok(listing)
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupPage {
+    pub items: Vec<BackupInfo>,
+    pub total: usize,
+    pub offset: usize,
+    pub limited: bool,
+}
+pub fn backup_page(data: &Path, offset: usize) -> Result<BackupPage> {
+    let root = secure::pin_root(&core::authorized(data)?)?;
+    let folder = root.path.join(BACKUP_FOLDER);
+    if !folder.try_exists().map_err(|e| e.to_string())? {
+        return Ok(BackupPage {
+            items: vec![],
+            total: 0,
+            offset: 0,
+            limited: false,
+        });
+    }
+    let guard = backup_dir(data, false)?;
+    let mut files = Vec::new();
+    let mut limited = false;
+    for (index, entry) in fs::read_dir(&guard.path)
+        .map_err(|e| e.to_string())?
+        .enumerate()
+    {
+        if index >= 20000 {
+            limited = true;
+            break;
+        }
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(id) = name
+            .strip_suffix(".fileflow.json")
+            .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+        {
+            let m = fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+            if m.is_file() && !core::special(&m) {
+                files.push(BackupInfo {
+                    id: id.into(),
+                    created_at: m
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_secs()),
+                    bytes: m.len(),
+                    profiles: 0,
+                    rules: 0,
+                    validated: false,
+                });
+            }
+        }
+    }
+    files.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(b.id.cmp(&a.id)));
+    let total = files.len();
+    let offset = offset.min(total.saturating_sub(1) / 20 * 20);
+    Ok(BackupPage {
+        items: files.into_iter().skip(offset).take(20).collect(),
+        total,
+        offset,
+        limited,
+    })
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -310,6 +375,7 @@ pub struct Overview {
     pub backups: Vec<BackupInfo>,
     pub backup_issues: u64,
     pub backup_list_limited: bool,
+    pub backup_total: usize,
     pub checked_at: u64,
 }
 pub fn overview(c: &Connection, data: &Path) -> Result<Overview> {
@@ -327,7 +393,7 @@ pub fn overview(c: &Connection, data: &Path) -> Result<Overview> {
         c.query_row(query, [], |r| r.get(0))
             .map_err(|e| e.to_string())
     }
-    let backups = list_backups(&data)?;
+    let backups = backup_page(&data, 0)?;
     Ok(Overview {
         database_bytes: size(data.join("fileflow.db"))?,
         database_wal_bytes: size(data.join("fileflow.db-wal"))?,
@@ -348,8 +414,9 @@ pub fn overview(c: &Connection, data: &Path) -> Result<Overview> {
         profile_backups: count(c, "SELECT COUNT(*) FROM profile_backups")?,
         monitors: count(c, "SELECT COUNT(*) FROM folder_monitors")?,
         backups: backups.items,
-        backup_issues: backups.issues,
+        backup_issues: 0,
         backup_list_limited: backups.limited,
+        backup_total: backups.total,
         checked_at: core::now(),
     })
 }
@@ -595,6 +662,35 @@ mod tests {
         assert_eq!(listing.items.len(), 1);
         assert_eq!(listing.issues, 1);
         assert_eq!(listing.items[0].id, id);
+        let metadata = backup_page(data.path(), 0).unwrap();
+        assert_eq!(metadata.total, 2);
+        assert!(metadata.items.iter().all(|b| !b.validated));
+        // Corruption is retained in the light listing and rejected when restoring.
+        assert!(parse(&read_selected(&backup_path(data.path(), &bad).unwrap()).unwrap()).is_err());
+    }
+    #[test]
+    fn metadata_backup_pages_include_old_entries_without_parsing_file_contents() {
+        let data = tempfile::tempdir().unwrap();
+        let folder = backup_dir(data.path(), true).unwrap();
+        for _ in 0..45 {
+            write_new(
+                &folder
+                    .path
+                    .join(format!("{}.fileflow.json", uuid::Uuid::new_v4())),
+                b"not read until restore",
+            )
+            .unwrap();
+        }
+        let first = backup_page(data.path(), 0).unwrap();
+        let second = backup_page(data.path(), 20).unwrap();
+        let last = backup_page(data.path(), 40).unwrap();
+        assert_eq!(first.total, 45);
+        assert_eq!(first.items.len(), 20);
+        assert_eq!(last.items.len(), 5);
+        assert!(!first
+            .items
+            .iter()
+            .any(|a| second.items.iter().any(|b| a.id == b.id)));
     }
     #[test]
     fn area_statistics_do_not_create_or_delete_user_data() {

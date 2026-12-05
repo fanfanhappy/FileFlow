@@ -520,6 +520,32 @@ pub fn attention_summary(s: tauri::State<State>) -> Result<fileflow::attention::
     let c = s.db.lock().map_err(|e| e.to_string())?;
     fileflow::attention::summary(&c)
 }
+#[tauri::command]
+pub fn attention_review_state(
+    id: String,
+    s: tauri::State<State>,
+) -> Result<fileflow::attention::Review, String> {
+    let c = s.db.lock().map_err(|e| e.to_string())?;
+    fileflow::attention::review_state(&c, &id)
+}
+#[tauri::command]
+pub fn attention_review(
+    id: String,
+    revision: u64,
+    reviewed: bool,
+    confirmed: bool,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("请先结束当前文件操作".into());
+    }
+    let _guard = BusyGuard(&s.busy);
+    let c = s.db.lock().map_err(|e| e.to_string())?;
+    fileflow::attention::review(&c, &id, revision, reviewed, confirmed)?;
+    let _ = app.emit("fileflow:queue-updated", ());
+    Ok(())
+}
 
 #[tauri::command]
 pub fn operation_pause(s: tauri::State<State>) {
@@ -565,4 +591,17 @@ pub fn exception_list(
         serde_json::to_value(page)
     })
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn profile_backups_page(
+    offset: u64,
+    s: tauri::State<State>,
+) -> Result<fileflow::profiles::BackupPage, String> {
+    fileflow::profiles::backups_page(&*s.db.lock().map_err(|e| e.to_string())?, offset)
+}
+
+#[tauri::command]
+pub fn rule_template_preview(rule: core::Rule) -> Result<Vec<String>, String> {
+    fileflow::rules::sample_paths(&rule)
 }

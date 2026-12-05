@@ -1,3 +1,4 @@
+import {TemplatePreview} from './TemplatePreview';
 import {Select} from './Select';
 import {useEffect,useRef,useState} from 'react';
 import {ArrowRight,Check,FileText,Folder,ListFilter,LoaderCircle,Plus,Trash2,X} from 'lucide-react';
@@ -74,7 +75,7 @@ function RuleCard({rule,color,saved,visible,expanded,onOpen,onClose,onSave,onDel
 </>}
      {(supportsTemplates||!!variableError)&&<details className="rule-editor-advanced"><summary>命名变量与高级设置<small>{Object.keys(draft.variables||{}).length?`已配置 ${Object.keys(draft.variables||{}).length} 个变量`:'可选'}</small></summary><details className="rule-template-details"><summary>命名变量说明</summary><small className="rule-template-help">变量：{'{filename} {extension} {year} {month} {day} {created} {modified} {counter} {counter:4} {parent} {subdir} {name} {stem} {ext} {seq:3}'}。filename 不含扩展名；counter 默认三位补零。支持 {'{filename|upper} {filename|lower} {filename|replace:空格:_}'}。年月日取文件修改时间、本机时区；created/modified 输出本机时区的日期与时间。</small></details>
      <label>自定义变量（每行 名称=值；使用 {'{env:项目}'}）<textarea rows={3} defaultValue={Object.entries(draft.variables||{}).map(([k,v])=>`${k}=${v}`).join('\n')} key={draft.id} onBlur={e=>{try{const variables:Record<string,string>={};for(const line of e.target.value.split(/\r?\n/).filter(x=>x.trim())){const pos=line.indexOf('=');if(pos<1)throw Error();const key=line.slice(0,pos).trim();if(Object.prototype.hasOwnProperty.call(variables,key))throw Error();variables[key]=line.slice(pos+1).trim();}setVariableError('');change({...draft,variables});}catch{setVariableError('请修正自定义变量格式：每行一个 名称=值，名称不能重复');e.target.setCustomValidity('每行填写 名称=值，例如 项目=客户甲');e.target.reportValidity();}}} onInput={e=>e.currentTarget.setCustomValidity('')}/></label><small>自定义变量随规则保存，不读取系统环境变量。目标始终为授权根内的相对路径；网络位置请先通过目录选择器授权。备份替换会增加一项备份步骤，需完整选择。</small></details>}
-    </section>
+    <TemplatePreview active={expanded} rule={draft} call={call}/></section>
     <details className="rule-editor-scope"><summary>适用源目录 <span>默认跟随方案，可单独限制</span></summary>     <label>适用源目录（不选择则跟随方案）</label><div className="rule-root-scope">{roots.map(root=><label key={root.id}><input type="checkbox" checked={(draft.sourceRootIds||[]).includes(root.id)} onChange={e=>change({...draft,sourceRootIds:e.target.checked?[...(draft.sourceRootIds||[]),root.id]:(draft.sourceRootIds||[]).filter(id=>id!==root.id)})}/>{root.name}</label>)}{!roots.length&&<small>先添加目录后，可限制这条规则的适用范围。</small>}</div>
 </details>
    </>}

@@ -62,6 +62,24 @@ pub fn folder_monitor_control(
     fm::control(&mut *s.db.lock().map_err(|e| e.to_string())?, &id, &state)
 }
 #[tauri::command]
+pub fn folder_monitor_bulk_stop(
+    ids: Vec<String>,
+    state: String,
+    confirmed: bool,
+    s: tauri::State<State>,
+) -> Result<(), String> {
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("当前轮次正在处理，请等待结束后更改监控状态".into());
+    }
+    let _guard = BusyGuard(&s.busy);
+    fm::bulk_stop(
+        &mut *s.db.lock().map_err(|e| e.to_string())?,
+        &ids,
+        &state,
+        confirmed,
+    )
+}
+#[tauri::command]
 pub fn folder_monitor_delete(
     id: String,
     confirmed: bool,
@@ -219,4 +237,9 @@ pub fn start(app: tauri::AppHandle) {
             }
         }
     });
+}
+
+#[tauri::command]
+pub fn folder_monitor_attention(s: tauri::State<State>) -> Result<Vec<String>, String> {
+    fileflow::attention::monitor_ids(&*s.db.lock().map_err(|e| e.to_string())?)
 }

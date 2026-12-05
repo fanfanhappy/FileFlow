@@ -57,6 +57,10 @@ pub fn init(c: &Connection) -> Result<()> {
         CREATE TRIGGER IF NOT EXISTS retention_{table}_update AFTER UPDATE ON {table} BEGIN UPDATE record_meta SET changed=CAST(strftime('%s','now') AS INTEGER),revision=revision+1 WHERE kind='{table}' AND id=NEW.id;END;
         CREATE TRIGGER IF NOT EXISTS retention_{table}_delete AFTER DELETE ON {table} BEGIN DELETE FROM record_meta WHERE kind='{table}' AND id=OLD.id;DELETE FROM record_leases WHERE kind='{table}' AND id=OLD.id;END;",if created.starts_with("CAST"){created.into()}else{format!("NEW.{created}")})))?;
     }
+    // An acknowledged batch must reappear when its operation evidence changes.
+    for (event, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
+        sql(tx.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS attention_operation_{} AFTER {event} ON operations BEGIN UPDATE record_meta SET revision=revision+1 WHERE kind='batches' AND id={row}.batch_id AND EXISTS(SELECT 1 FROM batches b WHERE b.id={row}.batch_id AND json_extract(b.payload,'$.attentionReview') IS NOT NULL);END;",event.to_lowercase())))?;
+    }
     // Existing timestamps are preserved. Unknown scope is deliberately not guessed.
     sql(tx.execute_batch("UPDATE record_meta SET purpose='duplicates',scope='full' WHERE kind='scans' AND purpose='unknown' AND id IN(SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.scanId') END FROM duplicate_reports);
       CREATE TABLE IF NOT EXISTS monitor_record_state(monitor_id TEXT PRIMARY KEY,signature TEXT NOT NULL);"))?;

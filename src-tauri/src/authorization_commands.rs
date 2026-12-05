@@ -11,6 +11,40 @@ use std::{
 use tauri::Manager;
 
 #[tauri::command]
+pub async fn authorization_relocate_pick() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("选择重新定位的目录（新授权默认只读）")
+            .pick_folder()
+            .map(|path| core::authorized(&path).map(|p| p.to_string_lossy().into_owned()))
+            .transpose()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub fn authorization_relocate(
+    selection: Selection,
+    path: String,
+    confirmed: bool,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<Vec<organizer::Root>, String> {
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("请先结束当前任务".into());
+    }
+    let _guard = BusyGuard(&s.busy);
+    let roots = authorization::relocate(
+        &mut *s.db.lock().map_err(|e| e.to_string())?,
+        &selection,
+        std::path::Path::new(&path),
+        confirmed,
+    )?;
+    commands::configuration_changed(&app);
+    Ok(roots)
+}
+
+#[tauri::command]
 pub fn authorization_overview(s: tauri::State<State>) -> Result<Vec<Summary>, String> {
     let c = s.db.lock().map_err(|e| e.to_string())?;
     let mut cache = s.authorization_cache.lock().map_err(|e| e.to_string())?;

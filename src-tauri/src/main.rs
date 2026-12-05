@@ -161,22 +161,23 @@ async fn scan_start(
                     fileflow::settings::get(&c)?.values.include_special
                 }
             };
-            let scan =
+            let mut scan =
                 core::scan_with_options(&path, root_id, &s.cancel, include_special, |progress| {
                     if let Ok(mut current) = s.progress.lock() {
                         *current = Some(progress);
                     }
                 })?;
+            let storage_started = std::time::Instant::now();
             let payload = serde_json::to_string(&scan).map_err(|e| e.to_string())?;
-            s.db.lock()
-                .map_err(|e| e.to_string())?
-                .execute(
-                    "INSERT INTO scans VALUES(?1,?2,?3,?4)",
-                    params![scan.id, scan.root_id, payload, scan.timestamp],
-                )
-                .map_err(|e| e.to_string())?;
+            let mut c = s.db.lock().map_err(|e| e.to_string())?;
+            let tx = c.transaction().map_err(|e| e.to_string())?;
+            tx.execute(
+                "INSERT INTO scans VALUES(?1,?2,?3,?4)",
+                params![scan.id, scan.root_id, payload, scan.timestamp],
+            )
+            .map_err(|e| e.to_string())?;
             fileflow::retention::tag_scan(
-                &*s.db.lock().map_err(|e| e.to_string())?,
+                &tx,
                 &scan.id,
                 "full",
                 if include_special {
@@ -185,6 +186,13 @@ async fn scan_start(
                     "regular"
                 },
             )?;
+            scan.storage_ms = storage_started.elapsed().as_millis() as u64;
+            tx.execute(
+                "UPDATE scans SET payload=json_set(payload,'$.storageMs',?2) WHERE id=?1",
+                params![scan.id, scan.storage_ms],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
             Ok(scan)
         })();
         s.busy.store(false, Ordering::SeqCst);
@@ -391,6 +399,7 @@ fn main() {
                     lifecycle_commands::history_archive,
                     lifecycle_commands::maintenance_compact,
                     maintenance_commands::maintenance_overview,
+                    maintenance_commands::maintenance_backups,
                     maintenance_commands::maintenance_areas,
                     maintenance_commands::maintenance_backup,
                     maintenance_commands::maintenance_export,
@@ -398,6 +407,8 @@ fn main() {
                     maintenance_commands::maintenance_restore,
                     maintenance_commands::maintenance_discard_restore,
                     maintenance_commands::maintenance_open,
+                    authorization_commands::authorization_relocate_pick,
+                    authorization_commands::authorization_relocate,
                     authorization_commands::authorization_overview,
                     authorization_commands::authorization_audit,
                     authorization_commands::authorization_change,
@@ -416,8 +427,10 @@ fn main() {
                     preview_plan,
                     commands::root_permissions,
                     monitor_commands::folder_monitor_list,
+                    monitor_commands::folder_monitor_attention,
                     monitor_commands::folder_monitor_save,
                     monitor_commands::folder_monitor_control,
+                    monitor_commands::folder_monitor_bulk_stop,
                     monitor_commands::folder_monitor_delete,
                     monitor_commands::folder_monitor_runs,
                     monitor_commands::folder_monitor_latest_runs,
@@ -428,6 +441,7 @@ fn main() {
                     commands::profile_duplicate,
                     commands::profile_backup,
                     commands::profile_backups,
+                    commands::profile_backups_page,
                     commands::profile_restore,
                     commands::profile_templates,
                     commands::profile_from_template,
@@ -435,6 +449,7 @@ fn main() {
                     commands::preview_page,
                     commands::preview_ready_ids,
                     commands::rule_test,
+                    commands::rule_template_preview,
                     commands::plan_execute,
                     commands::operation_pause,
                     commands::plan_resume,
@@ -454,6 +469,8 @@ fn main() {
                     commands::rules_import,
                     commands::app_info,
                     commands::attention_summary,
+                    commands::attention_review_state,
+                    commands::attention_review,
                     duplicate_commands::duplicates_start,
                     duplicate_commands::duplicates_latest,
                     duplicate_commands::duplicates_page,

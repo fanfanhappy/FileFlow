@@ -306,6 +306,112 @@ pub fn change(
     organizer::roots(c)
 }
 
+// A relocated folder gets a new identity. Historical operation paths and receipts
+// must never be redirected to a different physical directory.
+pub fn relocate(
+    c: &mut Connection,
+    selected: &Selection,
+    path: &std::path::Path,
+    confirmed: bool,
+) -> Result<Vec<organizer::Root>> {
+    if !confirmed {
+        return Err("请确认迁移配置绑定；原历史与文件保持原位".into());
+    }
+    let destination = core::authorized(path)?;
+    let _guard = crate::secure::pin_root(&destination)?;
+    let tx = sql(c.transaction_with_behavior(TransactionBehavior::Immediate))?;
+    let current = overview(&tx)?
+        .into_iter()
+        .find(|s| s.root.id == selected.id)
+        .ok_or("原授权不存在")?;
+    if current.token != selected.token {
+        return Err("目录绑定已变化，请刷新后重新定位".into());
+    }
+    if organizer::roots(&tx)?
+        .iter()
+        .any(|r| r.path.eq_ignore_ascii_case(&destination.to_string_lossy()))
+    {
+        return Err("目标已在授权列表，请直接在方案或监控中选择该目录".into());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    sql(tx.execute(
+        "INSERT INTO roots(id,path,name) VALUES(?1,?2,?3)",
+        params![
+            id,
+            destination.to_string_lossy(),
+            destination
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        ],
+    ))?;
+    revoke_automatic(&tx, &HashSet::from([selected.id.clone()]))?;
+    for mut profile in organizer::profiles(&tx)?
+        .into_iter()
+        .filter(|p| p.root_ids.contains(&selected.id))
+    {
+        for root in &mut profile.root_ids {
+            if *root == selected.id {
+                *root = id.clone();
+            }
+        }
+        profile.monitor_enabled = false;
+        sql(tx.execute(
+            "UPDATE profiles SET payload=?1 WHERE id=?2",
+            params![json(&profile)?, profile.id],
+        ))?;
+    }
+    for mut rule in organizer::load_rules(&tx)?
+        .into_iter()
+        .filter(|r| rule_references(r, &selected.id))
+    {
+        for root in &mut rule.settings.source_root_ids {
+            if *root == selected.id {
+                *root = id.clone();
+            }
+        }
+        if rule.settings.target_root_id.as_deref() == Some(&selected.id) {
+            rule.settings.target_root_id = Some(id.clone());
+        }
+        for step in &mut rule.settings.actions {
+            if step.target_root_id.as_deref() == Some(&selected.id) {
+                step.target_root_id = Some(id.clone());
+            }
+        }
+        sql(tx.execute(
+            "UPDATE rules SET payload=?1 WHERE id=?2",
+            params![json(&rule)?, rule.id],
+        ))?;
+    }
+    for mut monitor in folder_monitor::list(&tx)?
+        .into_iter()
+        .filter(|m| m.root_id == selected.id)
+    {
+        monitor.root_id = id.clone();
+        monitor.state = "paused".into();
+        monitor.automatic = false;
+        monitor.approval.clear();
+        sql(tx.execute(
+            "UPDATE folder_monitors SET payload=?1 WHERE id=?2",
+            params![json(&monitor)?, monitor.id],
+        ))?;
+        sql(tx.execute(
+            "DELETE FROM folder_observations WHERE monitor_id=?1",
+            [&monitor.id],
+        ))?;
+    }
+    organizer::set_access(&tx, &selected.id, "readOnly", true)?;
+    sql(tx.execute("UPDATE batches SET status='discarded' WHERE status='preview' AND (json_extract(payload,'$.rootId')=?1 OR id IN(SELECT batch_id FROM operations WHERE json_extract(payload,'$.sourceRootId')=?1 OR json_extract(payload,'$.targetRootId')=?1))",[&selected.id]))?;
+    record(
+        &tx,
+        &current.root,
+        "relocate",
+        &destination.to_string_lossy(),
+    )?;
+    sql(tx.commit())?;
+    organizer::roots(c)
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Health {
@@ -385,6 +491,72 @@ pub fn probe(root: &organizer::Root) -> Health {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn relocation_keeps_historical_identity_rebinds_only_configuration_and_rolls_back_on_audit_failure(
+    ) {
+        let (dir, mut c) = fixture();
+        add_rule(&c);
+        add_monitor(&c);
+        let mut profile = organizer::profiles(&c).unwrap().remove(0);
+        profile.root_ids = vec!["a".into()];
+        profile.monitor_enabled = true;
+        organizer::save_profile(&c, &profile).unwrap();
+        c.execute(
+            "INSERT INTO batches VALUES('h',?1,'completed',1)",
+            [r#"{"rootId":"a"}"#],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO operations VALUES('op','h',0,'done',?1,'keep-receipt',NULL,NULL)",
+            [r#"{"sourceRootId":"a","source":"保留.txt"}"#],
+        )
+        .unwrap();
+        let destination = dir.path().join("新位置");
+        std::fs::create_dir(&destination).unwrap();
+        std::fs::write(destination.join("另一个文件.txt"), b"keep").unwrap();
+        let selection = selected(&c).into_iter().find(|s| s.id == "a").unwrap();
+        assert!(relocate(&mut c, &selection, &destination, false).is_err());
+        c.execute_batch("CREATE TRIGGER reject_relocation BEFORE INSERT ON authorization_audit BEGIN SELECT RAISE(ABORT,'rollback');END;").unwrap();
+        assert!(relocate(&mut c, &selection, &destination, true).is_err());
+        assert_eq!(organizer::roots(&c).unwrap().len(), 2);
+        assert_eq!(folder_monitor::list(&c).unwrap()[0].root_id, "a");
+        c.execute_batch("DROP TRIGGER reject_relocation").unwrap();
+        let roots = relocate(&mut c, &selection, &destination, true).unwrap();
+        let new = roots.iter().find(|r| r.id != "a" && r.id != "b").unwrap();
+        assert_eq!(new.access, "readOnly");
+        let old = roots.iter().find(|r| r.id == "a").unwrap();
+        assert!(old.path.ends_with('a'));
+        assert_eq!(old.access, "readOnly");
+        let profile = organizer::profiles(&c).unwrap().remove(0);
+        assert_eq!(profile.root_ids, vec![new.id.clone()]);
+        assert!(!profile.monitor_enabled);
+        let monitor = folder_monitor::list(&c).unwrap().remove(0);
+        assert_eq!(monitor.root_id, new.id);
+        assert_eq!(monitor.state, "paused");
+        assert!(!monitor.automatic);
+        assert!(monitor.approval.is_empty());
+        let rule = organizer::load_rules(&c).unwrap().remove(0);
+        assert_eq!(rule.settings.source_root_ids, vec![new.id.clone()]);
+        assert_eq!(
+            rule.settings.actions[0].target_root_id.as_deref(),
+            Some("b")
+        );
+        let receipt: String = c
+            .query_row("SELECT receipt FROM operations WHERE id='op'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(receipt, "keep-receipt");
+        assert_eq!(
+            std::fs::read(dir.path().join("a/保留.txt")).unwrap(),
+            b"original"
+        );
+        assert_eq!(
+            std::fs::read(destination.join("另一个文件.txt")).unwrap(),
+            b"keep"
+        );
+        assert!(relocate(&mut c, &selection, &destination, true).is_err());
+    }
     fn fixture() -> (tempfile::TempDir, Connection) {
         let dir = tempfile::tempdir().unwrap();
         let c = Connection::open_in_memory().unwrap();

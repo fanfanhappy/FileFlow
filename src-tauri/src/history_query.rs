@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 // Shared by the exception list and sidebar counts. Never count stale previews
 // or resolved history merely because old operation payloads still mention errors.
 pub const ATTENTION: &str = r#"b.status NOT IN ('superseded','discarded','undone','executing','undoing')
+ AND NOT EXISTS(SELECT 1 FROM record_meta reviewed WHERE reviewed.kind='batches' AND reviewed.id=b.id
+ AND reviewed.revision=CAST(json_extract(b.payload,'$.attentionReview.revision') AS INTEGER))
  AND (b.status<>'preview' OR COALESCE(json_extract(b.payload,'$.expiresAt'),0)>=:now)
  AND (b.status IN ('paused','interrupted','partialUndo')
  OR EXISTS(SELECT 1 FROM operations o WHERE o.batch_id=b.id AND o.state IN ('failed','blocked','conflict','copied')))"#;

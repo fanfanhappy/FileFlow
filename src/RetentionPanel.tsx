@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Database,ShieldCheck,Archive,RefreshCw} from 'lucide-react';
 import {Modal} from './Modal';
 import type {Call} from './domain';
@@ -8,10 +8,13 @@ type Candidate={kind:string;id:string;revision:number;bytes:number;action:string
 type Inventory={policy:Policy;groups:Group[];protections:{reason:string;records:number;bytes:number}[];candidates:Candidate[];reclaimableBytes:number;reclaimableRecords:number;archiveRecords:number;protectedBytes:number;logicalBytes:number;reusableBytes:number;databaseBytes:number;warning:boolean;recoveryReview:number;limited:boolean;hasMore?:boolean;checkedAt:number};
 type Plan={ticket:string;expiresAt:number;inventory:Inventory};
 function size(n:number|undefined){if(n==null)return '—';if(n<1024)return n+' B';const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return (n/1024**i).toLocaleString('zh-CN',{maximumFractionDigits:1})+' '+['B','KB','MB','GB','TB'][i];}
-export function RetentionPanel({active,call,busy,onWorking}:{active:boolean;call:Call;busy:boolean;onWorking:(v:boolean)=>void}){
+export function RetentionPanel({active,call,busy,onWorking,onDraft}:{active:boolean;call:Call;busy:boolean;onWorking:(v:boolean)=>void;onDraft?:(dirty:boolean,discard:()=>void)=>void}){
  const [data,setData]=useState<Inventory|null>(null),[draft,setDraft]=useState<Policy|null>(null),[plan,setPlan]=useState<Plan|null>(null),[checked,setChecked]=useState(false),[working,setWorking]=useState(false),[error,setError]=useState(''),[initialError,setInitialError]=useState(''),[notice,setNotice]=useState(''),[confirm,setConfirm]=useState<'auto'|'compact'|null>(null),[now,setNow]=useState(Date.now());
  const locked=busy||working;
- useEffect(()=>{if(!active)return;let live=true;void call<Inventory>('retention_inventory').then(v=>{if(live){setData(v);setDraft(v.policy);setInitialError('');}}).catch(e=>{if(live)setInitialError(String(e));});return()=>{live=false;};},[active]);
+ const dirty=!!draft&&!!data&&JSON.stringify(draft)!==JSON.stringify(data.policy);const dirtyRef=useRef(dirty);dirtyRef.current=dirty;
+ const draftCallback=useRef(onDraft);draftCallback.current=onDraft;
+ useEffect(()=>{draftCallback.current?.(dirty,()=>setDraft(data?.policy||null));},[dirty,data?.policy]);
+ useEffect(()=>{if(!active)return;let live=true;void call<Inventory>('retention_inventory').then(v=>{if(live){setData(v);if(!dirtyRef.current)setDraft(v.policy);setInitialError('');}}).catch(e=>{if(live)setInitialError(String(e));});return()=>{live=false;};},[active]);
  useEffect(()=>{if(!plan)return;const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[plan?.ticket]);
  useEffect(()=>{if(!active&&plan){void call('retention_discard',{ticket:plan.ticket}).catch(()=>{});setPlan(null);}},[active]);
  async function action(fn:()=>Promise<void>){setWorking(true);onWorking(true);setError('');setNotice('');try{await fn();}catch(e){setError(String(e));}finally{setWorking(false);onWorking(false);}}
@@ -19,7 +22,7 @@ export function RetentionPanel({active,call,busy,onWorking}:{active:boolean;call
  async function prepare(){await action(async()=>{const next=await call<Plan>('retention_prepare');if(plan)void call('retention_discard',{ticket:plan.ticket}).catch(()=>{});setNow(Date.now());setChecked(false);setPlan(next);});}
  async function close(){if(plan)void call('retention_discard',{ticket:plan.ticket}).catch(()=>{});setPlan(null);setError('');}
  async function execute(){if(!plan||!checked)return;await action(async()=>{const result=await call<{deleted:number;archived:number;estimatedBytes:number}>('retention_execute',{ticket:plan.ticket,confirmed:true});setPlan(null);setNotice(`已回收 ${result.deleted} 条应用记录，归档 ${result.archived} 条；预计释放逻辑数据 ${size(result.estimatedBytes)}。数据库文件可复用空闲页，不一定立即变小。`);await refresh();});}
- async function savePolicy(confirmed=false){if(!draft)return;await action(async()=>{const p=await call<Policy>('retention_policy',{policy:draft,confirmed});setDraft(p);setConfirm(null);setNotice(p.automatic?'已启用空闲时每日记录维护；用户文件与恢复凭据继续保护。':'保留策略已保存，自动维护关闭。');await refresh();});}
+ async function savePolicy(confirmed=false){if(!draft)return;await action(async()=>{const p=await call<Policy>('retention_policy',{policy:draft,confirmed});setDraft(p);setData(current=>current?{...current,policy:p}:current);setConfirm(null);setNotice(p.automatic?'已启用空闲时每日记录维护；用户文件与恢复凭据继续保护。':'保留策略已保存，自动维护关闭。');await refresh();});}
  async function compact(){if(!checked)return;await action(async()=>{await call('maintenance_compact',{confirmed:true});setConfirm(null);setNotice('应用数据库收缩已完成，用户文件保持原位。');await refresh();});}
  const fields:[keyof Policy,string,number,number][]=[['snapshotKeep','每范围快照份数',1,20],['snapshotDays','旧快照保留天数',7,365],['previewDays','未执行终态诊断天数',7,90],['observingLimit','每监控普通观察条数',100,10000],['observingDays','普通观察保留天数',7,365],['archiveDays','结束记录归档天数',30,3650],['warningMb','记录占用预警 MB',50,10000]];
  const names=new Map(plan?.inventory.groups.map(g=>[g.kind,g.label])||[]);

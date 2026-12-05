@@ -92,3 +92,9 @@ test('global forms, search, save bar and maintenance fit wide and compact settin
   await page.locator('#setting-configurationBackups').scrollIntoViewIfNeeded();await page.screenshot({path:`work/settings-center/maintenance-actions-${size}.png`,fullPage:true});
  }
 });
+
+
+test('configuration backup pages load metadata first and validate only the chosen restore',async({page})=>{
+ await page.evaluate(()=>{const api=(window as any).__TAURI_INTERNALS__,old=api.invoke;const entries=Array.from({length:25},(_,i)=>({id:'backup-'+i,createdAt:Date.now()/1000-i*60,bytes:1000,profiles:0,rules:0,validated:false}));api.invoke=async(cmd:string,args:any)=>{if(cmd==='maintenance_overview')return{...await old(cmd,args),backups:entries.slice(0,20),backupTotal:25};if(cmd==='maintenance_backups')return{items:entries.slice(args.offset,args.offset+20),total:25,offset:args.offset,limited:false};if(cmd==='maintenance_prepare_restore')(window as any).chosenRestore=args.id;return old(cmd,args);};});
+ await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();await expect(page.locator('.configuration-backup-list>article')).toHaveCount(20);expect(await page.evaluate(()=>(window as any).chosenRestore)).toBeUndefined();await page.getByRole('button',{name:'下一页备份',exact:true}).click();await expect(page.locator('.configuration-backup-list>article')).toHaveCount(5);await page.locator('.configuration-backup-list>article').first().getByRole('button',{name:'检查并恢复',exact:true}).click();await expect(page.getByRole('dialog',{name:'确认恢复配置副本',exact:true})).toBeVisible();expect(await page.evaluate(()=>(window as any).chosenRestore)).toBe('backup-20');
+});

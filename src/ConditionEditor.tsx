@@ -1,4 +1,5 @@
 import {Select} from './Select';
+import {SizeInput} from './SizeInput';
 import {Plus,Trash2} from 'lucide-react';
 type Condition=Record<string,unknown>;
 const leaf=():Condition=>({type:'extension',value:'pdf'});
@@ -14,9 +15,11 @@ export function ConditionEditor({value,onChange,depth=0}:{value:Condition;onChan
   :type==='createdPeriod'||type==='fileType'?<label>选项<Select value={String(value.value)} onChange={e=>onChange({...value,value:e.target.value})}>{(type==='createdPeriod'?[['today','今天'],['week','本周（周一开始）'],['month','本月']]:[['image','图片'],['document','文档'],['video','视频'],['audio','音频'],['archive','压缩包'],['other','其他']]).map(([id,label])=><option key={id} value={id}>{label}</option>)}</Select></label>
   :type==='createdBetween'?<div>{['min','max'].map(key=><label key={key}>{key==='min'?'创建起点':'创建终点'}<input type="datetime-local" value={Number(value[key])?new Date(Number(value[key])*1000-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):''} onChange={e=>onChange({...value,[key]:Math.floor(new Date(e.target.value).getTime()/1000)})}/></label>)}</div>
   :type==='extensions'?<label>扩展名（用逗号分隔）<input value={(value.values as string[]||[]).join(',')} onChange={e=>onChange({...value,values:e.target.value.split(/[,;，；]/).map(v=>v.trim())})}/></label>
-  :type==='sizeBetween'?<div className="rule-condition-row"><label>最小字节数<input type="number" min="0" value={Number(value.min||0)} onChange={e=>onChange({...value,min:Number(e.target.value)})}/></label><label>最大字节数<input type="number" min="0" value={Number(value.max||0)} onChange={e=>onChange({...value,max:Number(e.target.value)})}/></label></div>
+  :type==='sizeBetween'?<div className="rule-condition-row"><SizeInput label="最小字节数" value={Number(value.min||0)} onChange={min=>onChange({...value,min})}/><SizeInput label="最大字节数" value={Number(value.max||0)} onChange={max=>onChange({...value,max})}/></div>
+  :['sizeGreater','sizeLess'].includes(type)?<SizeInput label="字节数" value={Number(value.value||0)} onChange={size=>onChange({...value,value:size})}/>
   :['readonly','hidden','system'].includes(type)?<label>属性状态<Select value={String(value.value)} onChange={e=>onChange({...value,value:e.target.value==='true'})}><option value="true">是</option><option value="false">否</option></Select></label>
   :['modifiedBefore','modifiedAfter'].includes(type)?<label>日期（本机日期）<input type="date" value={Number(value.value)?new Date(Number(value.value)*1000).toLocaleDateString('sv-SE'):''} onChange={e=>onChange({...value,value:e.target.value?Math.floor(new Date(`${e.target.value}T00:00:00`).getTime()/1000):0})}/></label>
-  :<label>{type==='olderThanDays'?'天数':['sizeGreater','sizeLess'].includes(type)?'字节数':'匹配值'}<input type={['sizeGreater','sizeLess','olderThanDays'].includes(type)?'number':'text'} min="0" value={String(value.value??'')} placeholder={type==='nameGlob'?'例如：发票_*.pdf':type==='nameRegex'?'例如：^报告.*\\.pdf$':''} onChange={e=>onChange({...value,value:['sizeGreater','sizeLess','olderThanDays'].includes(type)?Number(e.target.value):e.target.value})}/></label>}
+  :<label>{type==='olderThanDays'?'天数':'匹配值'}<input type={type==='olderThanDays'?'number':'text'} min="0" value={String(value.value??'')} placeholder={type==='nameGlob'?'例如：发票_*.pdf':type==='nameRegex'?'例如：^报告.*\\.pdf$':''} onChange={e=>onChange({...value,value:type==='olderThanDays'?Number(e.target.value):e.target.value})}/>{type==='olderThanDays'&&<small>修改时间早于当前时间 {String(value.value)} 天；使用执行预览时的本机时间。</small>}</label>}
+  {type==='createdPeriod'&&<small>按本机日历判断创建时间；本周从周一零点开始，本月从1日零点开始。</small>}{type==='createdBetween'&&<small>按本机时间匹配创建起点至终点，包含边界；起点应早于终点。</small>}{['modifiedBefore','modifiedAfter'].includes(type)&&<small>以所选日期的本机零点为分界；需要“整天之前”时请选择下一日。</small>}
  </div>;
 }

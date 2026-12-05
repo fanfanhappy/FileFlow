@@ -49,3 +49,12 @@ test('history uses complete totals, searches in the backend and retains partial 
  await page.getByRole('textbox',{name:'搜索历史或异常'}).fill('中文报表');await expect(page.locator('.record-title')).toContainText('中文报表');
  const calls=await page.evaluate(()=>(window as any).maintenanceCalls);expect(calls.filter((c:any)=>c.cmd==='history_list').at(-1).args.query.offset).toBe(0);await expect(page.getByRole('combobox',{name:'扫描目录'})).toHaveCount(0);
 });
+
+
+test('unsaved retention policy survives search and groups and blocks leaving until discarded',async({page})=>{
+ await page.locator('.retention-panel>details').filter({has:page.locator('summary',{hasText:'保留策略与自动维护'})}).locator('summary').first().click();
+ await page.getByRole('spinbutton',{name:'旧快照保留天数',exact:true}).fill('60');await expect(page.locator('.settings-savebar')).toContainText('有未保存的设置');
+ await page.getByRole('textbox',{name:'搜索全部设置',exact:true}).fill('备份');await page.getByRole('textbox',{name:'搜索全部设置',exact:true}).fill('');await expect(page.getByRole('spinbutton',{name:'旧快照保留天数',exact:true})).toHaveValue('60');
+ await page.getByRole('button',{name:'设置分组：常规与启动',exact:true}).click();await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();await expect(page.getByRole('spinbutton',{name:'旧快照保留天数',exact:true})).toHaveValue('60');
+ await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();const guard=page.getByRole('dialog',{name:'全局设置尚未保存',exact:true});await expect(guard).toBeVisible();await guard.getByRole('button',{name:'留在设置',exact:true}).click();await page.locator('.settings-savebar').getByRole('button',{name:'放弃修改',exact:true}).click();await expect(page.getByRole('spinbutton',{name:'旧快照保留天数',exact:true})).toHaveValue('30');expect((await page.evaluate(()=>(window as any).maintenanceCalls)).some((c:any)=>c.cmd==='retention_policy')).toBe(false);
+});

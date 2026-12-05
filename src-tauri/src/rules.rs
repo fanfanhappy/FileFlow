@@ -122,6 +122,70 @@ fn tokens(
 pub fn template_example(template: &str) -> Result<String, String> {
     template_example_with(template, &std::collections::BTreeMap::new())
 }
+pub fn sample_paths(rule: &crate::core::Rule) -> Result<Vec<String>, String> {
+    use crate::core::{self, Action};
+    core::validate_rule(rule)?;
+    let mut entry:Entry=serde_json::from_value(serde_json::json!({"path":"示例目录/季度报告.pdf","parent":"示例目录","parentName":"示例目录","name":"季度报告.pdf","extension":"pdf","directory":false,"size":153600,"files":1,"modified":core::now(),"created":core::now(),"readonly":false,"category":"document","categories":{}})).map_err(|e|e.to_string())?;
+    let original = entry.clone();
+    let steps = if rule.settings.actions.is_empty() {
+        vec![crate::core::ActionStep {
+            action: rule.settings.action.clone(),
+            target_root_id: rule.settings.target_root_id.clone(),
+            target_folder: Some(rule.target_folder.clone()),
+            rename_template: Some(rule.rename_template.clone()),
+        }]
+    } else {
+        rule.settings.actions.clone()
+    };
+    let mut result = vec![];
+    for step in steps {
+        if step.action == Action::Ignore {
+            result.push("忽略后续处理".into());
+            break;
+        }
+        if step.action == Action::Recycle {
+            result.push("回收暂存 / 当前文件（执行后可撤销）".into());
+            break;
+        }
+        let name = render_context(
+            step.rename_template.as_deref().unwrap_or("{name}"),
+            &entry,
+            1,
+            &rule.name,
+            "示例方案",
+            &rule.settings.variables,
+            Some(&original),
+        )?;
+        let folder = if step.action == Action::Rename {
+            entry.parent.clone()
+        } else {
+            render_context(
+                step.target_folder.as_deref().unwrap_or("."),
+                &entry,
+                1,
+                &rule.name,
+                "示例方案",
+                &rule.settings.variables,
+                Some(&original),
+            )?
+        };
+        let folder = if rule.settings.preserve_structure && step.action != Action::Rename {
+            format!("{folder}/示例目录")
+        } else {
+            folder
+        };
+        entry.path = format!("{folder}/{name}");
+        entry.parent = folder;
+        entry.name = name;
+        entry.extension = std::path::Path::new(&entry.name)
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        result.push(entry.path.clone());
+    }
+    Ok(result)
+}
 pub fn template_example_with(
     template: &str,
     variables: &std::collections::BTreeMap<String, String>,

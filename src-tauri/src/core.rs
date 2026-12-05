@@ -44,6 +44,10 @@ pub struct Scan {
     pub timestamp: u64,
     #[serde(default)]
     pub duration_ms: u64,
+    #[serde(default)]
+    pub metadata_ms: u64,
+    #[serde(default)]
+    pub storage_ms: u64,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -196,6 +200,8 @@ pub fn scan_selected(
         cancelled: false,
         timestamp: now(),
         duration_ms: 0,
+        metadata_ms: 0,
+        storage_ms: 0,
     };
     let mut normalized = vec![];
     for path in paths {
@@ -237,6 +243,7 @@ pub fn scan_selected(
         report: &mut report,
         started,
         last_report: started,
+        metadata_ns: 0,
         files: 0,
         bytes: 0,
     };
@@ -319,6 +326,8 @@ fn scan_scoped(
         cancelled: false,
         timestamp: now(),
         duration_ms: 0,
+        metadata_ms: 0,
+        storage_ms: 0,
     };
     let mut walker = Walker {
         root: &root,
@@ -329,12 +338,14 @@ fn scan_scoped(
         report: &mut report,
         started,
         last_report: started,
+        metadata_ns: 0,
         files: 0,
         bytes: 0,
     };
     walker.publish("scanning");
     walker.visit(&root, "", 0, None)?;
     walker.publish("saving");
+    walker.scan.metadata_ms = (walker.metadata_ns / 1_000_000) as u64;
     s.cancelled = cancel.load(Ordering::Relaxed);
     s.duration_ms = started.elapsed().as_millis() as u64;
     Ok(s)
@@ -348,6 +359,7 @@ struct Walker<'a, F> {
     report: &'a mut F,
     started: Instant,
     last_report: Instant,
+    metadata_ns: u128,
     files: u64,
     bytes: u64,
 }
@@ -524,7 +536,10 @@ impl<F: FnMut(ScanProgress)> Walker<'_, F> {
                         match child {
                             Ok(c) => {
                                 let child_path = c.path();
-                                let metadata = match c.metadata() {
+                                let metadata_started = Instant::now();
+                                let metadata_result = c.metadata();
+                                self.metadata_ns += metadata_started.elapsed().as_nanos();
+                                let metadata = match metadata_result {
                                     Ok(m) => m,
                                     Err(e) => {
                                         if self.scan.warnings.len() < 500 {

@@ -112,3 +112,9 @@ test('directory tools remain visible while only the card list scrolls, including
  }
  expect((await page.evaluate(()=>(window as any).authorizationCalls)).some((c:any)=>c.cmd==='authorization_change')).toBe(false);
 });
+
+
+test('offline root relocation previews both paths and requires a separate checked confirmation',async({page})=>{
+ await page.evaluate(()=>{const api=(window as any).__TAURI_INTERNALS__,old=api.invoke;api.invoke=async(cmd:string,args:any)=>{if(cmd==='authorization_relocate_pick')return'G:/重新定位资料';if(cmd==='authorization_relocate'){(window as any).relocationArgs=args;return[...await old('root_list',{}),{id:'new-root',name:'重新定位资料',path:'G:/重新定位资料',access:'readOnly'}];}return old(cmd,args);};});
+ const card=page.locator('.auth-root-card[data-root-id="offline"]');await card.getByRole('button',{name:'重新定位…',exact:true}).click();const dialog=page.getByRole('dialog',{name:'确认重新定位目录',exact:true});await expect(dialog).toContainText('G:/重新定位资料');await expect(dialog).toContainText('历史路径与撤销依据不重定向');await expect(dialog.getByRole('button',{name:'确认迁移绑定',exact:true})).toBeDisabled();expect(await page.evaluate(()=>(window as any).relocationArgs)).toBeUndefined();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认迁移绑定',exact:true}).click();const args=await page.evaluate(()=>(window as any).relocationArgs);expect(args.selection.id).toBe('offline');expect(args.confirmed).toBe(true);await expect(page.locator('.auth-root-card[data-root-id="new-root"]')).toContainText('只读授权');
+});

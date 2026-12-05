@@ -2185,12 +2185,17 @@ pub fn retry_preview(c: &mut Connection, id: &str, cancel: &AtomicBool) -> Resul
         [id],
         |r| r.get(0),
     ))?;
-    create_custom_preview(
+    let page = create_custom_preview(
         c,
         &scan,
         &b.profile_id,
         custom.map(|p| decode::<Vec<Rule>>(&p)).transpose()?,
-    )
+    )?;
+    sql(c.execute(
+        "UPDATE batches SET payload=json_set(payload,'$.retryOf',?1) WHERE id=?2",
+        params![id, page.batch.id],
+    ))?;
+    Ok(page)
 }
 
 fn space_available(c: &Connection, op: &Operation) -> Result<bool> {

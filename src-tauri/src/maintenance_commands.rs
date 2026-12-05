@@ -28,6 +28,17 @@ pub async fn maintenance_overview(app: tauri::AppHandle) -> Result<m::Overview, 
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+pub async fn maintenance_backups(
+    offset: usize,
+    app: tauri::AppHandle,
+) -> Result<m::BackupPage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        m::backup_page(&super::data_directory(&app)?, offset)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 pub async fn maintenance_areas(
     root_id: String,
     app: tauri::AppHandle,

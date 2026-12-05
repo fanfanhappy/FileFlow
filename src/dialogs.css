@@ -113,6 +113,9 @@
 .rule-dialog .condition-node{background:#f8fafd;border-color:#e0e7f0;padding:10px;margin:0}
 .rule-dialog .condition-children{margin-top:10px}
 .rule-dialog .condition-child{margin-bottom:10px;padding-right:0}
+.size-value-control{display:flex;gap:6px;min-width:0}
+.size-value-control input{flex:1;min-width:0}
+.rule-dialog .size-value-control select{width:72px;flex:0 0 72px}
 .rule-dialog .condition-child>.condition-node{padding-inline:8px 0;border-width:0 0 0 1px;border-radius:0;background:transparent}
 .rule-dialog .condition-child>.condition-node>label:first-child{padding-right:24px}
 .rule-dialog .rule-editor-test{flex-shrink:0;border:1px solid #d9e3ed;border-radius:5px;background:#fff;padding:13px 16px;margin-top:14px}
@@ -139,3 +142,9 @@
  .workflow-dialog .profile-workspace{grid-template-columns:1fr}
  .workflow-dialog .profile-manager-list{max-height:130px}
 }
+
+/* Compact supporting information, never stretches the editor columns. */
+.template-preview{background:var(--surface-soft,#f4f7fb);border:1px solid var(--line,#dbe4ef);border-radius:6px;padding:12px;margin-top:14px;display:grid;gap:6px;min-width:0}
+.template-preview small{color:var(--muted,#708299);line-height:1.5}.template-preview p{margin:0;overflow-wrap:anywhere}.template-preview code{white-space:pre-wrap}
+.scan-timing{padding:6px 18px;background:#f5f8fc;font-size:12px;color:#58708b}.scan-timing span,.scan-timing small{display:block;margin-top:5px}
+.monitor-list-tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:12px 0}.monitor-list-tools>span{margin-left:auto}.duplicate-mode-bar{display:flex;flex-wrap:wrap;gap:18px;align-items:center}.duplicate-mode-bar>label{display:flex;align-items:center;gap:8px}
