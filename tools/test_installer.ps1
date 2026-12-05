@@ -10,7 +10,7 @@ $appId = 'HKCU:\Software\Classes\AppUserModelId\app.fileflow.desktop'
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'FileFlow.lnk'
 $programs = [Environment]::GetFolderPath('Programs')
 $startShortcuts = @((Join-Path $programs 'FileFlow.lnk'),(Join-Path $programs 'FileFlow\FileFlow.lnk'))
-foreach ($path in @($registry,$preferences,$appId,$desktopShortcut,(Join-Path $programs 'FileFlow'))) {
+foreach ($path in (@($registry,$preferences,$appId,$desktopShortcut,(Join-Path $programs 'FileFlow')) + $startShortcuts)) {
     if (Test-Path -LiteralPath $path) { throw "Existing user installation or shortcut must be preserved; automatic test stopped: $path" }
 }
 if (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name FileFlow -ErrorAction SilentlyContinue) { throw 'Existing FileFlow autostart must be preserved; automatic test stopped.' }
@@ -54,7 +54,7 @@ try {
     AssertTrue ((Get-ItemProperty -LiteralPath $registry).DisplayVersion -eq $version) 'Uninstall registration version mismatch.'
     AssertTrue ((Get-FileHash -LiteralPath (Join-Path $installPath 'FileFlow.Shell.dll')).Hash -eq (Get-FileHash -LiteralPath (Join-Path $projectPath 'native\fileflow-shell\target\release\fileflow_shell.dll')).Hash) 'Shell resource missing or stale.'
     AssertTrue (Test-Path -LiteralPath (Join-Path $installPath 'modern\FileFlow.identity.unsigned.msix')) 'Unsigned identity resource missing.'
-    foreach ($relative in @('docs\2.1.0-安装与首次使用.md','docs\images\first-use.png')) {
+    foreach ($relative in @('docs\2.1.1-目录刷新与升级说明.md','docs\目录变化与结果新鲜度审查.md','docs\2.1.0-安装与首次使用.md','docs\images\first-use.png')) {
         AssertTrue ((Get-FileHash -LiteralPath (Join-Path $installPath $relative)).Hash -eq (Get-FileHash -LiteralPath (Join-Path $projectPath $relative)).Hash) ('Installed guide or screenshot mismatch: ' + $relative)
     }
     $shell = New-Object -ComObject WScript.Shell

@@ -13,7 +13,7 @@
   <p>
     <a href="https://github.com/fanfanhappy/FileFlow/releases/latest"><strong>下载 Windows 正式版</strong></a>
     &nbsp;·&nbsp; <a href="#快速开始">快速开始</a>
-    &nbsp;·&nbsp; <a href="docs/2.1.0-安装与首次使用.md">安装与使用</a>
+    &nbsp;·&nbsp; <a href="docs/2.1.1-目录刷新与升级说明.md">安装与使用</a>
     &nbsp;·&nbsp; <a href="RELEASE_NOTES.md">更新记录</a>
     &nbsp;·&nbsp; <a href="https://github.com/fanfanhappy/FileFlow/issues">反馈问题</a>
   </p>
@@ -113,9 +113,9 @@ flowchart LR
 
 ### 1. 下载与安装
 
-> 2.1.0 收入四步首次配置引导及[全模块改进](docs/全模块优化与验收-20261205.md)。新用户从引导开始；已有用户升级保留原方案、授权和历史。
+> 2.1.1 修复规则试算和新预览沿用旧扫描的问题：生成时读取当前目录，翻页保持同次结果，并保留草稿。另收入首次启动选择和[全模块改进](docs/全模块优化与验收-20261205.md)。新用户首次进入可选择配置或稍后再说；已有用户升级保留原方案、授权和历史。
 
-从 [Releases](https://github.com/fanfanhappy/FileFlow/releases/latest) 下载 **`FileFlow-2.1.0-windows-x64-setup.exe`**，按中文向导完成安装，从开始菜单打开 FileFlow。首次启动按“选择用途 → 添加目录 → 基本偏好 → 核对完成”设置，支持跳过并在设置中重新打开。2.1.0 提供的是 `.exe` 安装程序，支持安装和卸载。
+从 [Releases](https://github.com/fanfanhappy/FileFlow/releases/latest) 下载 **`FileFlow-2.1.1-windows-x64-setup.exe`**，按中文向导完成安装，从开始菜单打开 FileFlow。首次启动加载就绪后选择“开始配置／稍后再说”，主动开始后进入“选择用途 → 添加目录 → 基本偏好 → 核对完成”，设置中可以重新打开。2.1.1 提供的是 `.exe` 安装程序，支持安装和卸载。
 
 | 项目 | 要求或说明 |
 | --- | --- |
@@ -126,10 +126,10 @@ flowchart LR
 | 数据位置 | 当前 Windows 用户的应用数据目录，可在设置中查看 |
 | 当前签名状态 | 主程序未作数字签名；现代 Win11 一级菜单仍待签名部署 |
 
-发布页同时提供 `FileFlow-2.1.0-SHA256SUMS.txt`。可用 PowerShell 计算安装包的 SHA-256，与清单中的对应项比较：
+发布页同时提供 `FileFlow-2.1.1-SHA256SUMS.txt`。可用 PowerShell 计算安装包的 SHA-256，与清单中的对应项比较：
 
 ```powershell
-Get-FileHash .\FileFlow-2.1.0-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\FileFlow-2.1.1-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 请从本仓库发布页获取程序。升级前从托盘明确退出旧版，再运行安装程序；配置与历史保存在独立用户数据目录，数据库结构仍为10。旧免安装目录中的程序及手动快捷方式不会自动消失，升级后请使用安装后的入口。
@@ -361,7 +361,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_local.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_installer.ps1
 ```
 
-产物为 `releases\FileFlow-2.1.0-windows-x64-setup.exe`，校验清单为 `FileFlow-2.1.0-SHA256SUMS.txt`。包含主程序、系统入口辅助文件和使用说明；现代菜单仍待签名，构建不会安装系统入口或修改证书信任。旧免安装ZIP构建流程仍可通过 `tools/build_release.ps1` 使用，2.1.0以安装程序为主要交付。
+产物为 `releases\FileFlow-2.1.1-windows-x64-setup.exe`，校验清单为 `FileFlow-2.1.1-SHA256SUMS.txt`。包含主程序、系统入口辅助文件和使用说明；现代菜单仍待签名，构建不会安装系统入口或修改证书信任。旧免安装ZIP构建流程仍可通过 `tools/build_release.ps1` 使用，2.1.1以安装程序为主要交付。
 
 ### 回归检查
 
@@ -373,12 +373,12 @@ npm run build
 npx playwright test --workers=1
 ```
 
-| 2.1.0 已记录的验证 | 结果 |
+| 2.1.1 已记录的验证 | 结果 |
 | --- | --- |
-| Rust 常规后台测试 | 119 项通过 |
+| Rust 常规后台测试 | 126 项通过 |
 | 独立菜单扩展测试 | 2 项通过 |
-| 界面回归 | 88 项通过，使用模拟接口 |
-| 原生桌面集成 | 2.1.0全模块通过，使用隔离数据与样本，包含首次使用、异常计数与恢复 |
+| 界面回归 | 90 项通过，使用模拟接口 |
+| 原生桌面集成 | 全模块、首次使用及目录变化专项通过，使用隔离数据与样本 |
 | 安装程序 | 中文／空格目录安装、重新安装、快捷方式、卸载与保留自建文件通过；运行中升级／卸载安全拦截通过 |
 | 静态检查与构建 | Clippy、优化窗口程序、NSIS构建、版本与内容校验通过 |
 
@@ -447,7 +447,7 @@ node tools/capture_readme.mjs --write-docs
 
 | 入口 | 内容 |
 | --- | --- |
-| [2.1.0安装与使用](docs/2.1.0-安装与首次使用.md) | 中文安装程序、升级、卸载、签名与运行环境 |
+| [2.1.1安装与使用](docs/2.1.1-目录刷新与升级说明.md) | 中文安装程序、升级、卸载、签名与运行环境 |
 | [正式版使用指南](docs/1.0.0-正式版使用说明.md) | 下载、首次使用、模块说明、安全范围与兼容 |
 | [更新记录](RELEASE_NOTES.md) | 正式版变更和开发阶段追溯 |
 | [验收记录](STATUS.md) | 已通过、受限和待验证能力 |
