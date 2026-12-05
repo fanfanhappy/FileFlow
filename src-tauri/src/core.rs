@@ -205,7 +205,14 @@ pub fn scan_selected(
     };
     let mut normalized = vec![];
     for path in paths {
-        let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                scan.skipped += 1;
+                continue;
+            }
+            Err(e) => return Err(e.to_string()),
+        };
         if special(&metadata) {
             scan.skipped += 1;
             continue;

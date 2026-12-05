@@ -818,13 +818,22 @@ pub fn regenerate_preview(c: &mut Connection, id: &str) -> Result<Page> {
         [&b.scan_id],
         |r| r.get(0),
     ))?;
-    let scan: Scan = decode(&payload)?;
+    let old: Scan = decode(&payload)?;
     let custom: Option<String> = sql(c.query_row(
         "SELECT (SELECT rules FROM preview_sources WHERE batch_id=?1)",
         [id],
         |r| r.get(0),
     ))?;
     let custom = custom.map(|s| decode::<Vec<Rule>>(&s)).transpose()?;
+    if custom
+        .as_ref()
+        .is_some_and(|rules| rules.iter().any(|r| r.id == "duplicate-isolation"))
+    {
+        return Err("重复文件隔离预览需重新检测内容并选择副本，不能直接重新生成".into());
+    }
+    let (scan, full) = crate::freshness::refresh(c, &old, &AtomicBool::new(false))?;
+    crate::freshness::complete(&scan)?;
+    crate::freshness::store(c, &scan, full)?;
     let result = create_custom_preview(c, &scan, &b.profile_id, custom)?;
     sql(c.execute(
         "UPDATE batches SET status='superseded' WHERE id=?1 AND status='preview'",
@@ -2186,12 +2195,16 @@ pub fn retry_preview(c: &mut Connection, id: &str, cancel: &AtomicBool) -> Resul
         [id],
         |r| r.get(0),
     ))?;
-    let page = create_custom_preview(
-        c,
-        &scan,
-        &b.profile_id,
-        custom.map(|p| decode::<Vec<Rule>>(&p)).transpose()?,
-    )?;
+    let custom = custom.map(|p| decode::<Vec<Rule>>(&p)).transpose()?;
+    if custom
+        .as_ref()
+        .is_some_and(|rules| rules.iter().any(|r| r.id == "duplicate-isolation"))
+    {
+        return Err("重复文件隔离重试需重新检测内容并选择副本".into());
+    }
+    crate::freshness::complete(&scan)?;
+    crate::freshness::store(c, &scan, false)?;
+    let page = create_custom_preview(c, &scan, &b.profile_id, custom)?;
     sql(c.execute(
         "UPDATE batches SET payload=json_set(payload,'$.retryOf',?1) WHERE id=?2",
         params![id, page.batch.id],

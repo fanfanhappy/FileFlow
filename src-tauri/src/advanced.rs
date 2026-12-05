@@ -29,7 +29,7 @@ pub fn created_period(time: Option<u64>, period: &str) -> bool {
         _ => false,
     }) && time <= crate::core::now()
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Explanation {
     pub condition: String,
     pub matched: bool,

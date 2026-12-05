@@ -16,16 +16,6 @@ pub(super) fn open_db(app: &tauri::AppHandle) -> Result<Connection, String> {
         .map_err(|e| e.to_string())?;
     Ok(c)
 }
-fn snapshot(c: &Connection, root_id: &str) -> Result<core::Scan, String> {
-    let payload: String = c
-        .query_row(
-            "SELECT payload FROM scans WHERE root_id=?1 ORDER BY timestamp DESC,rowid DESC LIMIT 1",
-            [root_id],
-            |r| r.get(0),
-        )
-        .map_err(|_| "请先完成目录扫描")?;
-    serde_json::from_str(&payload).map_err(|e| e.to_string())
-}
 #[tauri::command]
 pub fn preview_ready_ids(id: String, s: tauri::State<State>) -> Result<Vec<String>, String> {
     let c = s.db.lock().map_err(|e| e.to_string())?;
@@ -175,7 +165,15 @@ pub async fn preview_create(
 ) -> Result<organizer::Page, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut c = open_db(&app)?;
-        let scan = snapshot(&c, &root_id)?;
+        let s = app.state::<State>();
+        if s.busy.swap(true, Ordering::SeqCst) {
+            return Err("已有任务进行中，请稍后生成预览".into());
+        }
+        let _guard = BusyGuard(&s.busy);
+        s.cancel.store(false, Ordering::SeqCst);
+        let scan = fileflow::freshness::full_scan(&c, &root_id, &s.cancel)?;
+        fileflow::freshness::complete(&scan)?;
+        fileflow::freshness::store(&c, &scan, true)?;
         organizer::create_preview(&mut c, &scan, &profile_id)
     })
     .await
@@ -196,89 +194,41 @@ pub async fn preview_page(
     .await
     .map_err(|e| e.to_string())?
 }
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RuleTest {
-    pub matched: u64,
-    pub total: u64,
-    pub offset: u64,
-    pub rows: Vec<TestRow>,
-}
-#[derive(Serialize)]
-pub struct TestRow {
-    pub operation: organizer::Operation,
-    pub explanation: fileflow::advanced::Explanation,
-}
 #[tauri::command]
 pub async fn rule_test(
     root_id: String,
-    mut rule: core::Rule,
+    rule: core::Rule,
+    test_id: Option<String>,
     offset: Option<u64>,
     filter: Option<String>,
     app: tauri::AppHandle,
-) -> Result<RuleTest, String> {
+) -> Result<fileflow::rule_testing::Page, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let c = open_db(&app)?;
-        organizer::validate_rule_scope(&c, &rule)?;
-        let mut profile = organizer::profiles(&c)?
-            .into_iter()
-            .find(|p| p.id == rule.settings.profile_id)
-            .ok_or("方案不存在")?;
-        let scan = snapshot(&c, &root_id)?;
-        rule.enabled = true;
-        profile.enabled = true;
-        let ops = organizer::build_operations(&c, &scan, &profile, Some(vec![rule.clone()]))?;
-        let matched = ops
-            .iter()
-            .filter(|o| o.state != "unmatched")
-            .map(|o| o.chain_id.clone().unwrap_or(o.id.clone()))
-            .collect::<std::collections::HashSet<_>>()
-            .len() as u64;
-        let filter = filter.unwrap_or("all".into());
-        let offset = offset.unwrap_or(0);
-        let entries = scan
-            .entries
-            .iter()
-            .map(|e| (&e.path, e))
-            .collect::<std::collections::HashMap<_, _>>();
-        let filtered = ops
-            .into_iter()
-            .filter(|o| {
-                filter == "all"
-                    || (filter == "matched" && o.state != "unmatched")
-                    || (filter == "unmatched" && o.state == "unmatched")
-            })
-            .collect::<Vec<_>>();
-        let total = filtered.len() as u64;
-        let rows = filtered
-            .into_iter()
-            .skip(offset as usize)
-            .take(100)
-            .map(|mut op| {
-                if op.state == "unmatched" {
-                    op.reasons
-                        .push("条件不满足，或不在方案/规则的来源范围内".into());
-                }
-                let explanation = fileflow::advanced::explain(
-                    &rule.condition,
-                    entries[if op.original_source.is_empty() {
-                        &op.source
-                    } else {
-                        &op.original_source
-                    }],
-                );
-                TestRow {
-                    operation: op,
-                    explanation,
-                }
-            })
-            .collect();
-        Ok(RuleTest {
-            matched,
-            total,
-            offset,
-            rows,
-        })
+        let s = app.state::<State>();
+        let id = if let Some(id) = test_id {
+            id
+        } else {
+            if s.busy.swap(true, Ordering::SeqCst) {
+                return Err("已有任务进行中，请稍后再试算".into());
+            }
+            let _guard = BusyGuard(&s.busy);
+            s.cancel.store(false, Ordering::SeqCst);
+            let session = fileflow::rule_testing::start(&c, &root_id, &rule, &s.cancel)?;
+            s.rule_tests
+                .lock()
+                .map_err(|e| e.to_string())?
+                .insert(session)
+        };
+        let result = s.rule_tests.lock().map_err(|e| e.to_string())?.page(
+            &c,
+            &root_id,
+            &rule,
+            &id,
+            offset.unwrap_or(0),
+            filter.as_deref().unwrap_or("all"),
+        );
+        result
     })
     .await
     .map_err(|e| e.to_string())?
@@ -377,6 +327,11 @@ pub async fn preview_regenerate(
     app: tauri::AppHandle,
 ) -> Result<organizer::Page, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let s = app.state::<State>();
+        if s.busy.swap(true, Ordering::SeqCst) {
+            return Err("已有任务进行中，请稍后重新生成".into());
+        }
+        let _guard = BusyGuard(&s.busy);
         organizer::regenerate_preview(&mut open_db(&app)?, &id)
     })
     .await

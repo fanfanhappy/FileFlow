@@ -2,6 +2,31 @@ import {test,expect} from '@playwright/test';
 import {installSettingsFixture} from './settings-fixture';
 import {openPickerMetrics} from '../tools/select_geometry.mjs';
 test.beforeEach(async({page})=>{await installSettingsFixture(page);});
+test('rule testing refreshes explicitly but reuses one session for filters and pages without saving drafts',async({page})=>{
+ await page.addInitScript(()=>{
+  let revision=0;const calls:{cmd:string;args:any}[]=[];Object.assign(window,{freshnessCalls:calls});
+  Object.defineProperty(window,'isTauri',{value:true});Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
+   calls.push({cmd,args});
+   if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
+   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
+   if(cmd==='root_list')return[{id:'r',path:'D:\\sample',name:'sample'}];
+   if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];
+   if(['rules_list','queue_list','preview_list'].includes(cmd))return[];if(cmd==='scan_latest')return null;
+   if(cmd==='rule_test'){const id=args.testId||`test-${++revision}`;return{testId:id,scannedAt:Math.floor(Date.now()/1000),matched:120,total:120,offset:args.offset,rows:Array.from({length:args.offset?20:100},(_,i)=>({operation:{id:`o${args.offset+i}`,source:`${id}-${args.offset+i}.pdf`,target:'归档',targetRootName:'sample',state:'blocked',action:'copy',reasons:['目录只有只读权限'],matchedRules:[]},explanation:{condition:JSON.stringify(args.rule.condition),matched:true,actual:'PDF',children:[]}}))};}
+   throw Error(cmd);
+  }}});
+ });
+ await page.goto('/');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');await page.getByRole('button',{name:'规则管理'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
+ const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByLabel('规则名称',{exact:true}).fill('我的未保存草稿');
+ await editor.getByRole('button',{name:'试算当前扫描目录',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-1-0.pdf');
+ await editor.getByRole('button',{name:'下一页',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-1-100.pdf');
+ await editor.getByRole('combobox',{name:'测试结果筛选',exact:true}).selectOption('matched');await expect(editor.locator('.rule-test-report')).toContainText('test-1-0.pdf');
+ await editor.getByRole('button',{name:'试算当前扫描目录',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-2-0.pdf');
+ await expect(editor.getByLabel('规则名称',{exact:true})).toHaveValue('我的未保存草稿');
+ const calls=await page.evaluate(()=>(window as any).freshnessCalls);const requests=calls.filter((c:any)=>c.cmd==='rule_test');
+ expect(requests.map((c:any)=>c.args.testId)).toEqual([null,'test-1','test-1',null]);
+ expect(calls.some((c:any)=>['rule_save','plan_execute','scan_start'].includes(c.cmd))).toBe(false);
+});
 test('visual advanced condition and tester show unmatched reasons without executing',async({page})=>{
  await page.addInitScript(()=>{Object.defineProperty(window,'isTauri',{value:true});Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
    if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);

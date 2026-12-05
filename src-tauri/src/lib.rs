@@ -21,4 +21,6 @@ pub mod retention;
 
 pub mod run_query;
 
+pub mod freshness;
 pub mod onboarding;
+pub mod rule_testing;

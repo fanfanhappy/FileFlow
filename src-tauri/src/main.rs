@@ -36,6 +36,7 @@ struct State {
     pending_drops: Mutex<std::collections::HashMap<String, Vec<PathBuf>>>,
     pending_proposals: Mutex<std::collections::VecDeque<input::DropProposal>>,
     authorization_cache: Mutex<fileflow::authorization::InventoryCache>,
+    rule_tests: Mutex<fileflow::rule_testing::Sessions>,
     maintenance_imports:
         Mutex<std::collections::HashMap<String, maintenance_commands::PreparedRestore>>,
 }
@@ -219,7 +220,7 @@ fn scan_latest(root_id: String, s: tauri::State<State>) -> Result<Option<Scan>, 
     let c = s.db.lock().map_err(|e| e.to_string())?;
     let mut q = c
         .prepare(
-            "SELECT payload FROM scans WHERE root_id=?1 ORDER BY timestamp DESC,rowid DESC LIMIT 1",
+            "SELECT s.payload FROM scans s JOIN record_meta m ON m.kind='scans' AND m.id=s.id WHERE s.root_id=?1 AND m.purpose IN ('full','unknown') ORDER BY s.timestamp DESC,s.rowid DESC LIMIT 1",
         )
         .map_err(|e| e.to_string())?;
     let mut rows = q.query([root_id]).map_err(|e| e.to_string())?;
@@ -356,6 +357,7 @@ fn main() {
                 pending_drops: Mutex::new(std::collections::HashMap::new()),
                 pending_proposals: Mutex::new(std::collections::VecDeque::new()),
                 authorization_cache: Mutex::new(fileflow::authorization::InventoryCache::default()),
+                rule_tests: Mutex::new(fileflow::rule_testing::Sessions::default()),
             });
             lifecycle_commands::start(app.handle());
             desktop::start(app.handle());
@@ -635,6 +637,7 @@ mod tests {
             pending_drops: Mutex::new(std::collections::HashMap::new()),
             pending_proposals: Mutex::new(std::collections::VecDeque::new()),
             authorization_cache: Mutex::new(fileflow::authorization::InventoryCache::default()),
+            rule_tests: Mutex::new(fileflow::rule_testing::Sessions::default()),
         };
         assert!(root_path(&state, "untrusted-id").is_err());
         c.execute("DELETE FROM roots WHERE id='r'", []).unwrap();

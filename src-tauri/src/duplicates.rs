@@ -360,7 +360,9 @@ mod tests {
         assert!(isolation_preview(&mut c, &r, &["c.pdf".into()], "default").is_err());
         let p = isolation_preview(&mut c, &r, &["b.pdf".into()], "default").unwrap();
         assert_eq!(p.counts.get("ready"), Some(&1));
-        let p = organizer::regenerate_preview(&mut c, &p.batch.id).unwrap();
+        assert!(organizer::regenerate_preview(&mut c, &p.batch.id)
+            .err()
+            .is_some_and(|e| e.contains("重新检测内容")));
         assert!(p.rows[0].target.starts_with(".FileFlow_重复隔离"));
         assert_eq!(p.rows[0].source, "b.pdf");
         assert_eq!(

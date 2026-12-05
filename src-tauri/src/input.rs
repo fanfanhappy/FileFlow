@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 use tauri::{Emitter, Manager};
@@ -341,6 +341,11 @@ pub fn queue_dismiss(id: String, s: tauri::State<State>) -> Result<(), String> {
 #[tauri::command]
 pub async fn queue_preview(id: String, app: tauri::AppHandle) -> Result<organizer::Page, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let s = app.state::<State>();
+        if s.busy.swap(true, Ordering::SeqCst) {
+            return Err("已有任务进行中，请稍后生成预览".into());
+        }
+        let _guard = BusyGuard(&s.busy);
         let mut c = commands::open_db(&app)?;
         let (scan_id, profile_id): (String, String) = c
             .query_row(
@@ -354,7 +359,10 @@ pub async fn queue_preview(id: String, app: tauri::AppHandle) -> Result<organize
                 r.get(0)
             })
             .map_err(|_| "扫描记录已失效，请重新扫描")?;
-        let scan = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let old = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let (scan, full) = fileflow::freshness::refresh(&c, &old, &AtomicBool::new(false))?;
+        fileflow::freshness::complete(&scan)?;
+        fileflow::freshness::store(&c, &scan, full)?;
         let page = organizer::create_preview(&mut c, &scan, &profile_id)?;
         c.execute("UPDATE queue SET state='reviewed' WHERE id=?1", [id])
             .map_err(|e| e.to_string())?;
