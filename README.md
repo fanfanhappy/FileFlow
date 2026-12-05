@@ -108,6 +108,8 @@ flowchart LR
 
 ### 1. 下载与安装
 
+> GitHub 安装包对应已发布版本。`master` 分支另有[尚未发包的全模块改进](docs/全模块优化与验收-20261205.md)，可从源码构建体验；现有 v2.0.0 安装文件保持不变。
+
 从 [Releases](https://github.com/fanfanhappy/FileFlow/releases/latest) 下载 **`FileFlow-2.0.0-windows-x64-setup.exe`**，按中文向导完成安装，从开始菜单打开 FileFlow。2.0.0 提供的是 `.exe` 安装程序，支持安装和卸载。
 
 | 项目 | 要求或说明 |
