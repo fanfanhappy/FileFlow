@@ -13,6 +13,7 @@ test.beforeEach(async({page})=>{
    if(cmd==='root_list'){if(done&&(window as any).failSetupRefresh){(window as any).failSetupRefresh=false;throw Error('模拟保存后列表刷新失败');}return roots;}
    if(cmd==='select_directory'){const root={id:'r',path:'D:/测试资料/中文下载目录',name:'中文下载目录',access:'readOnly'};if(!roots.length)roots.push(root);return root;}
    if(cmd==='profiles_list')return profiles;if(cmd==='rules_list'||cmd==='queue_list'||cmd==='preview_list')return[];
+   if(cmd==='drop_pending')return(window as any).deferredInput?{id:'input',paths:['D:/投递/合同.pdf'],authorizationRoots:['D:/投递'],requiresAuthorization:true}:null;
    if(cmd==='scan_latest')return null;if(cmd==='scan_start')return{id:'s',rootId:'r',timestamp:Date.now()/1000,entries:[{path:'',parent:'',name:'中文下载目录',directory:true,size:0,files:0,categories:{},modified:null}],warnings:[],skipped:0,cancelled:false};
    if(cmd==='app_info')return{version:'2.1.0',buildTimestamp:String(Date.now()/1000),executable:'FileFlow.exe',dataDirectory:'test-only',upgradeMode:'保留数据'};
    if(cmd==='attention_summary')return{total:0,urgent:0,monitorAttention:0};if(cmd==='pending_summary')return{discovered:0,ready:0,expired:0};if(cmd==='retention_hold')return;
@@ -38,4 +39,9 @@ test('upgrades show a dismissible introduction and preserve the saved preference
 });
 test('a saved setup with failed refresh retries the result without creating another profile',async({page})=>{
  await page.goto('/');const dialog=page.getByRole('dialog',{name:'欢迎使用 FileFlow',exact:true});await dialog.locator('[data-purpose="office"]').click();for(let i=0;i<3;i++)await dialog.getByRole('button',{name:'下一步',exact:true}).click();await dialog.getByRole('checkbox').check();await page.evaluate(()=>(window as any).failSetupRefresh=true);await dialog.getByRole('button',{name:'保存并进入应用',exact:true}).click();await expect(dialog.getByRole('alert')).toContainText('刷新失败');await dialog.getByRole('button',{name:'保存并进入应用',exact:true}).click();await expect(dialog).not.toBeVisible();expect((await page.evaluate(()=>(window as any).setupCalls)).filter((c:any)=>c.cmd==='onboarding_configure')).toHaveLength(1);
+});
+
+
+test('first setup defers an incoming Explorer confirmation until the guide is dismissed',async({page})=>{
+ await page.goto('/');await page.evaluate(()=>(window as any).deferredInput=true);const wizard=page.getByRole('dialog',{name:'欢迎使用 FileFlow',exact:true});await expect(wizard).toBeVisible();await page.waitForTimeout(1100);await expect(page.getByRole('dialog',{name:'选择整理方案',exact:true})).not.toBeVisible();await wizard.getByRole('button',{name:'暂时跳过',exact:true}).click();await page.getByRole('dialog',{name:'暂时跳过设置？',exact:true}).getByRole('button',{name:'跳过并进入应用',exact:true}).click();await expect(page.getByRole('dialog',{name:'选择整理方案',exact:true})).toBeVisible();expect((await page.evaluate(()=>(window as any).setupCalls)).some((c:any)=>c.cmd==='drop_preview')).toBe(false);
 });
