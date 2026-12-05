@@ -1,0 +1,21 @@
+FileFlow 3.0.0 Windows x64 — MPL 2.0 / GPL 3.0 combination notice
+
+The Windows dependency graph contains these unmodified MPL-2.0 packages:
+cssparser-macros 0.7.1; cssparser 0.38.0; dtoa-short 0.3.5;
+option-ext 0.2.0; selectors 0.41.0.
+
+For their combination with the GPL-3.0-only FileFlow Larger Work, these
+Covered Software source files are additionally distributed under GPL-3.0-only
+under MPL 2.0 section 3.3. Their original MPL notices, copyright statements
+and MPL rights remain intact. This is not a replacement of the upstream MPL.
+
+The exact sources are available without charge in FileFlow.zip alongside
+FileFlow.exe at https://github.com/fanfanhappy/FileFlow/releases/tag/v3.0.0 .
+See the vendor directories and SOURCE-MANIFEST.json in that archive, the
+locked dependency inventory in licenses/inventory.json, and the full MPL/GPL
+texts shipped with this release. No source modifications were made to these
+packages. Other independent third-party components retain their own terms.
+
+This notice is specific to the named Windows release graph. It does not
+relicense unrelated dependencies for other platforms, Microsoft components,
+or the upstream projects as a whole.

@@ -11,10 +11,12 @@ test('canonical GPL, package declarations and every collected notice match recor
  assert.equal(JSON.parse(fs.readFileSync(path.join(root,'package.json'))).license,'GPL-3.0-only');
  for(const manifest of ['src-tauri/Cargo.toml','native/fileflow-shell/Cargo.toml'])assert.match(fs.readFileSync(path.join(root,manifest),'utf8'),/license = "GPL-3.0-only"/);
  const inventory=JSON.parse(fs.readFileSync(path.join(root,'licenses/inventory.json')));
+ for(const [file,expected] of Object.entries(inventory.locks)){const value=fs.readFileSync(path.join(root,file),'utf8');for(const text of [value.replace(/\r\n/g,'\n'),value.replace(/\r?\n/g,'\r\n')])assert.equal(createHash('sha256').update(text.replace(/\r\n/g,'\n')).digest('hex'),expected);}
  for(const p of inventory.packages){assert.ok(p.license);assert.ok(p.texts.length);for(const t of p.texts){assert.ok(t.file.startsWith('licenses/texts/'));assert.equal(createHash('sha256').update(fs.readFileSync(path.join(root,t.file))).digest('hex'),t.sha256);}}
  for(const f of ['NOTICE','PRIVACY.md','CONTRIBUTING.md','DCO.txt','SECURITY.md','ASSETS.md','TRADEMARKS.md'])assert.ok(fs.statSync(path.join(root,f)).size>200);
 });
 test('DCO checker accepts a real trailer, rejects prose-only text and checks every commit',()=>{
+ fs.mkdirSync(path.join(root,'work'),{recursive:true});
  const cwd=fs.mkdtempSync(path.join(root,'work/dco-fixture-'));
  const env={...process.env,GIT_AUTHOR_NAME:'DCO Test Fixture',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_NAME:'DCO Test Fixture',GIT_COMMITTER_EMAIL:'fixture@example.invalid'};
  const git=(args,input)=>{const r=spawnSync('git',args,{cwd,env,encoding:'utf8',input});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};

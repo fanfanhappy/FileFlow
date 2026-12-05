@@ -17,3 +17,5 @@ Official information: https://learn.microsoft.com/en-us/microsoft-edge/webview2/
 Binary distribution under GPL requires corresponding source and applicable installation/build materials, with a source delivery method meeting GPL section 6. A GitHub source link or license inventory is not by itself a completed source-compliance review. Include the exact release commit, lockfiles, build scripts and required dependency sources/terms, and verify a clean rebuild before publishing new GPL binary releases. Existing published tags and binaries are not replaced by this source change.
 
 Asset provenance and name-conflict findings: ASSETS.md and TRADEMARKS.md.
+
+For FileFlow 3.0.0 Windows, source is provided as FileFlow.zip alongside FileFlow.exe on the same release page. See docs/源码构建与分发.md and MPL-SECONDARY-LICENSE-NOTICE for the exact source delivery and MPL section 3.3 combination notice.

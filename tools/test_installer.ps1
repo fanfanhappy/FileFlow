@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $projectPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $version = (Get-Content -LiteralPath (Join-Path $projectPath 'package.json') -Raw | ConvertFrom-Json).version
-if (-not $Installer) { $Installer = Join-Path $projectPath "releases\FileFlow-$version-windows-x64-setup.exe" }
+if (-not $Installer) { $Installer = Join-Path $projectPath "releases\$version\FileFlow.exe" }
 $Installer = [IO.Path]::GetFullPath($Installer)
 $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FileFlow'
 $preferences = 'HKCU:\Software\fanfanhappy\FileFlow'
@@ -54,9 +54,15 @@ try {
     AssertTrue ((Get-ItemProperty -LiteralPath $registry).DisplayVersion -eq $version) 'Uninstall registration version mismatch.'
     AssertTrue ((Get-FileHash -LiteralPath (Join-Path $installPath 'FileFlow.Shell.dll')).Hash -eq (Get-FileHash -LiteralPath (Join-Path $projectPath 'native\fileflow-shell\target\release\fileflow_shell.dll')).Hash) 'Shell resource missing or stale.'
     AssertTrue (Test-Path -LiteralPath (Join-Path $installPath 'modern\FileFlow.identity.unsigned.msix')) 'Unsigned identity resource missing.'
-    foreach ($relative in @('docs\2.1.1-目录刷新与升级说明.md','docs\目录变化与结果新鲜度审查.md','docs\2.1.0-安装与首次使用.md','docs\images\first-use.png')) {
+    foreach ($relative in @('LICENSE','NOTICE','PRIVACY.md','THIRD_PARTY_NOTICES.md','docs\3.0.0-安装与升级说明.md','docs\源码构建与分发.md','docs\目标位置与权限闭环.md','docs\投递书签屏幕适配.md','docs\2.1.1-目录刷新与升级说明.md','docs\目录变化与结果新鲜度审查.md','docs\2.1.0-安装与首次使用.md','docs\images\first-use.png')) {
         AssertTrue ((Get-FileHash -LiteralPath (Join-Path $installPath $relative)).Hash -eq (Get-FileHash -LiteralPath (Join-Path $projectPath $relative)).Hash) ('Installed guide or screenshot mismatch: ' + $relative)
     }
+    $inventory = Get-Content -LiteralPath (Join-Path $projectPath 'licenses\inventory.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $licenseFiles = @($inventory.packages | ForEach-Object { $_.texts } | ForEach-Object { $_.file } | Select-Object -Unique)
+    foreach ($relative in $licenseFiles) {
+        AssertTrue ((Get-FileHash -LiteralPath (Join-Path $installPath $relative)).Hash -eq (Get-FileHash -LiteralPath (Join-Path $projectPath $relative)).Hash) ('Installed legal text mismatch: ' + $relative)
+    }
+    $checks.Add("GPL, privacy, source instructions and all $($licenseFiles.Count) distinct dependency license texts match installed resources")
     $shell = New-Object -ComObject WScript.Shell
     AssertTrue ((Test-Path -LiteralPath $desktopShortcut) -and $shell.CreateShortcut($desktopShortcut).TargetPath -eq $binary) 'Desktop shortcut target mismatch.'
     $startShortcut = $startShortcuts | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
