@@ -24,3 +24,4 @@ pub mod run_query;
 pub mod freshness;
 pub mod onboarding;
 pub mod rule_testing;
+pub mod target_location;

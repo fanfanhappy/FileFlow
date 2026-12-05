@@ -26,8 +26,10 @@ mod monitor_commands;
 mod sendto;
 mod settings_commands;
 mod shell_menu;
+mod target_commands;
 struct State {
     db: Mutex<Connection>,
+    target_picks: Mutex<fileflow::target_location::Picks>,
     cancel: AtomicBool,
     pause: AtomicBool,
     busy: AtomicBool,
@@ -349,6 +351,7 @@ fn main() {
             app.manage(State {
                 maintenance_imports: Mutex::new(std::collections::HashMap::new()),
                 db: Mutex::new(c),
+                target_picks: Mutex::new(fileflow::target_location::Picks::default()),
                 cancel: AtomicBool::new(false),
                 pause: AtomicBool::new(false),
                 busy: AtomicBool::new(false),
@@ -420,6 +423,11 @@ fn main() {
                     authorization_commands::authorization_change,
                     authorization_commands::authorization_probe,
                     authorization_commands::authorization_open,
+                    target_commands::target_pick,
+                    target_commands::target_discard,
+                    target_commands::target_authorize,
+                    target_commands::target_grant,
+                    commands::preview_rebuild,
                     select_directory,
                     root_remove,
                     scan_start,
@@ -629,6 +637,7 @@ mod tests {
         let state = State {
             maintenance_imports: Mutex::new(std::collections::HashMap::new()),
             db: Mutex::new(Connection::open(&path).unwrap()),
+            target_picks: Mutex::new(fileflow::target_location::Picks::default()),
             cancel: AtomicBool::new(false),
             pause: AtomicBool::new(false),
             busy: AtomicBool::new(false),

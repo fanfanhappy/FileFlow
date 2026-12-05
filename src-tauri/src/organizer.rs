@@ -63,6 +63,8 @@ pub struct Operation {
     pub source_identity: String,
     pub target_identity: String,
     pub rule: String,
+    #[serde(default)]
+    pub rule_id: String,
     pub matched_rules: Vec<String>,
     pub action: Action,
     pub size: u64,
@@ -455,6 +457,7 @@ pub(crate) fn build_leaf_operations(
             source_identity: source_guard.fingerprint.id.clone(),
             target_identity: source_guard.fingerprint.id.clone(),
             rule: String::new(),
+            rule_id: String::new(),
             matched_rules: matching.iter().map(|r| r.name.clone()).collect(),
             action: Action::Ignore,
             size: e.size,
@@ -477,6 +480,7 @@ pub(crate) fn build_leaf_operations(
                 continue;
             }
             op.rule = rule.name.clone();
+            op.rule_id = rule.id.clone();
             op.action = rule.settings.action.clone();
             let result = (|| -> Result<()> {
                 if op.action == Action::Ignore {
@@ -809,8 +813,16 @@ pub fn discard_preview(c: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 pub fn regenerate_preview(c: &mut Connection, id: &str) -> Result<Page> {
+    rebuild_preview(c, id, None)
+}
+pub fn rebuild_preview(c: &mut Connection, id: &str, token: Option<&str>) -> Result<Page> {
     let b = batch(c, id)?;
-    if b.status != "preview" {
+    if let Some(token) = token {
+        if token != b.token || !["preview", "discarded", "superseded"].contains(&b.status.as_str())
+        {
+            return Err("原任务已执行或确认凭据失效，请重新选择来源生成预览".into());
+        }
+    } else if b.status != "preview" {
         return Err("只能重新生成尚未执行的预览".into());
     }
     let payload: String = sql(c.query_row(

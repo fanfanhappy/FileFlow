@@ -18,10 +18,10 @@ test('rule testing refreshes explicitly but reuses one session for filters and p
  });
  await page.goto('/');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');await page.getByRole('button',{name:'规则管理'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByLabel('规则名称',{exact:true}).fill('我的未保存草稿');
- await editor.getByRole('button',{name:'试算当前扫描目录',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-1-0.pdf');
+ await editor.getByRole('button',{name:'试算所选目录',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-1-0.pdf');
  await editor.getByRole('button',{name:'下一页',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-1-100.pdf');
  await editor.getByRole('combobox',{name:'测试结果筛选',exact:true}).selectOption('matched');await expect(editor.locator('.rule-test-report')).toContainText('test-1-0.pdf');
- await editor.getByRole('button',{name:'试算当前扫描目录',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-2-0.pdf');
+ await editor.getByRole('button',{name:'试算所选目录',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-2-0.pdf');
  await expect(editor.getByLabel('规则名称',{exact:true})).toHaveValue('我的未保存草稿');
  const calls=await page.evaluate(()=>(window as any).freshnessCalls);const requests=calls.filter((c:any)=>c.cmd==='rule_test');
  expect(requests.map((c:any)=>c.args.testId)).toEqual([null,'test-1','test-1',null]);
@@ -36,7 +36,7 @@ test('visual advanced condition and tester show unmatched reasons without execut
  }}});});
  await page.goto('/');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');await page.getByRole('button',{name:'规则管理'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByRole('combobox',{name:'文件属性',exact:true}).selectOption('createdPeriod');await editor.getByRole('combobox',{name:'选项',exact:true}).selectOption('month');
- await editor.getByRole('button',{name:'试算当前扫描目录',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('invoice.pdf');await expect(editor.locator('.rule-test-report')).toContainText('不执行');await editor.getByText('查看条件判断',{exact:true}).click();await expect(editor.locator('.test-fail')).toContainText('不满足');
+ await editor.getByRole('button',{name:'试算所选目录',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('invoice.pdf');await expect(editor.locator('.rule-test-report')).toContainText('不执行');await editor.getByText('查看条件判断',{exact:true}).click();await expect(editor.locator('.test-fail')).toContainText('不满足');
  const filter=editor.getByRole('combobox',{name:'测试结果筛选',exact:true});await filter.click();expect((await openPickerMetrics(page)).rect.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);await page.keyboard.press('Escape');
  await filter.selectOption('unmatched');await expect(editor.locator('.rule-test-report')).toContainText('创建时间不在区间');
 });
@@ -58,7 +58,7 @@ test('long rule test results scroll inside the report while filters, paging and 
  });
  await page.goto('/');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');
  await page.getByRole('button',{name:'规则管理'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
- const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByRole('button',{name:'试算当前扫描目录',exact:true}).click();
+ const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByRole('button',{name:'试算所选目录',exact:true}).click();
  for(const [width,height] of [[1440,1000],[1000,650]]){
   await page.setViewportSize({width,height});const report=editor.locator('.rule-test-report'),table=report.locator('.record-table-wrap');
   await report.scrollIntoViewIfNeeded();await table.hover();await page.mouse.wheel(0,900);

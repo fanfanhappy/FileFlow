@@ -46,7 +46,7 @@ try{
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
  await editor.getByLabel('规则名称',{exact:true}).fill('未保存的中文草稿');
  await fs.writeFile(path.join(source,'新增文件.pdf'),'fresh disposable data');
- await editor.getByRole('button',{name:'试算当前扫描目录',exact:true}).click();
+ await editor.getByRole('button',{name:'试算所选目录',exact:true}).click();
  await until(async()=>await editor.locator('.rule-test-report').getByText('新增文件.pdf',{exact:true}).count());
  assert.equal(await editor.getByLabel('规则名称',{exact:true}).inputValue(),'未保存的中文草稿');
  assert.equal((await invoke('rules_list'))[0].name,'PDF 测试');
@@ -65,7 +65,32 @@ try{
  const latest=await invoke('scan_latest',{rootId:'test-root'});assert.equal(latest.id,next.batch.scanId); // duplicate scans must not replace the browser snapshot
  assert.equal(await fs.readFile(path.join(source,'a.pdf'),'utf8'),'disposable-original-content');
  assert.equal((await invoke('root_list')).find(r=>r.id==='test-root').access,'readOnly');
- const report={scratch,checks:['unsaved rule editor includes files added after scanning','testing does not save rule or change scan-browser snapshot','paging retains a stable test session and explicit retest refreshes','manual preview and regeneration include current files without changing old batches','duplicate detection starts fresh and does not replace the browser snapshot','all roots stay read-only; no execute or undo command was called'],completedAt:new Date().toISOString()};
+ // A target root needs authorization, not a prior scan; keep the source selector unchanged.
+ await editor.getByRole('combobox',{name:'目标授权目录',exact:true}).selectOption('unused-root');
+ await editor.getByRole('combobox',{name:'处理动作',exact:true}).selectOption('copy');
+ assert.match(await editor.locator('.target-access').innerText(),/目标只读/);
+ assert.equal(await editor.getByLabel('规则名称',{exact:true}).inputValue(),'未保存的中文草稿');
+ assert.equal(await invoke('scan_latest',{rootId:'unused-root'}),null);
+ await editor.getByRole('button',{name:'验证并保存',exact:true}).click();
+ await page.getByRole('button',{name:/^文件整理 /}).click();
+ assert.equal(await page.getByRole('combobox',{name:'扫描目录',exact:true}).inputValue(),'test-root');
+ await page.getByRole('button',{name:'生成预览',exact:true}).click();
+ await until(async()=>await page.getByRole('button',{name:'处理目标写入权限…',exact:true}).count());
+ await page.getByRole('button',{name:'处理目标写入权限…',exact:true}).first().click();
+ const grant=page.getByRole('dialog',{name:'授予目录写入权限',exact:true});
+ assert.equal(await grant.getByRole('button',{name:'确认授予写入',exact:true}).isEnabled(),false);
+ await grant.getByRole('checkbox').check();await grant.getByRole('button',{name:'确认授予写入',exact:true}).click();
+ await until(async()=>await grant.count()===0&&await page.getByRole('button',{name:'执行所选 3 项',exact:true}).count());
+ assert.equal((await invoke('root_list')).find(r=>r.id==='unused-root').access,'readWrite');
+ assert.equal((await invoke('root_list')).find(r=>r.id==='test-root').access,'readOnly');
+ assert.equal((await invoke('authorization_audit')).some(a=>a.action==='readWrite'||a.after==='readWrite'),true);
+ await page.getByRole('button',{name:'执行所选 3 项',exact:true}).click();
+ const confirmation=page.getByRole('dialog',{name:'确认执行整理',exact:true});assert.equal(await confirmation.getByRole('button',{name:'确认执行',exact:true}).isEnabled(),false);
+ await confirmation.getByRole('button',{name:'返回检查',exact:true}).click();
+ assert.equal(await fs.stat(path.join(unusedSource,'docs')).then(()=>true,()=>false),false);
+ assert.equal(await fs.readFile(path.join(unusedSource,'保留.txt'),'utf8'),'keep unused-root file');
+ await page.screenshot({path:path.join(scratch,'target-permission-preview.png')});
+ const report={scratch,checks:['unsaved rule editor includes files added after scanning','testing does not save rule or change scan-browser snapshot','paging retains a stable test session and explicit retest refreshes','manual preview and regeneration include current files without changing old batches','duplicate detection starts fresh and does not replace the browser snapshot','unscanned target selection preserves draft and original source','real readonly permission dialog rebuilds the original preview; a new execution confirmation stays unchecked','source stays read-only, only the explicitly confirmed target becomes writable; no execute or undo command was called'],completedAt:new Date().toISOString()};
  await fs.writeFile(path.join(project,'work/native-freshness-result.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
  await invoke('desktop_close',{exit:true,confirmed:true});await until(async()=>child.exitCode!==null);
 }finally{await browser?.close().catch(()=>{});child.kill();}

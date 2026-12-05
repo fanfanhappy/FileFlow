@@ -338,6 +338,23 @@ pub async fn preview_regenerate(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+pub async fn preview_rebuild(
+    id: String,
+    token: String,
+    app: tauri::AppHandle,
+) -> Result<organizer::Page, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = app.state::<State>();
+        if s.busy.swap(true, Ordering::SeqCst) {
+            return Err("已有任务进行中，请稍后重新生成".into());
+        }
+        let _guard = BusyGuard(&s.busy);
+        organizer::rebuild_preview(&mut open_db(&app)?, &id, Some(&token))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 pub fn preview_discard(id: String, s: tauri::State<State>) -> Result<(), String> {
     let c = s.db.lock().map_err(|e| e.to_string())?;
     organizer::discard_preview(&c, &id)
