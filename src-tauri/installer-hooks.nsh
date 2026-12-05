@@ -45,6 +45,6 @@ Var FileFlowGuardSession
 !macro NSIS_HOOK_PREFINISHPAGE
   !define MUI_FINISHPAGE_RUN_NOTCHECKED
   !define MUI_FINISHPAGE_TITLE "安装完成，准备开始"
-  !define MUI_FINISHPAGE_TEXT "FileFlow 已安装。$\r$\n$\r$\n点击“完成”退出安装程序。可以立即启动，也可以稍后从开始菜单打开。$\r$\n$\r$\n已有用户的方案、权限和历史保持原样。$\r$\n$\r$\n现在启动由你选择；不勾选也可稍后从开始菜单打开。"
+  !define MUI_FINISHPAGE_TEXT "FileFlow 已安装。$\r$\n$\r$\n点击“完成”退出安装程序。可以立即启动，也可以稍后从开始菜单打开。$\r$\n$\r$\n已有用户的方案、权限和历史保持原样。"
   !define MUI_FINISHPAGE_RUN_TEXT "启动 FileFlow"
 !macroend

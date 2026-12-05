@@ -4,7 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 type Result<T> = std::result::Result<T, String>;
 const KEY: &str = "onboarding.v1";
-const NEWS: &str = "2.1.0";
+const NEWS: &str = env!("CARGO_PKG_VERSION");
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Saved {
