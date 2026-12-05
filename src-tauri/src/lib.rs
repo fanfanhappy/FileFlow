@@ -20,3 +20,5 @@ pub mod history_query;
 pub mod retention;
 
 pub mod run_query;
+
+pub mod onboarding;

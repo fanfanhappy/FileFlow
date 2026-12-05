@@ -153,6 +153,12 @@ pub fn templates() -> Vec<Template> {
     ]
 }
 pub fn from_template(c: &mut Connection, id: &str) -> Result<String, String> {
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    let result = insert_template(&tx, id)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
+}
+pub(crate) fn insert_template(c: &Connection, id: &str) -> Result<String, String> {
     let template = templates()
         .into_iter()
         .find(|t| t.id == id)
@@ -211,8 +217,7 @@ pub fn from_template(c: &mut Connection, id: &str) -> Result<String, String> {
             "归档/{year}",
         )],
     };
-    let tx = c.transaction().map_err(|e| e.to_string())?;
-    organizer::save_profile(&tx, &profile)?;
+    organizer::save_profile(c, &profile)?;
     for (name, condition, folder) in specifications {
         let mut value = serde_json::json!({"id":uuid::Uuid::new_v4().to_string(),"name":name,"enabled":true,"priority":100,"condition":condition,"profileId":profile.id,"action":"move","targetFolder":folder,"renameTemplate":"{name}","conflict":"skip"});
         if id == "archive" {
@@ -224,7 +229,7 @@ pub fn from_template(c: &mut Connection, id: &str) -> Result<String, String> {
         }
         let rule: core::Rule = serde_json::from_value(value).map_err(|e| e.to_string())?;
         core::validate_rule(&rule)?;
-        tx.execute(
+        c.execute(
             "INSERT INTO rules VALUES(?1,?2)",
             params![
                 rule.id,
@@ -233,7 +238,6 @@ pub fn from_template(c: &mut Connection, id: &str) -> Result<String, String> {
         )
         .map_err(|e| e.to_string())?;
     }
-    tx.commit().map_err(|e| e.to_string())?;
     Ok(profile.id)
 }
 #[cfg(test)]

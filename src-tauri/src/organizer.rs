@@ -140,6 +140,7 @@ pub fn init(c: &Connection) -> Result<()> {
     crate::authorization::init(c)?;
     crate::settings::init(c)?;
     crate::retention::init(c)?;
+    crate::onboarding::init(c, schema)?;
     sql(c.execute_batch("PRAGMA user_version=10;"))?;
     let profile = Profile {
         id: "default".into(),

@@ -150,22 +150,26 @@ pub fn validate(s: &Settings) -> Result<()> {
     Ok(())
 }
 pub fn set(c: &mut Connection, values: Settings, expected: u64) -> Result<Snapshot> {
-    validate(&values)?;
     let tx = c
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    if get(&tx)?.revision != expected {
+    let result = set_in(&tx, values, expected)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
+}
+pub(crate) fn set_in(c: &Connection, values: Settings, expected: u64) -> Result<Snapshot> {
+    validate(&values)?;
+    if get(c)?.revision != expected {
         return Err("设置已被其他操作更新，请重新加载后再保存，当前草稿仍保留".into());
     }
-    if !organizer::profiles(&tx)?
+    if !organizer::profiles(c)?
         .iter()
         .any(|p| p.id == values.default_profile_id)
     {
         return Err("默认方案不存在，请重新选择".into());
     }
     let text = serde_json::to_string(&values).map_err(|e| e.to_string())?;
-    tx.execute("INSERT INTO settings VALUES('global.v1',?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,revision=excluded.revision",params![text,core::now(),expected+1]).map_err(|e|e.to_string())?;
-    tx.commit().map_err(|e| e.to_string())?;
+    c.execute("INSERT INTO settings VALUES('global.v1',?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,revision=excluded.revision",params![text,core::now(),expected+1]).map_err(|e|e.to_string())?;
     get(c)
 }
 /// Reset is a draft transformation, never a persistence or permission operation.

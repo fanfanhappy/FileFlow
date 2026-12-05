@@ -46,9 +46,15 @@
         "compression": "lzma",
         "installerHooks": "installer-hooks.nsh",
         "installerIcon": "icons/icon.ico",
-        "uninstallerIcon": "icons/icon.ico"
+        "uninstallerIcon": "icons/icon.ico",
+        "headerImage": "installer-assets/header.bmp",
+        "sidebarImage": "installer-assets/sidebar.bmp",
+        "customLanguageFiles": {
+          "SimpChinese": "installer-zh.nsh"
+        }
       },
       "allowDowngrades": false
-    }
+    },
+    "copyright": "FileFlow · 本地处理 · 明确授权"
   }
 }
