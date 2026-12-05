@@ -7,7 +7,7 @@ Var FileFlowGuardSession
 !define MUI_BGCOLOR "FFFFFF"
 !define MUI_INSTFILESPAGE_COLORS "5F7890 F6F8FB"
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装 FileFlow"
-!define MUI_WELCOMEPAGE_TEXT "让文件各归其位。$\r$\n$\r$\n本向导将为当前用户安装 FileFlow，并设置程序位置和快捷方式。$\r$\n$\r$\n首次打开后，可通过四步配置向导选择用途、添加只读目录并开始扫描。$\r$\n$\r$\n文件操作留在本机。安装不会整理文件、授予目录写入权限或开启自动监控。$\r$\n$\r$\n继续前请先从托盘退出旧版 FileFlow。"
+!define MUI_WELCOMEPAGE_TEXT "让文件各归其位。$\r$\n$\r$\n本向导将为当前用户安装 FileFlow，并设置程序位置和快捷方式。$\r$\n$\r$\n开始菜单与桌面入口统一使用 FileFlow 名称。$\r$\n$\r$\n文件操作留在本机。安装不会整理文件、授予目录写入权限或开启自动监控。$\r$\n$\r$\n继续前请先从托盘退出旧版 FileFlow。"
 !define MUI_DIRECTORYPAGE_TEXT_TOP "选择程序的安装位置。规则、历史和恢复凭据保存在独立的用户数据目录，升级将保留这些数据。"
 
 !macro FileFlowRequireClosed
@@ -45,6 +45,6 @@ Var FileFlowGuardSession
 !macro NSIS_HOOK_PREFINISHPAGE
   !define MUI_FINISHPAGE_RUN_NOTCHECKED
   !define MUI_FINISHPAGE_TITLE "安装完成，准备开始"
-  !define MUI_FINISHPAGE_TEXT "FileFlow 已安装。$\r$\n$\r$\n首次打开时，按照引导选择一个目录，即可先扫描、再预览整理变化。$\r$\n$\r$\n已有用户的方案、权限和历史保持原样。$\r$\n$\r$\n现在启动由你选择；不勾选也可稍后从开始菜单打开。"
-  !define MUI_FINISHPAGE_RUN_TEXT "启动 FileFlow，开始设置"
+  !define MUI_FINISHPAGE_TEXT "FileFlow 已安装。$\r$\n$\r$\n点击“完成”退出安装程序。可以立即启动，也可以稍后从开始菜单打开。$\r$\n$\r$\n已有用户的方案、权限和历史保持原样。$\r$\n$\r$\n现在启动由你选择；不勾选也可稍后从开始菜单打开。"
+  !define MUI_FINISHPAGE_RUN_TEXT "启动 FileFlow"
 !macroend

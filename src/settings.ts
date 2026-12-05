@@ -28,6 +28,6 @@ export const settingsCatalog=[
  {key:'sendto',group:'integration',title:'Windows 发送到',aliases:'SendTo 多选 发送到 快捷方式'},
  {key:'modernMenu',group:'integration',title:'Windows 11 现代菜单',aliases:'一级菜单 现代 右键 签名 身份包'},
  {key:'integration',group:'integration',title:'资源管理器右键菜单与命令行',aliases:'右键 shell SendTo CLI 菜单'},
- {key:'about',group:'about',title:'版本与软件信息',aliases:'关于 更新 版本 exe 数据目录 隐私 许可'}
+ {key:'about',group:'about',title:'版本与软件信息',aliases:'关于 更新 版本 exe 数据目录 隐私 许可 首次 使用 引导 入门 配置 向导 教程'}
 ];
 export function normalizedSettings(values:SettingsValues):SettingsValues{return {...values,monitorExcluded:values.monitorExcluded.map(s=>s.trim()).filter(Boolean)};}

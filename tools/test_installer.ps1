@@ -20,7 +20,11 @@ if (-not $installPath.StartsWith(([IO.Path]::GetFullPath((Join-Path $projectPath
 New-Item -ItemType Directory -Path $scratch | Out-Null
 function RunInstaller {
     $process = Start-Process -FilePath $Installer -ArgumentList @('/S',"/D=$installPath") -WindowStyle Hidden -PassThru -Wait
-    return $process.ExitCode
+    $process.WaitForExit()
+    $exitCode = $process.ExitCode
+    [ordered]@{time=[DateTime]::UtcNow.ToString('o');processId=$process.Id;exitCode=$exitCode;hasExited=$process.HasExited;binaryExists=(Test-Path -LiteralPath (Join-Path $installPath 'fileflow.exe'))} | ConvertTo-Json -Compress | Add-Content -LiteralPath (Join-Path $scratch 'installer-exits.jsonl') -Encoding UTF8
+    if ($null -eq $exitCode) { throw 'Installer exit status was not available; inspect installer-exits.jsonl.' }
+    return $exitCode
 }
 function AssertTrue($Value,[string]$Message) { if (-not $Value) { throw $Message } }
 function ExpectedInstalledHash([string]$Path) {
@@ -57,6 +61,7 @@ try {
     AssertTrue ((Test-Path -LiteralPath $desktopShortcut) -and $shell.CreateShortcut($desktopShortcut).TargetPath -eq $binary) 'Desktop shortcut target mismatch.'
     $startShortcut = $startShortcuts | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     AssertTrue ($startShortcut -and $shell.CreateShortcut($startShortcut).TargetPath -eq $binary) 'Start menu shortcut target mismatch.'
+    AssertTrue ($startShortcut -eq (Join-Path $programs 'FileFlow.lnk')) 'Start menu entry must be the fixed FileFlow name in Programs.'
     $checks.Add('Chinese/space install path, exact executable hash/version, helper resources, uninstall registration, desktop/start menu shortcuts')
     $sentinel = Join-Path $installPath '用户保留.txt'
     [IO.File]::WriteAllText($sentinel,'keep-user-created-file')

@@ -42,7 +42,7 @@
           "SimpChinese"
         ],
         "displayLanguageSelector": false,
-        "startMenuFolder": "FileFlow",
+        "startMenuFolder": null,
         "compression": "lzma",
         "installerHooks": "installer-hooks.nsh",
         "installerIcon": "icons/icon.ico",
