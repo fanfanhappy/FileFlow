@@ -13,6 +13,7 @@ async function launch(port){const child=spawn(path.join(project,'src-tauri/targe
 let running;
 try{
  running=await launch(19246);let {page,invoke}=running;
+ const info=await invoke('app_info');assert.equal(info.version,JSON.parse(await fs.readFile(path.join(project,'package.json'),'utf8')).version);
  await until(async()=>await page.getByRole('dialog',{name:'欢迎使用 FileFlow',exact:true}).count());let wizard=page.getByRole('dialog',{name:'欢迎使用 FileFlow',exact:true});assert.equal((await invoke('onboarding_status')).needsSetup,true);
  await invoke('plugin:window|close',{label:'main'});await until(async()=>await page.getByRole('dialog',{name:'暂时跳过设置？',exact:true}).count());await page.getByRole('dialog',{name:'暂时跳过设置？',exact:true}).getByRole('button',{name:'继续设置',exact:true}).click();assert.equal((await invoke('onboarding_status')).needsSetup,true);
 

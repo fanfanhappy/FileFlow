@@ -43,11 +43,16 @@ try {
     AssertTrue ((RunInstaller) -eq 0) 'Initial installation failed.'
     $binary = Join-Path $installPath 'fileflow.exe'
     $release = Join-Path $projectPath 'src-tauri\target\release\fileflow.exe'
+    $pristine = Join-Path $scratch 'installed-pristine.exe'
+    Copy-Item -LiteralPath $binary -Destination $pristine
     AssertTrue ((Get-FileHash -LiteralPath $binary).Hash -eq (ExpectedInstalledHash $release)) 'Installed executable differs beyond the documented NSIS bundle marker.'
     AssertTrue ((Get-Item -LiteralPath $binary).VersionInfo.ProductVersion -like "$version*") 'Installed executable version mismatch.'
     AssertTrue ((Get-ItemProperty -LiteralPath $registry).DisplayVersion -eq $version) 'Uninstall registration version mismatch.'
     AssertTrue ((Get-FileHash -LiteralPath (Join-Path $installPath 'FileFlow.Shell.dll')).Hash -eq (Get-FileHash -LiteralPath (Join-Path $projectPath 'native\fileflow-shell\target\release\fileflow_shell.dll')).Hash) 'Shell resource missing or stale.'
     AssertTrue (Test-Path -LiteralPath (Join-Path $installPath 'modern\FileFlow.identity.unsigned.msix')) 'Unsigned identity resource missing.'
+    foreach ($relative in @('docs\2.1.0-安装与首次使用.md','docs\images\first-use.png')) {
+        AssertTrue ((Get-FileHash -LiteralPath (Join-Path $installPath $relative)).Hash -eq (Get-FileHash -LiteralPath (Join-Path $projectPath $relative)).Hash) ('Installed guide or screenshot mismatch: ' + $relative)
+    }
     $shell = New-Object -ComObject WScript.Shell
     AssertTrue ((Test-Path -LiteralPath $desktopShortcut) -and $shell.CreateShortcut($desktopShortcut).TargetPath -eq $binary) 'Desktop shortcut target mismatch.'
     $startShortcut = $startShortcuts | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
@@ -74,14 +79,17 @@ try {
     $checks.Add('Running upgrade/uninstall reject safely without terminating the private test process')
     Stop-Process -Id $stubProcess.Id -ErrorAction Stop
     $stubProcess.WaitForExit();$stubProcess=$null
-    Copy-Item -LiteralPath $release -Destination $binary -Force
+    # Restore the actual installed NSS binary, not the build's UNK variant.
+    Copy-Item -LiteralPath $pristine -Destination $binary -Force
     AssertTrue ((RunInstaller) -eq 0) 'Closed-app reinstall failed.'
-    AssertTrue ((Get-FileHash -LiteralPath $binary).Hash -eq (ExpectedInstalledHash $release)) 'Reinstalled executable hash mismatch.'
+    $actualHash = (Get-FileHash -LiteralPath $binary).Hash
+    $expectedHash = ExpectedInstalledHash $release
+    if ($actualHash -ne $expectedHash) { Copy-Item -LiteralPath $binary -Destination (Join-Path $scratch 'reinstall-mismatch.exe'); throw "Reinstalled executable hash mismatch. Actual=$actualHash Expected=$expectedHash" }
     AssertTrue ([IO.File]::ReadAllText($sentinel) -eq 'keep-user-created-file') 'Reinstall changed an unowned file.'
     $checks.Add('Closed-app reinstall preserves unrelated files')
     Copy-Item -LiteralPath (Join-Path $installPath 'uninstall.exe') -Destination $uninstaller -Force
     $removed = Start-Process -FilePath $uninstaller -ArgumentList @('/S',"_?=$installPath") -WindowStyle Hidden -PassThru -Wait
-    AssertTrue ($removed.ExitCode -eq 0) 'Uninstall failed.'
+    AssertTrue ($removed.ExitCode -eq 0) ('Uninstall failed, exit code: ' + $removed.ExitCode)
     AssertTrue (-not (Test-Path -LiteralPath $binary)) 'Uninstall left executable.'
     AssertTrue (-not (Test-Path -LiteralPath $registry)) 'Uninstall left registration.'
     AssertTrue ([IO.File]::ReadAllText($sentinel) -eq 'keep-user-created-file') 'Uninstall changed an unowned file.'
