@@ -103,9 +103,19 @@ try {
   await call(page,'dropzone_configure',{bookmarks:configs.map((b,i)=>i===0?{...b,edge}:b)});
   const p=surfaces.get('1');await call(p,'dropzone_expand',{expanded:true});const expanded=(await status()).bookmarks[0];assert.equal(Math.round(expanded.bounds.width/expanded.bounds.scale),196);assert.equal(Math.round(expanded.bounds.height/expanded.bounds.scale),112);
   await until(async()=>await p.locator('.bookmark-detail').count());
-  await p.screenshot({path:path.join(project,'work','bookmarks','native-'+edge+'-expanded.png')});
+  await p.screenshot({path:path.join(project,'work','bookmarks','native-'+edge+'-expanded.png'),animations:'disabled'});
   await call(p,'dropzone_expand',{expanded:false});const compact=(await status()).bookmarks[0];assert.equal(Math.round(compact.bounds.width/compact.bounds.scale),edge==='top'?84:34);assert.equal(Math.round(compact.bounds.height/compact.bounds.scale),edge==='top'?34:84);
  }
+ const compactConfigs=configs.map((b,i)=>i===0?{...b,size:'compact',monitor:'未连接的测试显示器'}:b);
+ await call(page,'dropzone_configure',{bookmarks:compactConfigs});
+ let compactState=(await status()).bookmarks[0];assert.equal(compactState.size,'compact');assert.equal(compactState.monitor,'未连接的测试显示器');assert.notEqual(compactState.actualMonitor,compactState.monitor);assert.match(compactState.layoutNote,/暂用主屏/);assert.equal(Math.round(compactState.bounds.width/compactState.bounds.scale),30);assert.equal(Math.round(compactState.bounds.height/compactState.bounds.scale),72);
+ await until(async()=>await surfaces.get('1').locator('.size-compact').count());
+ await call(surfaces.get('1'),'dropzone_expand',{expanded:true});compactState=(await status()).bookmarks[0];assert.equal(Math.round(compactState.bounds.width/compactState.bounds.scale),184);assert.equal(Math.round(compactState.bounds.height/compactState.bounds.scale),104);
+ await surfaces.get('1').screenshot({path:path.join(project,'work/bookmarks/native-compact-expanded.png'),animations:'disabled'});
+ await call(surfaces.get('2'),'dropzone_expand',{expanded:true});assert.equal((await status()).bookmarks[0].expanded,false);assert.equal((await status()).bookmarks[1].expanded,true);
+ await call(surfaces.get('2'),'dropzone_expand',{expanded:false});
+ const compactHit=spawnSync('python',[path.join(project,'tools/native_bookmark_hit_probe.py'),'--pid',String(child.pid),'--exe',binary,'--test-data-dir',data],{encoding:'utf8',windowsHide:true});assert.equal(compactHit.status,0,compactHit.stderr);
+ console.log('PASS compact native dimensions, actual shrink hit area, single expanded panel and unavailable-monitor fallback without rewriting preferences');
  await call(page,'dropzone_configure',{bookmarks:configs});
  for(const id of ['1','2']){
   floating=surfaces.get(id);await call(floating,'dropzone_submit',{paths:[path.join(source,names[0])]});
@@ -132,11 +142,12 @@ try {
   await until(async()=>{const s=await status();return s.requestId!==manualBaseline&&s.bookmarks[0].state==='ready';});
   console.log('PASS real Explorer OLE drop produced a preview');
  }
+ configs[0].size='compact';
  await call(page,'dropzone_configure',{bookmarks:configs});
  await exit();await delay(500);await attach();
- const restored=await status();assert.equal(restored.bookmarks[1].state,'ready');assert.equal(restored.bookmarks[1].unread,false);assert.equal(restored.bookmarks.length,4);assert.deepEqual(restored.bookmarks.map(b=>[b.profileId,b.edge,b.color,b.shortName]),configs.map(b=>[b.profileId,b.edge,b.color,b.shortName]));
+ const restored=await until(async()=>{const next=await status();return next.bookmarks.every(b=>b.bounds?.visible)?next:null;});assert.equal(restored.bookmarks[1].state,'ready');assert.equal(restored.bookmarks[1].unread,false);assert.equal(restored.bookmarks.length,4);assert.equal(restored.bookmarks[0].size,'compact');assert.equal(Math.round(restored.bookmarks[0].bounds.width/restored.bookmarks[0].bounds.scale),restored.bookmarks[0].expanded?184:30);assert.deepEqual(restored.bookmarks.map(b=>[b.profileId,b.edge,b.color,b.shortName]),configs.map(b=>[b.profileId,b.edge,b.color,b.shortName]));
  for(const [file,hash] of originals)assert.equal(digest(await fs.readFile(file)),hash);
  await exit();
- const result={version:JSON.parse(await fs.readFile(path.join(project,'package.json'),'utf8')).version,scratch,checks:['four native independent bookmarks','84/34 and 196/112 native bounds','non-overlapping same-edge order','duplicate and oversized configs rejected','secondary IPC restriction','three docking edges','profile-specific preview routing and unread acknowledgment','disabled binding blocks submission','four configs survive restart','all owned fixture hashes unchanged'],explorerDrag:process.argv.includes('--wait-for-ui')?'passed':'not requested',completedAt:new Date().toISOString()};
+ const result={version:JSON.parse(await fs.readFile(path.join(project,'package.json'),'utf8')).version,scratch,checks:['four native independent bookmarks','standard and compact native bounds, shrink hit area and persistent size', 'missing-display fallback and single active panel','non-overlapping same-edge order','duplicate and oversized configs rejected','secondary IPC restriction','three docking edges','profile-specific preview routing and unread acknowledgment','disabled binding blocks submission','four configs survive restart','all owned fixture hashes unchanged'],explorerDrag:process.argv.includes('--wait-for-ui')?'passed':'not requested',completedAt:new Date().toISOString()};
  await fs.writeFile(path.join(project,'work','native-bookmark-result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result,null,2));
 }finally{if(browser&&verified)await browser.close().catch(()=>{});if(child&&child.exitCode===null)child.kill();}

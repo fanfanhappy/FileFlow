@@ -77,6 +77,32 @@ test('top bookmark and unavailable schemes retain meaning without a silent fallb
  await page.getByRole('button',{name:'管理不可用方案',exact:true}).click();expect(await page.evaluate(()=>(window as any).entryCalls.some((c:any)=>c.cmd==='desktop_action'&&c.args.action==='bookmarks'))).toBe(true);
 });
 
+test('bookmark size is saved independently and runtime adaptation does not overwrite preferences',async({page})=>{
+ await mount(page);await page.getByRole('button',{name:'配置书签 1',exact:true}).click();
+ const size=page.getByRole('combobox',{name:'书签尺寸',exact:true});await expect(size).toHaveValue('standard');await size.selectOption('compact');
+ await expect(page.getByText('跟随系统显示缩放；空间不足时自动紧凑或分列，保留你的尺寸偏好。',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'保存书签',exact:true}).click();
+ await expect(page.locator('.bookmark-config-form')).toHaveCount(0);
+ expect(await page.evaluate(()=>(window as any).entryState.dropzone_status.bookmarks[0].size)).toBe('compact');
+ await page.evaluate(()=>{const w=window as any;Object.assign(w.entryState.dropzone_status.bookmarks[0],{size:'standard',effectiveSize:'compact',layoutNote:'空间不足，自动紧凑排列',actualMonitor:'DISPLAY1'});w.emitEntry('fileflow:dropzone-changed',null);});
+ await expect(page.getByText('空间不足，自动紧凑排列',{exact:true})).toBeVisible();await page.getByRole('button',{name:'配置书签 1',exact:true}).click();await expect(size).toHaveValue('standard');
+ await page.getByRole('button',{name:'保存书签',exact:true}).click();
+ const saved=await page.evaluate(()=>(window as any).entryCalls.filter((c:any)=>c.cmd==='dropzone_configure').at(-1).args.bookmarks[0]);expect(saved.size).toBe('standard');expect(saved).not.toHaveProperty('effectiveSize');expect(saved).not.toHaveProperty('actualMonitor');
+});
+
+test('compact bookmark and its menu fit their native target dimensions on each edge',async({page})=>{
+ await page.setViewportSize({width:30,height:72});await mount(page,true);
+ for(const edge of ['right','left','top']){
+  await page.evaluate(edge=>{const w=window as any;Object.assign(w.entryState.dropzone_status.bookmarks[0],{size:'compact',effectiveSize:'compact',edge,expanded:false});w.emitEntry('fileflow:dropzone-changed',null);},edge);
+  await page.setViewportSize(edge==='top'?{width:72,height:30}:{width:30,height:72});await expect(page.locator('.bookmark-surface')).toHaveClass(/size-compact/);
+  expect(await page.locator('.bookmark-surface').evaluate(el=>el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight)).toBe(true);
+  await page.setViewportSize({width:184,height:104});await page.evaluate(()=>{const w=window as any;w.entryState.dropzone_status.bookmarks[0].expanded=true;w.emitEntry('fileflow:dropzone-changed',null);});
+  await expect(page.locator('.bookmark-detail')).toBeVisible();expect(await page.locator('.bookmark-content').evaluate(el=>el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight)).toBe(true);
+  await page.locator('.bookmark-trigger').focus();await page.keyboard.press('Shift+F10');await expect(page.getByRole('menu',{name:'书签操作'})).toBeVisible();expect(await page.getByRole('menu').evaluate(el=>el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight)).toBe(true);await page.keyboard.press('Escape');
+ }
+ await page.screenshot({path:'work/bookmarks/compact-top-adaptive.png'});
+});
+
 test('known floating input automatically previews the selected profile and never executes',async({page})=>{
  await mount(page);await page.evaluate(()=>(window as any).setProposal(true));await page.locator('.operation-explanation>summary').click();await expect(page.getByText('文档归档',{exact:true})).toBeVisible();const calls=await page.evaluate(()=>(window as any).entryCalls);expect(calls.filter((c:any)=>c.cmd==='drop_preview')).toHaveLength(1);expect(calls.find((c:any)=>c.cmd==='drop_preview').args.profileId).toBe('office');expect(calls.some((c:any)=>c.cmd==='plan_execute')).toBe(false);
 });

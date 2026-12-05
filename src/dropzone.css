@@ -9,3 +9,5 @@ html[data-surface=dropzone]{background:transparent!important;font-size:12px}html
 .edge-top.is-expanded .bookmark-trigger{height:27px;min-height:27px}.edge-top .bookmark-content{padding:6px 12px!important;gap:5px}.edge-top .bookmark-menu{flex-direction:row;flex-wrap:wrap;justify-content:flex-start}.edge-top .bookmark-menu button{font-size:10px;padding:6px}
 @keyframes bookmark-reveal{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:translateY(0)}}@media(prefers-reduced-motion:reduce){.bookmark-detail{animation:none}}
 .bookmark-surface.needs-attention .bookmark-dot{background:#a66a24}.bookmark-surface.needs-attention .bookmark-prompt{color:#956526}
+
+.bookmark-surface.size-compact .bookmark-trigger{width:26px;min-width:26px;gap:5px;font-size:10px}.bookmark-surface.size-compact.edge-top .bookmark-trigger{width:100%;height:26px;min-height:26px}.bookmark-surface.size-compact .bookmark-content{padding:9px 8px!important;gap:6px}.bookmark-surface.size-compact .bookmark-trigger>span{letter-spacing:2px}

@@ -1,8 +1,18 @@
 //! Docked preview bookmarks. Filesystem work remains in the existing authorized input pipeline.
-use super::{commands, desktop, input};
+use super::{
+    bookmark_layout::{self, Placement, Screen},
+    commands, desktop, input,
+};
 use fileflow::{core, organizer, settings};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, path::PathBuf, sync::Mutex};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+};
 use tauri::{Emitter, Manager};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -11,6 +21,8 @@ pub struct Bookmark {
     pub id: String,
     #[serde(default)]
     pub short_name: String,
+    #[serde(default = "standard_size")]
+    pub size: String,
     #[serde(default)]
     pub monitor: Option<String>,
     pub profile_id: Option<String>,
@@ -59,6 +71,9 @@ pub struct BookmarkStatus {
     unread: bool,
     attention_count: usize,
     bounds: Option<Bounds>,
+    effective_size: String,
+    layout_note: String,
+    actual_monitor: Option<String>,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,6 +101,8 @@ pub struct Status {
 }
 pub struct Dropzone {
     changes: Mutex<()>,
+    layout: Mutex<HashMap<String, Placement>>,
+    reflow_requested: AtomicBool,
     result_save: Mutex<()>,
     last: Mutex<HashMap<String, Feedback>>,
     expanded: Mutex<HashMap<String, bool>>,
@@ -113,11 +130,15 @@ fn id_for(label: &str) -> Result<String, String> {
         label.trim_start_matches("dropzone-").into()
     })
 }
+fn standard_size() -> String {
+    "standard".into()
+}
 fn first(profile_id: Option<String>) -> Bookmark {
     Bookmark {
         id: "1".into(),
         profile_id,
         short_name: String::new(),
+        size: standard_size(),
         monitor: None,
         edge: "right".into(),
         color: "blue".into(),
@@ -147,9 +168,10 @@ fn validate(items: &[Bookmark]) -> Result<(), String> {
             || !seen.insert(&b.id)
             || !matches!(b.edge.as_str(), "left" | "right" | "top")
             || !matches!(b.color.as_str(), "blue" | "mint" | "amber" | "violet")
+            || !matches!(b.size.as_str(), "standard" | "compact")
             || !(8..=92).contains(&b.position)
         {
-            return Err("书签编号、停靠边、颜色或位置无效".into());
+            return Err("书签编号、尺寸、停靠边、颜色或位置无效".into());
         }
     }
     Ok(())
@@ -177,13 +199,59 @@ fn preferences(c: &rusqlite::Connection) -> Result<Preferences, String> {
     if p.bookmarks.is_empty() {
         p.bookmarks.push(first(p.profile_id.clone()));
     }
+    let sizes: Option<String> = c
+        .query_row(
+            "SELECT value FROM settings WHERE key='entry.bookmark-sizes'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if let Some(text) = sizes {
+        if text.len() > 4096 {
+            return Err("书签尺寸设置过大".into());
+        }
+        let sizes: HashMap<String, String> =
+            serde_json::from_str(&text).map_err(|_| "书签尺寸设置无效")?;
+        if sizes.len() > 4
+            || sizes.iter().any(|(id, size)| {
+                !matches!(id.as_str(), "1" | "2" | "3" | "4")
+                    || !matches!(size.as_str(), "standard" | "compact")
+            })
+        {
+            return Err("书签尺寸设置无效".into());
+        }
+        for b in &mut p.bookmarks {
+            if let Some(size) = sizes.get(&b.id) {
+                b.size = size.clone();
+            }
+        }
+    }
     validate(&p.bookmarks)?;
     Ok(p)
 }
 fn store(c: &rusqlite::Connection, p: &mut Preferences) -> Result<(), String> {
     p.profile_id = p.bookmarks.first().and_then(|b| b.profile_id.clone());
-    c.execute("INSERT INTO settings VALUES('entry.dropzone',?1,?2,1) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,revision=revision+1",
-        rusqlite::params![serde_json::to_string(p).map_err(|e|e.to_string())?,core::now()]).map_err(|e|e.to_string())?;
+    let sizes: HashMap<_, _> = p.bookmarks.iter().map(|b| (&b.id, &b.size)).collect();
+    let mut legacy = serde_json::to_value(&*p).map_err(|e| e.to_string())?;
+    for b in legacy["bookmarks"].as_array_mut().ok_or("书签设置无效")? {
+        b.as_object_mut().ok_or("书签设置无效")?.remove("size");
+    }
+    // Older released binaries deny unknown bookmark fields. Keep their payload readable.
+    let tx = c.unchecked_transaction().map_err(|e| e.to_string())?;
+    for (key, value) in [
+        (
+            "entry.dropzone",
+            serde_json::to_string(&legacy).map_err(|e| e.to_string())?,
+        ),
+        (
+            "entry.bookmark-sizes",
+            serde_json::to_string(&sizes).map_err(|e| e.to_string())?,
+        ),
+    ] {
+        tx.execute("INSERT INTO settings VALUES(?1,?2,?3,1) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,revision=revision+1",rusqlite::params![key,value,core::now()]).map_err(|e|e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(())
 }
 fn load_results(c: &rusqlite::Connection) -> Result<HashMap<String, Feedback>, String> {
@@ -235,165 +303,66 @@ fn save_results(app: &tauri::AppHandle) {
     }
 }
 // Reflow neighbouring bookmarks during expansion so no window covers another target.
-#[cfg(test)]
-fn slots(items: &[Bookmark], edge: &str, length: f64) -> HashMap<String, f64> {
-    slots_expanded(items, edge, length, &HashMap::new())
-}
-fn slots_expanded(
-    items: &[Bookmark],
-    edge: &str,
-    length: f64,
-    expanded: &HashMap<String, bool>,
-) -> HashMap<String, f64> {
-    let items: Vec<_> = items
-        .iter()
-        .filter(|b| b.edge == edge && b.visible)
-        .collect();
-    let extent = |b: &&Bookmark| {
-        if expanded.get(&b.id) == Some(&true) {
-            if edge == "top" {
-                196.
-            } else {
-                112.
-            }
-        } else {
-            84.
-        }
-    };
-    let total = items.iter().map(extent).sum::<f64>() + 8. * items.len().saturating_sub(1) as f64;
-    let start = (length * items.first().map_or(24., |b| b.position as f64) / 100. - 42.)
-        .clamp(16., (length - total - 16.).max(16.));
-    let mut result = HashMap::new();
-    let mut offset = start;
-    for b in &items {
-        result.insert(b.id.clone(), offset);
-        offset += extent(b) + 8.;
-    }
-    result
-}
-fn geometry(
-    edge: &str,
-    expanded: bool,
-    area: (f64, f64, f64, f64),
-    slot: f64,
-) -> (f64, f64, f64, f64) {
-    let (ax, ay, aw, ah) = area;
-    let (w, h) = if expanded {
-        (196., 112.)
-    } else if edge == "top" {
-        (84., 34.)
-    } else {
-        (34., 84.)
-    };
-    let (x, y) = match edge {
-        "left" => (ax, ay + slot),
-        "top" => (ax + slot, ay),
-        _ => (ax + aw - w, ay + slot),
-    };
-    (
-        x.clamp(ax, (ax + aw - w).max(ax)),
-        y.clamp(ay, (ay + ah - h).max(ay)),
-        w,
-        h,
-    )
-}
-fn place(
-    app: &tauri::AppHandle,
-    p: &Preferences,
-    b: &Bookmark,
-    expanded: bool,
-) -> Result<(), String> {
-    let Some(w) = app.get_webview_window(&label(&b.id)) else {
-        return Ok(());
-    };
-    let monitors = w.available_monitors().map_err(|e| e.to_string())?;
-    let primary = w
+fn screens(app: &tauri::AppHandle) -> Result<Vec<Screen>, String> {
+    let main = app.get_webview_window("main").ok_or("主窗口不可用")?;
+    let primary = main
         .primary_monitor()
         .map_err(|e| e.to_string())?
         .ok_or("未找到主显示器")?;
-    let monitor = b
-        .monitor
-        .as_ref()
-        .and_then(|id| monitors.iter().find(|m| m.name() == Some(id)))
-        .unwrap_or(&primary);
-    let scale = monitor.scale_factor();
-    let a = monitor.work_area();
-    let area = (
-        a.position.x as f64 / scale,
-        a.position.y as f64 / scale,
-        a.size.width as f64 / scale,
-        a.size.height as f64 / scale,
-    );
-    let available = if b.edge == "top" { area.2 } else { area.3 };
-    let monitor_name = monitor.name();
-    let group: Vec<_> = p
-        .bookmarks
+    let monitors = main.available_monitors().map_err(|e| e.to_string())?;
+    Ok(monitors
         .iter()
-        .filter(|item| {
-            let selected = item
-                .monitor
-                .as_ref()
-                .and_then(|id| monitors.iter().find(|m| m.name() == Some(id)))
-                .unwrap_or(&primary);
-            selected.name() == monitor_name
-        })
-        .cloned()
-        .collect();
-    let count = group
-        .iter()
-        .filter(|item| item.visible && item.edge == b.edge)
-        .count();
-    if count as f64 * 84. + count.saturating_sub(1) as f64 * 8. + 32. > available {
-        return Err("当前屏幕的同侧空间不足，请减少书签或换一个停靠边".into());
-    }
-    let mut expansion = app
-        .state::<Dropzone>()
-        .expanded
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
-    expansion.insert(b.id.clone(), expanded);
-    let needed = group
-        .iter()
-        .filter(|item| item.visible && item.edge == b.edge)
-        .map(|item| {
-            if expansion.get(&item.id) == Some(&true) {
-                if b.edge == "top" {
-                    196.
-                } else {
-                    112.
-                }
-            } else {
-                84.
+        .map(|m| {
+            let a = m.work_area();
+            Screen {
+                id: m
+                    .name()
+                    .cloned()
+                    .unwrap_or_else(|| format!("屏幕@{},{}", m.position().x, m.position().y)),
+                x: a.position.x,
+                y: a.position.y,
+                width: a.size.width,
+                height: a.size.height,
+                scale: m.scale_factor(),
+                primary: m.position() == primary.position() && m.name() == primary.name(),
             }
         })
-        .sum::<f64>()
-        + count.saturating_sub(1) as f64 * 8.
-        + 32.;
-    if needed > available {
-        return Err("当前屏幕展开空间不足，请先收起其他书签或调整停靠边".into());
+        .collect())
+}
+fn reflow(
+    app: &tauri::AppHandle,
+    p: &Preferences,
+    expansion: &HashMap<String, bool>,
+) -> Result<(), String> {
+    let active = if p.visible {
+        p.bookmarks.clone()
+    } else {
+        vec![]
+    };
+    let layout = if active.iter().any(|b| b.visible) {
+        bookmark_layout::plan(&active, &screens(app)?, expansion)?
+    } else {
+        HashMap::new()
+    };
+    for (id, r) in &layout {
+        if let Some(w) = app.get_webview_window(&label(id)) {
+            // Move to the target DPI first, then apply the physical size. Never retain a transparent hit layer.
+            w.set_position(tauri::PhysicalPosition::new(r.x, r.y))
+                .map_err(|e| e.to_string())?;
+            w.set_size(tauri::PhysicalSize::new(r.width, r.height))
+                .map_err(|e| e.to_string())?;
+        }
     }
-    let slot = slots_expanded(&group, &b.edge, available, &expansion)
-        .get(&b.id)
-        .copied()
-        .unwrap_or(16.);
-    let (x, y, width, height) = geometry(&b.edge, expanded, area, slot);
-    // Physical bounds shrink too: no invisible, expanded hit target remains on the desktop.
-    w.set_size(tauri::PhysicalSize::new(
-        (width * scale).round() as u32,
-        (height * scale).round() as u32,
-    ))
-    .map_err(|e| e.to_string())?;
-    w.set_position(tauri::PhysicalPosition::new(
-        (x * scale).round() as i32,
-        (y * scale).round() as i32,
-    ))
-    .map_err(|e| e.to_string())?;
+    *app.state::<Dropzone>()
+        .layout
+        .lock()
+        .map_err(|e| e.to_string())? = layout;
     Ok(())
 }
 fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
     let d = app.state::<Dropzone>();
-    d.expanded.lock().map_err(|e| e.to_string())?.clear();
+    let expansion = d.expanded.lock().map_err(|e| e.to_string())?.clone();
+    // Compute and apply the entire layout only after creating all required windows.
     for id in ["1", "2", "3", "4"] {
         let item = p.bookmarks.iter().find(|b| b.id == id);
         let show = p.visible && item.is_some_and(|b| b.visible);
@@ -426,18 +395,41 @@ fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
             .visible(false)
             .build()
             .map_err(|e| format!("无法打开投递书签：{e}"))?;
+            let handle = app.clone();
+            app.get_webview_window(&label(id))
+                .unwrap()
+                .on_window_event(move |event| {
+                    if matches!(event, tauri::WindowEvent::ScaleFactorChanged { .. }) {
+                        handle
+                            .state::<Dropzone>()
+                            .reflow_requested
+                            .store(true, Ordering::SeqCst);
+                    }
+                });
         }
         if let Some(w) = app.get_webview_window(&label(id)) {
-            d.expanded
-                .lock()
-                .map_err(|e| e.to_string())?
-                .insert(id.into(), false);
-            if show {
-                place(app, p, item.unwrap(), false)?;
-                w.show().map_err(|e| e.to_string())?;
-            } else {
+            if !show {
                 w.hide().map_err(|e| e.to_string())?;
             }
+        }
+    }
+    if let Err(error) = reflow(app, p, &expansion) {
+        if expansion.values().any(|&value| value) {
+            reflow(app, p, &HashMap::new())?;
+            d.expanded.lock().map_err(|e| e.to_string())?.clear();
+            for placement in d.layout.lock().map_err(|e| e.to_string())?.values_mut() {
+                if !placement.note.is_empty() {
+                    placement.note.push('；');
+                }
+                placement.note.push_str("屏幕空间变化，展开面板已收起");
+            }
+        } else {
+            return Err(error);
+        }
+    }
+    for b in p.bookmarks.iter().filter(|b| p.visible && b.visible) {
+        if let Some(w) = app.get_webview_window(&label(&b.id)) {
+            w.show().map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -448,6 +440,11 @@ fn apply(
     p: &mut Preferences,
 ) -> Result<(), String> {
     let previous = preferences(c)?;
+    app.state::<Dropzone>()
+        .expanded
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clear();
     if let Err(error) = sync(app, p).and_then(|_| store(c, p)) {
         let _ = sync(app, &previous);
         return Err(error);
@@ -474,6 +471,8 @@ fn check_running(app: &tauri::AppHandle) -> Result<(), String> {
 pub fn start(app: &tauri::AppHandle) {
     app.manage(Dropzone {
         changes: Mutex::new(()),
+        layout: Mutex::new(HashMap::new()),
+        reflow_requested: AtomicBool::new(false),
         result_save: Mutex::new(()),
         last: Mutex::new(
             commands::open_db(app)
@@ -485,26 +484,33 @@ pub fn start(app: &tauri::AppHandle) {
     let watcher = app.clone();
     std::thread::spawn(move || {
         let mut previous = String::new();
+        let mut last_error = String::new();
         loop {
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            std::thread::sleep(std::time::Duration::from_secs(1));
             if check_running(&watcher).is_err() {
                 break;
             }
-            let Some(main) = watcher.get_webview_window("main") else {
-                break;
-            };
-            let Ok(monitors) = main.available_monitors() else {
+            let Ok(current) = screens(&watcher) else {
                 continue;
             };
-            let fingerprint = format!("{monitors:?}");
-            if previous.is_empty() {
-                previous = fingerprint;
-                continue;
-            }
-            if previous != fingerprint {
-                previous = fingerprint;
+            let fingerprint = format!("{current:?}");
+            let requested = watcher
+                .state::<Dropzone>()
+                .reflow_requested
+                .swap(false, Ordering::SeqCst);
+            if previous != fingerprint || requested {
                 if let Err(e) = restore(&watcher) {
-                    let _ = watcher.emit("fileflow:input-error", e);
+                    if last_error != e {
+                        let _ = watcher.emit("fileflow:input-error", &e);
+                        last_error = e;
+                    }
+                    watcher
+                        .state::<Dropzone>()
+                        .reflow_requested
+                        .store(true, Ordering::SeqCst);
+                } else {
+                    previous = fingerprint;
+                    last_error.clear();
                 }
                 let _ = watcher.emit("fileflow:dropzone-changed", ());
             }
@@ -564,6 +570,7 @@ fn status(app: &tauri::AppHandle, id: &str) -> Result<Status, String> {
     let d = app.state::<Dropzone>();
     let last = d.last.lock().map_err(|e| e.to_string())?.clone();
     let expanded = d.expanded.lock().map_err(|e| e.to_string())?.clone();
+    let layout = d.layout.lock().map_err(|e| e.to_string())?.clone();
     let bookmarks: Vec<_> = p
         .bookmarks
         .iter()
@@ -571,6 +578,17 @@ fn status(app: &tauri::AppHandle, id: &str) -> Result<Status, String> {
             let f = last.get(&b.id).cloned().unwrap_or_default();
             BookmarkStatus {
                 bookmark: b.clone(),
+                effective_size: if layout.get(&b.id).is_some_and(|r| r.compact) {
+                    "compact"
+                } else {
+                    b.size.as_str()
+                }
+                .into(),
+                layout_note: layout
+                    .get(&b.id)
+                    .map(|r| r.note.clone())
+                    .unwrap_or_default(),
+                actual_monitor: layout.get(&b.id).map(|r| r.monitor.clone()),
                 expanded: *expanded.get(&b.id).unwrap_or(&false),
                 state: if f.state.is_empty() {
                     "idle".into()
@@ -716,7 +734,7 @@ pub async fn dropzone_expand(
     expanded: bool,
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
-) -> Result<(), String> {
+) -> Result<Status, String> {
     let id = id_for(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
         let d = app.state::<Dropzone>();
@@ -729,21 +747,17 @@ pub async fn dropzone_expand(
             .find(|b| b.id == id)
             .ok_or("书签已移除")?;
         if p.visible && b.visible {
-            place(&app, &p, b, expanded)?;
-            d.expanded
-                .lock()
-                .map_err(|e| e.to_string())?
-                .insert(id, expanded);
-            let expansion = d.expanded.lock().map_err(|e| e.to_string())?.clone();
-            for other in p
-                .bookmarks
-                .iter()
-                .filter(|other| other.id != b.id && other.visible)
-            {
-                place(&app, &p, other, *expansion.get(&other.id).unwrap_or(&false))?;
+            let mut expansion = d.expanded.lock().map_err(|e| e.to_string())?.clone();
+            // One active panel avoids overlapping menus and keeps the incoming drop target stable.
+            if expanded {
+                expansion.clear();
             }
+            expansion.insert(id.clone(), expanded);
+            reflow(&app, &p, &expansion)?;
+            *d.expanded.lock().map_err(|e| e.to_string())? = expansion;
+            let _ = app.emit("fileflow:dropzone-changed", ());
         }
-        Ok(())
+        status(&app, &id)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -994,23 +1008,6 @@ mod tests {
         assert!(load_results(&c).unwrap().is_empty());
     }
     #[test]
-    fn expanded_slots_reserve_their_real_extent_in_both_orientations() {
-        for edge in ["right", "top"] {
-            let items: Vec<_> = (1..=4)
-                .map(|id| Bookmark {
-                    id: id.to_string(),
-                    edge: edge.into(),
-                    ..first(None)
-                })
-                .collect();
-            let expanded = HashMap::from([("1".into(), true)]);
-            let slots = slots_expanded(&items, edge, 1000., &expanded);
-            let extent = if edge == "top" { 196. } else { 112. };
-            assert!(slots["2"] >= slots["1"] + extent + 8.);
-            assert!(slots["4"] + 84. <= 984.);
-        }
-    }
-    #[test]
     fn legacy_binding_migrates_without_granting_permissions_or_replacing_defaults() {
         let c = rusqlite::Connection::open_in_memory().unwrap();
         super::super::db_init(&c).unwrap();
@@ -1030,6 +1027,7 @@ mod tests {
         p.bookmarks.push(Bookmark {
             id: "2".into(),
             short_name: "办公".into(),
+            size: standard_size(),
             monitor: None,
             profile_id: Some("default".into()),
             edge: "left".into(),
@@ -1069,26 +1067,43 @@ mod tests {
         assert!(preferences(&c).is_err());
     }
     #[test]
-    fn four_equal_positions_are_separated_and_geometry_stays_in_negative_origin_work_area() {
-        let items: Vec<_> = (1..=4)
-            .map(|id| Bookmark {
-                id: id.to_string(),
-                ..first(None)
-            })
-            .collect();
-        let s = slots(&items, "right", 720.);
-        let mut v: Vec<_> = s.values().copied().collect();
-        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        assert!(v.windows(2).all(|p| p[1] - p[0] >= 84.));
-        assert!(v[0] >= 16. && v[3] + 84. <= 704.);
-        for edge in ["left", "right", "top"] {
-            for expanded in [false, true] {
-                let (x, y, w, h) = geometry(edge, expanded, (-1920., -200., 1920., 1040.), 10000.);
-                assert!(x >= -1920. && y >= -200. && x + w <= 0. && y + h <= 840.);
-                if !expanded {
-                    assert_eq!(w * h, 2856.);
-                }
-            }
-        }
+    fn old_bookmarks_default_to_standard_and_invalid_sizes_are_rejected() {
+        let mut value = serde_json::to_value(first(Some("default".into()))).unwrap();
+        value.as_object_mut().unwrap().remove("size");
+        let legacy: Bookmark = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(legacy.size, "standard");
+        assert_eq!(legacy.profile_id.as_deref(), Some("default"));
+        value["size"] = "oversized".into();
+        assert!(validate(&[serde_json::from_value(value).unwrap()]).is_err());
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        super::super::db_init(&c).unwrap();
+        let mut p = preferences(&c).unwrap();
+        p.bookmarks[0].size = "compact".into();
+        store(&c, &mut p).unwrap();
+        let legacy: String = c
+            .query_row(
+                "SELECT value FROM settings WHERE key='entry.dropzone'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let legacy: serde_json::Value = serde_json::from_str(&legacy).unwrap();
+        assert!(legacy["bookmarks"][0].get("size").is_none());
+        assert_eq!(preferences(&c).unwrap().bookmarks[0].size, "compact");
+        c.execute_batch("CREATE TRIGGER reject_size BEFORE INSERT ON settings WHEN NEW.key='entry.bookmark-sizes' BEGIN SELECT RAISE(ABORT,'size save failed'); END;").unwrap();
+        let old_edge = p.bookmarks[0].edge.clone();
+        p.bookmarks[0].edge = "left".into();
+        p.bookmarks[0].size = "standard".into();
+        assert!(store(&c, &mut p).is_err());
+        let unchanged = preferences(&c).unwrap();
+        assert_eq!(unchanged.bookmarks[0].edge, old_edge);
+        assert_eq!(unchanged.bookmarks[0].size, "compact");
+        c.execute_batch("DROP TRIGGER reject_size;").unwrap();
+        c.execute(
+            "UPDATE settings SET value='not-json' WHERE key='entry.bookmark-sizes'",
+            [],
+        )
+        .unwrap();
+        assert!(preferences(&c).is_err());
     }
 }

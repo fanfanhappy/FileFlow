@@ -12,6 +12,7 @@ use std::{
 };
 use tauri::Manager;
 mod authorization_commands;
+mod bookmark_layout;
 mod commands;
 mod desktop;
 mod dropzone;

@@ -78,3 +78,5 @@
 .scan-record-options{position:relative;font-size:10px;color:#8295a9}.scan-record-options summary{cursor:pointer;white-space:nowrap}.scan-record-options[open]{padding:7px;border:1px solid #dbe4ed;background:#fff;border-radius:4px}.scan-record-options button{font-size:10px;min-height:25px;padding:3px 6px;margin:5px 5px 0 0}
 
 .legacy-monitor-section>summary{cursor:pointer;padding:14px 16px;color:#6e87a1;font-size:12px}.legacy-monitor-section>p{padding:0 16px}.legacy-monitor-section[open]>summary{border-bottom:1px solid #e0e8f0}
+
+.bookmark-sizing-help{margin:0;align-self:center;font-size:11px;line-height:1.7;color:#8294a9}.bookmark-config-head .bookmark-layout-note{color:#a17b42;line-height:1.5}
