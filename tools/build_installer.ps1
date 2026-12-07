@@ -18,7 +18,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $stage 'FileFlow-CLI.cmd'),$cli,[Text.Encoding]::ASCII)
     $guideDirectory = Join-Path $stage 'docs'
     New-Item -ItemType Directory -Path $guideDirectory | Out-Null
-    foreach ($file in @('3.0.0-安装与升级说明.md','源码构建与分发.md','目标位置与权限闭环.md','投递书签屏幕适配.md','开源发布核查.md','2.1.1-目录刷新与升级说明.md','目录变化与结果新鲜度审查.md','安装与首次进入流程审查.md','2.1.0-安装与首次使用.md','全模块优化与验收-20261205.md','2.0.0-安装与使用.md','1.0.0-正式版使用说明.md','侧栏分组与异常提示.md','下拉菜单与窗口边界.md','滚动布局与固定工具区.md')) {
+    foreach ($file in @('3.1.0-安装与升级说明.md','交互链路与上下文恢复.md','设置任务分组与保存流程.md','3.0.0-安装与升级说明.md','源码构建与分发.md','目标位置与权限闭环.md','投递书签屏幕适配.md','开源发布核查.md','2.1.1-目录刷新与升级说明.md','目录变化与结果新鲜度审查.md','安装与首次进入流程审查.md','2.1.0-安装与首次使用.md','全模块优化与验收-20261205.md','2.0.0-安装与使用.md','1.0.0-正式版使用说明.md','侧栏分组与异常提示.md','下拉菜单与窗口边界.md','滚动布局与固定工具区.md')) {
         Copy-Item -LiteralPath (Join-Path $projectPath "docs\$file") -Destination $guideDirectory
     }
     Copy-Item -LiteralPath (Join-Path $projectPath 'docs\images') -Destination $guideDirectory -Recurse
