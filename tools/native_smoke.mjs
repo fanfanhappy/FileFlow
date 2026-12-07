@@ -32,6 +32,7 @@ try{
  browser=await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
  const page=await until(async()=>{for(const context of browser.contexts())for(const p of context.pages())if(await p.locator('.app').count())return p;return null;});
  const invoke=(command,args={})=>page.evaluate(({command,args})=>window.__TAURI_INTERNALS__.invoke(command,args),{command,args});
+ const openPreferences=async()=>{await page.getByRole('button',{name:'设置分组：扫描与整理',exact:true}).click();const advanced=page.locator('.global-settings-fields>.settings-preference-details');if(!await advanced.evaluate(el=>el.open))await advanced.locator(':scope>summary').click();for(const item of await advanced.locator(':scope>.settings-preference-details').all())if(!await item.evaluate(el=>el.open))await item.locator(':scope>summary').click();};
  const info=await invoke('app_info');assert.equal(info.version,JSON.parse(await fs.readFile(path.join(project,'package.json'),'utf8')).version);assert.ok(info.dataDirectory.toLowerCase().includes(path.basename(scratch).toLowerCase()));
  assert.ok((await fs.readdir(data)).some(n=>n.startsWith('fileflow-before-')));
  assert.equal((await invoke('root_list'))[0].access,'readOnly');
@@ -55,7 +56,7 @@ try{
  await until(async()=>await page.getByRole('status',{name:'扫描快照状态'}).count());
  assert.match(await page.getByRole('status',{name:'扫描快照状态'}).innerText(),/历史快照.*上次扫描/s);
  await page.screenshot({path:path.join(scratch,'snapshot-restored.png'),fullPage:true});
- await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+ await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
  await page.locator('.auth-root-card[data-root-id="test-root"]').getByRole('button',{name:'授予写入权限…',exact:true}).click();
  let dialog=page.getByRole('dialog',{name:'确认目录权限变更',exact:true});
  assert.equal(await dialog.getByRole('button',{name:'确认变更'}).isEnabled(),false);
@@ -257,13 +258,13 @@ try{
  assert.equal(await fs.readFile(path.join(source,'b.pdf'),'utf8'),'new disposable content');
  assert.equal((await fs.readdir(path.join(source,'docs'))).length,0);
  console.log('PASS real interval monitor, SQLite pending queue, changed snapshot preview; no automatic file mutations');
- await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+ await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
  const inventory=await invoke('authorization_overview');const unused=inventory.find(r=>r.root.id==='unused-root');assert.ok(unused.unused);
  const writable=inventory.find(r=>r.root.id==='test-root');assert.ok(writable.historyBatches>0&&!writable.unused);
  const probe=await invoke('authorization_probe',{id:'test-root',refresh:true});assert.equal(probe.state,'available');assert.ok(probe.totalBytes>0);
  await assert.rejects(invoke('root_remove',{id:'unused-root'}));
  await assert.rejects(invoke('authorization_change',{selections:[{id:unused.root.id,token:unused.token}],action:'removeUnused',confirmed:false}));
- await page.getByRole('button',{name:'选择未使用目录',exact:true}).click();await page.getByRole('button',{name:'移除未使用授权（1）',exact:true}).click();
+ await page.getByRole('button',{name:'批量管理',exact:true}).click();await page.getByRole('button',{name:'选择未使用目录',exact:true}).click();await page.getByRole('button',{name:'移除未使用授权（1）',exact:true}).click();
  const removeAuthorization=page.getByRole('dialog',{name:'移除未使用授权',exact:true});assert.equal(await removeAuthorization.getByRole('button',{name:'确认移除',exact:true}).isEnabled(),false);
  await removeAuthorization.getByRole('checkbox').check();await removeAuthorization.getByRole('button',{name:'确认移除',exact:true}).click();await until(async()=>!await removeAuthorization.count());
  assert.equal(await fs.readFile(path.join(unusedSource,'保留.txt'),'utf8'),'keep unused-root file');
@@ -276,12 +277,12 @@ try{
  console.log('PASS real directory inventory, disk probe, confirmed unused removal without deleting files, readonly change, preview invalidation and persistent audit');
  // Global defaults and maintenance use only this test's isolated database and files.
  await page.getByRole('dialog',{name:'目录授权日志',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
- await page.getByRole('button',{name:'设置分组：扫描与预览',exact:true}).click();
+ await openPreferences();
  await page.getByRole('checkbox',{name:'默认包含隐藏和系统项',exact:true}).check();
  await page.getByRole('checkbox',{name:'恢复上次扫描快照',exact:true}).uncheck();
  await page.getByRole('combobox',{name:'整理预览每页条数',exact:true}).selectOption('500');
  await page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true}).fill('10');
- await page.getByRole('button',{name:'设置分组：监控与通知',exact:true}).click();
+ await openPreferences();
  await page.getByRole('spinbutton',{name:'新监控默认扫描间隔（秒）',exact:true}).fill('75');
  await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();
  const unsavedSettings=page.getByRole('dialog',{name:'全局设置尚未保存',exact:true});await until(async()=>await unsavedSettings.count());
@@ -294,12 +295,12 @@ try{
  assert.equal(await page.getByRole('status',{name:'扫描快照状态'}).count(),0);
  await page.getByRole('button',{name:'扫描',exact:true}).click();await until(async()=>await page.getByText('.设置隐藏样本.txt',{exact:true}).count());
  assert.ok((await invoke('scan_latest',{rootId:'test-root'})).entries.some(e=>e.name==='.设置隐藏样本.txt'));
- await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：常规与启动',exact:true}).click();
+ await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();await page.getByRole('button',{name:'设置分组：基础与启动',exact:true}).click();
  await page.getByRole('combobox',{name:'启动页面',exact:true}).selectOption('history');await delay(200);
  await invoke('plugin:window|close',{label:'main'});await until(async()=>await unsavedSettings.count());
  await unsavedSettings.getByRole('button',{name:'留在设置',exact:true}).click();await page.getByRole('button',{name:'放弃修改',exact:true}).click();assert.equal((await invoke('settings_get')).values.startupPage,'scanner');
- await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();
- await page.getByRole('button',{name:'立即备份配置',exact:true}).click();await until(async()=>await page.getByRole('button',{name:'检查并恢复',exact:true}).count());
+ await page.getByRole('button',{name:'设置分组：备份与维护',exact:true}).click();
+ await page.getByRole('button',{name:'立即备份配置',exact:true}).click();await page.locator('.backup-history>summary').click();await until(async()=>await page.getByRole('button',{name:'检查并恢复',exact:true}).count());
  const maintenanceInfo=await invoke('maintenance_overview');assert.equal(maintenanceInfo.schemaVersion,10);assert.ok(maintenanceInfo.databaseBytes>0);assert.equal(maintenanceInfo.backups.length,1);
  const configBackupId=maintenanceInfo.backups[0].id,configBackupPath=path.join(data,'configuration-backups',configBackupId+'.fileflow.json');
  const backupText=await fs.readFile(configBackupPath,'utf8');assert.ok(!backupText.includes('disposable-original-content'));const storedConfig=JSON.parse(backupText);assert.equal(storedConfig.content.settings.previewTtlMinutes,10);
@@ -310,7 +311,7 @@ try{
  const newProfiles=(await invoke('profiles_list')).filter(p=>!oldProfileIds.has(p.id));assert.equal(newProfiles.length,maintenanceInfo.profiles);assert.ok(newProfiles.every(p=>!p.enabled&&!p.monitorEnabled&&!p.rootIds.length));
  assert.equal((await invoke('settings_get')).revision,1);assert.equal((await invoke('root_list'))[0].access,'readOnly');
  const areaFolder=path.join(source,'.FileFlow_回收暂存');await fs.mkdir(areaFolder,{recursive:true});const retainedAreaFile=path.join(areaFolder,'维护保留样本.txt');await fs.writeFile(retainedAreaFile,'retain safety sample');
- await page.getByRole('button',{name:'统计此目录空间',exact:true}).click();const areaStats=await invoke('maintenance_areas',{rootId:'test-root'});assert.ok(areaStats.find(a=>a.kind==='recycle').files>=1);assert.equal(await fs.readFile(retainedAreaFile,'utf8'),'retain safety sample');
+ await page.locator('.maintenance-details>summary').click();await page.locator('#setting-storageAreas>summary').click();await page.getByRole('button',{name:'统计此目录空间',exact:true}).click();const areaStats=await invoke('maintenance_areas',{rootId:'test-root'});assert.ok(areaStats.find(a=>a.kind==='recycle').files>=1);assert.equal(await fs.readFile(retainedAreaFile,'utf8'),'retain safety sample');
  await fs.writeFile(configBackupPath,'corrupted disposable backup');await assert.rejects(invoke('maintenance_prepare_restore',{id:configBackupId}));const incompleteBackupOverview=await invoke('maintenance_overview');assert.equal(incompleteBackupOverview.backupIssues,0);assert.equal(incompleteBackupOverview.backups.length,1);assert.equal(incompleteBackupOverview.backups[0].validated,false);
  await page.screenshot({path:path.join(project,'work','native-maintenance.png'),fullPage:true});
  console.log('PASS saved global defaults, hidden-file scanning, snapshot preference, unsaved navigation/close guard, independent backup, disabled restore, corrupt-backup rejection and readonly area statistics');
@@ -327,11 +328,11 @@ try{
  await assert.rejects(invoke('authorization_relocate',{selection:{id:'test-root',token:rootReview.token},path:relocatedDirectory,confirmed:false}));
  const relocatedRoots=await invoke('authorization_relocate',{selection:{id:'test-root',token:rootReview.token},path:relocatedDirectory,confirmed:true}),newRoot=relocatedRoots.find(r=>!originalRoots.some(o=>o.id===r.id));assert.equal(newRoot.access,'readOnly');assert.equal(relocatedRoots.find(r=>r.id==='test-root').path,originalRoots.find(r=>r.id==='test-root').path);assert.deepEqual((await invoke('profiles_list')).find(p=>p.id===relocatingProfileId).rootIds,[newRoot.id]);assert.equal(await fs.readFile(path.join(relocatedDirectory,'原文件保留.txt'),'utf8'),'relocation does not move files');
  console.log('PASS native attention acknowledgement, stale-review rejection, retained operations, bulk stop, light backup pages, scan phase metrics, Chinese template example and readonly root relocation');
- await page.getByRole('button',{name:'设置分组：扫描与预览',exact:true}).click();await page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true}).fill('-1.5');
+ await openPreferences();await page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true}).fill('-1.5');
  await page.getByRole('button',{name:'恢复本组默认',exact:true}).click();await until(async()=>(await page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true}).inputValue())==='15');assert.equal((await invoke('settings_get')).values.previewTtlMinutes,10);
  await page.getByRole('button',{name:'放弃修改',exact:true}).click();
  // Exercise save-and-close on the test-owned native window, then read its own database.
- await page.getByRole('button',{name:'设置分组：常规与启动',exact:true}).click();await page.getByRole('combobox',{name:'关闭主窗口',exact:true}).selectOption('exit');await page.getByRole('combobox',{name:'启动页面',exact:true}).selectOption('history');await delay(200);
+ await page.getByRole('button',{name:'设置分组：基础与启动',exact:true}).click();await page.getByRole('combobox',{name:'关闭主窗口',exact:true}).selectOption('exit');await page.getByRole('combobox',{name:'启动页面',exact:true}).selectOption('history');await delay(200);
  await invoke('plugin:window|close',{label:'main'});await until(async()=>await unsavedSettings.count());
  await unsavedSettings.getByRole('button',{name:'保存并关闭',exact:true}).click();await page.getByRole('dialog',{name:'确认退出 FileFlow',exact:true}).getByRole('button',{name:'确认退出',exact:true}).click({noWaitAfter:true});await until(async()=>child.exitCode!==null,10000);assert.equal(child.exitCode,0);
  const closedState=spawnSync('python',['-c',`import sqlite3,json,sys

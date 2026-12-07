@@ -29,16 +29,16 @@ async function mount(page:Page,surface=false){
    if(cmd==='shell_status')return{installed:false,needsUpdate:false,command:null};throw Error('Unexpected entry command '+cmd);
   }}});
  },{settings:settingsFixture,entry:entryFixture,surface});await page.goto('/');
- if(!surface){await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：集成与高级',exact:true}).click();}
+ if(!surface){await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：投递与系统入口',exact:true}).click();}
 }
 test('floating preference and SendTo integration remain clear and require confirmed installation',async({page})=>{
- await mount(page);await page.getByRole('button',{name:'显示投递书签',exact:true}).click();await expect(page.getByRole('button',{name:'隐藏全部书签',exact:true})).toBeVisible();await page.getByRole('button',{name:'配置书签 1',exact:true}).click();await page.getByRole('combobox',{name:'书签 1 绑定方案',exact:true}).selectOption('office');await page.getByRole('button',{name:'保存书签',exact:true}).click();
- await page.getByRole('button',{name:'安装发送到入口',exact:true}).click();const dialog=page.getByRole('dialog',{name:'安装或更新发送到入口',exact:true});await expect(dialog.getByRole('button',{name:'确认变更入口',exact:true})).toBeDisabled();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认变更入口',exact:true}).click();await expect(dialog).not.toBeVisible();await expect(page.getByRole('button',{name:'更新发送到入口',exact:true})).toBeVisible();
+ await mount(page);await page.getByRole('button',{name:'配置投递书签',exact:true}).click();await page.getByRole('button',{name:'显示投递书签',exact:true}).click();await expect(page.getByRole('button',{name:'隐藏全部书签',exact:true})).toBeVisible();await page.getByRole('button',{name:'配置书签 1',exact:true}).click();await page.getByRole('combobox',{name:'书签 1 绑定方案',exact:true}).selectOption('office');await page.getByRole('button',{name:'保存书签',exact:true}).click();
+ await page.getByRole('dialog',{name:'配置投递书签',exact:true}).getByRole('button',{name:'完成',exact:true}).click();await page.locator('#setting-sendto>summary').click();await page.getByRole('button',{name:'安装发送到入口',exact:true}).click();const dialog=page.getByRole('dialog',{name:'安装或更新发送到入口',exact:true});await expect(dialog.getByRole('button',{name:'确认变更入口',exact:true})).toBeDisabled();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认变更入口',exact:true}).click();await expect(dialog).not.toBeVisible();await expect(page.getByRole('button',{name:'更新发送到入口',exact:true})).toBeVisible();
  const calls=await page.evaluate(()=>(window as any).entryCalls);expect(calls.some((c:any)=>c.cmd==='sendto_change'&&c.args.confirmed===true)).toBe(true);expect(calls.some((c:any)=>c.cmd==='plan_execute')).toBe(false);
  for(const [name,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){await page.setViewportSize({width,height});await page.locator('#setting-dropzone').scrollIntoViewIfNeeded();expect(await page.locator('.settings-controller').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await page.screenshot({path:`work/entry-points/integration-${name}.png`,fullPage:true});}
 });
 test('foreign SendTo link is preserved and unsigned modern menu is never presented as installable',async({page})=>{
- await mount(page);await expect(page.getByRole('button',{name:'安装现代菜单',exact:true})).toBeDisabled();await expect(page.getByText('待签名发布',{exact:true})).toBeVisible();
+ await mount(page);await page.locator('.advanced-entry>summary').click();await page.locator('#setting-modernMenu>summary').click();await page.locator('#setting-sendto>summary').click();await expect(page.getByRole('button',{name:'安装现代菜单',exact:true})).toBeDisabled();await expect(page.getByText('待签名发布',{exact:true})).toBeVisible();
  await page.evaluate(()=>(window as any).foreignShortcut=true);await page.getByRole('button',{name:'安装发送到入口',exact:true}).click();const dialog=page.getByRole('dialog',{name:'安装或更新发送到入口',exact:true});await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认变更入口',exact:true}).click();await expect(dialog.getByRole('alert')).toContainText('未覆盖或移除');await dialog.getByRole('button',{name:'取消',exact:true}).click();
  const calls=await page.evaluate(()=>(window as any).entryCalls);expect(calls.some((c:any)=>c.cmd==='modern_menu_change')).toBe(false);
 });
@@ -58,14 +58,14 @@ test('bookmark is compact, expands for native drag, preserves errors and has a k
 });
 
 test('four bookmarks have distinct schemes and colours, enforce the limit and keep editing compact',async({page})=>{
- await mount(page);for(const profile of ['office','photos','archive']){await page.getByRole('combobox',{name:'新书签方案'}).selectOption(profile);await page.getByRole('button',{name:'添加书签',exact:true}).click();}
+ await mount(page);await page.getByRole('button',{name:'配置投递书签',exact:true}).click();for(const profile of ['office','photos','archive']){await page.getByRole('combobox',{name:'新书签方案'}).selectOption(profile);await page.getByRole('button',{name:'添加书签',exact:true}).click();}
  await expect(page.locator('.bookmark-config')).toHaveCount(4);await expect(page.getByRole('button',{name:'添加书签',exact:true})).toBeDisabled();
  expect(await page.locator('.bookmark-config').evaluateAll(els=>new Set(els.map(el=>el.className)).size)).toBe(4);
  await page.getByRole('button',{name:'配置书签 2',exact:true}).click();expect(await page.getByRole('combobox',{name:'书签 2 绑定方案',exact:true}).locator('option').count()).toBe(1);
  for(const select of await page.locator('.bookmark-config-form select:enabled').all()){await select.click();const {rect}=await openPickerMetrics(page);expect(rect.top).toBeGreaterThanOrEqual(0);expect(rect.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);await page.keyboard.press('Escape');}
  await page.getByRole('textbox',{name:'书签简称'}).fill('办公');await page.getByRole('button',{name:'配置书签 1',exact:true}).click();await expect(page.getByText('请先保存当前书签，或放弃本次修改后再切换。',{exact:true})).toBeVisible();await page.evaluate(()=>(window as any).emitEntry('fileflow:dropzone-changed',null));await expect(page.getByRole('textbox',{name:'书签简称'})).toHaveValue('办公');await page.getByRole('combobox',{name:'书签停靠边'}).selectOption('left');await page.getByRole('radio',{name:'紫色',exact:true}).check();await page.getByRole('button',{name:'保存书签',exact:true}).click();
  await expect(page.locator('.bookmark-config-form')).toHaveCount(0);
- for(const [name,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){await page.setViewportSize({width,height});await page.locator('#setting-dropzone').scrollIntoViewIfNeeded();expect(await page.locator('.settings-controller').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await page.screenshot({path:`work/bookmarks/settings-${name}.png`,fullPage:true});}
+ for(const [name,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){await page.setViewportSize({width,height});expect(await page.getByRole('dialog',{name:'配置投递书签',exact:true}).locator('.workflow-dialog-content').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await page.screenshot({path:`work/bookmarks/settings-${name}.png`,fullPage:true});}
  await page.getByRole('button',{name:'配置书签 2',exact:true}).click();await page.getByRole('button',{name:'移除',exact:true}).click();await expect(page.getByRole('button',{name:'确认移除书签'})).toBeVisible();await page.getByRole('button',{name:'确认移除书签'}).click();await expect(page.locator('.bookmark-config')).toHaveCount(3);
 });
 
@@ -78,7 +78,7 @@ test('top bookmark and unavailable schemes retain meaning without a silent fallb
 });
 
 test('bookmark size is saved independently and runtime adaptation does not overwrite preferences',async({page})=>{
- await mount(page);await page.getByRole('button',{name:'配置书签 1',exact:true}).click();
+ await mount(page);await page.getByRole('button',{name:'配置投递书签',exact:true}).click();await page.getByRole('button',{name:'配置书签 1',exact:true}).click();
  const size=page.getByRole('combobox',{name:'书签尺寸',exact:true});await expect(size).toHaveValue('standard');await size.selectOption('compact');
  await expect(page.getByText('跟随系统显示缩放；空间不足时自动紧凑或分列，保留你的尺寸偏好。',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'保存书签',exact:true}).click();
@@ -113,5 +113,21 @@ test('unknown floating input still needs read consent and cancellation is report
 
 test('upgrade review updates only outdated installed entries after explicit confirmation',async({page})=>{
  await mount(page);await page.evaluate(()=>{const api=(window as any).__TAURI_INTERNALS__,old=api.invoke;let shellOld=true,sendOld=true;(window as any).upgraded=[];api.invoke=async(cmd:string,args:any)=>{if(cmd==='shell_status')return{installed:true,needsUpdate:shellOld,command:'old'};if(cmd==='sendto_status')return{installed:true,needsUpdate:sendOld,conflict:false,directory:'SendTo'};if(cmd==='shell_install'){(window as any).upgraded.push({cmd,args});shellOld=false;return{installed:true,needsUpdate:false};}if(cmd==='sendto_change'){(window as any).upgraded.push({cmd,args});sendOld=false;return{installed:true,needsUpdate:false,conflict:false,directory:'SendTo'};}return old(cmd,args);};});
- await page.getByRole('button',{name:'文件扫描 分析目录与存储空间',exact:true}).click();await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'更新已安装入口…',exact:true}).click();const dialog=page.getByRole('dialog',{name:'安装或更新已安装入口',exact:true});await expect(dialog).toContainText('更新 2 项');await expect(dialog.getByRole('button',{name:'确认变更入口',exact:true})).toBeDisabled();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认变更入口',exact:true}).click();await expect(page.getByRole('button',{name:'更新已安装入口…',exact:true})).toBeDisabled();expect((await page.evaluate(()=>(window as any).upgraded)).map((c:any)=>c.cmd)).toEqual(['shell_install','sendto_change']);
+ await page.getByRole('button',{name:'文件扫描 分析目录与存储空间',exact:true}).click();await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'更新已安装入口…',exact:true}).click();const dialog=page.getByRole('dialog',{name:'安装或更新已安装入口',exact:true});await expect(dialog).toContainText('更新 2 项');await expect(dialog.getByRole('button',{name:'确认变更入口',exact:true})).toBeDisabled();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认变更入口',exact:true}).click();await expect(page.getByRole('button',{name:'更新已安装入口…',exact:true})).toHaveCount(0);expect((await page.evaluate(()=>(window as any).upgraded)).map((c:any)=>c.cmd)).toEqual(['shell_install','sendto_change']);
+});
+
+test('bookmark editing owns its save and protects dialog and native close while preserving ordinary preferences',async({page})=>{
+ await mount(page);await page.getByRole('button',{name:'设置分组：基础与启动',exact:true}).click();await page.getByRole('combobox',{name:'启动页面',exact:true}).selectOption('history');await expect(page.locator('.settings-savebar')).toBeVisible();
+ await page.getByRole('button',{name:'设置分组：投递与系统入口',exact:true}).click();await page.getByRole('button',{name:'配置投递书签',exact:true}).click();const editor=page.getByRole('dialog',{name:'配置投递书签',exact:true});await expect(page.locator('.settings-savebar')).not.toBeVisible();await editor.getByRole('button',{name:'配置书签 1',exact:true}).click();await editor.getByRole('textbox',{name:'书签简称'}).fill('新稿');
+ await editor.getByRole('button',{name:'完成',exact:true}).click();const guard=page.getByRole('dialog',{name:'尚有未保存的修改',exact:true});await guard.getByRole('button',{name:'继续编辑',exact:true}).click();await expect(editor.getByRole('textbox',{name:'书签简称'})).toHaveValue('新稿');
+ await page.evaluate(()=>(window as any).emitEntry('fileflow:desktop-request','close'));const native=page.getByRole('dialog',{name:'编辑内容尚未保存',exact:true});await expect(native).toBeVisible();await expect(native.getByRole('button',{name:/保存并/})).toHaveCount(0);await native.getByRole('button',{name:'留在设置',exact:true}).click();
+ await editor.getByRole('button',{name:'完成',exact:true}).click();await guard.getByRole('button',{name:'放弃修改并继续',exact:true}).click();await expect(editor).not.toBeVisible();await expect(page.locator('.settings-savebar')).toBeVisible();
+ expect((await page.evaluate(()=>(window as any).entryCalls)).some((c:any)=>c.cmd==='dropzone_configure')).toBe(false);
+});
+
+test('bookmark context navigation opens the editor once and later settings visits stay compact',async({page})=>{
+ await mount(page);await page.evaluate(()=>(window as any).emitEntry('fileflow:bookmark-settings',null));const editor=page.getByRole('dialog',{name:'配置投递书签',exact:true});await expect(editor).toBeVisible();await editor.getByRole('button',{name:'完成',exact:true}).click();
+ await page.getByRole('button',{name:'设置分组：基础与启动',exact:true}).click();await page.getByRole('button',{name:'设置分组：投递与系统入口',exact:true}).click();await expect(editor).not.toBeVisible();
+ await page.getByRole('textbox',{name:'搜索全部设置',exact:true}).fill('投递书签');await page.locator('.settings-search-results>button').filter({hasText:'侧边投递书签'}).click();await expect(editor).toBeVisible();await editor.getByRole('button',{name:'完成',exact:true}).click();
+ await page.getByRole('button',{name:'设置分组：基础与启动',exact:true}).click();await page.getByRole('button',{name:'设置分组：投递与系统入口',exact:true}).click();await expect(editor).not.toBeVisible();
 });

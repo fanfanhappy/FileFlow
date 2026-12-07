@@ -80,3 +80,76 @@
 .legacy-monitor-section>summary{cursor:pointer;padding:14px 16px;color:#6e87a1;font-size:12px}.legacy-monitor-section>p{padding:0 16px}.legacy-monitor-section[open]>summary{border-bottom:1px solid #e0e8f0}
 
 .bookmark-sizing-help{margin:0;align-self:center;font-size:11px;line-height:1.7;color:#8294a9}.bookmark-config-head .bookmark-layout-note{color:#a17b42;line-height:1.5}
+
+/* Settings follow user tasks; advanced controls stay in their owning surface. */
+.settings-page .settings-navigation>button{font-size:12px;min-height:40px}
+.settings-page .settings-navigation>.settings-about-link{margin-top:24px;border-top:1px solid #e2e8f0;border-radius:0;padding-top:14px}
+.settings-header-more{position:relative;flex-shrink:0;font-size:12px;color:#647e98}
+.settings-header-more>summary{cursor:pointer;list-style:none;padding:8px 12px;border:1px solid #d5dfeb;border-radius:4px;background:#fff}
+.settings-header-more>button{position:absolute;right:0;top:38px;z-index:5;width:160px;background:#fff;box-shadow:0 5px 18px #293d5720}
+.settings-page .global-setting-row{padding-block:18px}
+.settings-page .global-setting-row label{font-size:13px;font-weight:500;color:#3c5875}
+.settings-page .global-setting-row p,.settings-page .settings-scope{font-size:12px;line-height:1.75;color:#73869b}
+.settings-page .global-setting-title{justify-content:flex-start}
+.settings-page .setting-item-reset{opacity:0;transition:opacity .12s}
+.settings-page .global-setting-row:hover .setting-item-reset,.settings-page .global-setting-row:focus-within .setting-item-reset{opacity:1}
+.settings-preference-details{border-top:1px solid #e3eaf2;padding-top:15px;margin-top:4px}
+.settings-preference-details>summary,.settings-more>summary{cursor:pointer;font-size:12px;color:#567493;padding-block:4px}
+.settings-preference-details[open]>summary{margin-bottom:10px}
+.settings-preference-details .settings-preference-details{padding-left:10px;margin-top:12px}
+.settings-page .settings-readonly-facts{margin-top:0;border:0;background:#f7f9fc;font-size:12px}
+.settings-page .settings-app-info>h3{display:flex;align-items:center;gap:9px;color:#3c5875;font-size:18px;margin:0}
+.settings-page .settings-app-info>button{margin-top:20px}
+.settings-page .settings-facts{font-size:12px}
+.entry-points-panel{margin-top:0;gap:10px}
+.entry-points-panel>.settings-section{background:#fff;border:1px solid #d6e1ec;border-radius:5px;padding:16px;min-width:0}
+.compact-entry>summary,.integration-shell>summary,.advanced-entry>summary,.maintenance-details>summary{display:flex;align-items:center;gap:9px;cursor:pointer;list-style:none;color:#526f8b;font-size:13px;min-height:28px}
+.compact-entry>summary:before,.integration-shell>summary:before,.advanced-entry>summary:before,.maintenance-details>summary:before{content:'▸';color:#8198ad;font-size:12px}
+.compact-entry[open]>summary:before,.integration-shell[open]>summary:before,.advanced-entry[open]>summary:before,.maintenance-details[open]>summary:before{content:'▾'}
+.compact-entry>summary strong,.integration-shell>summary strong{flex:1;font-weight:500}
+.integration-shell>summary>span,.advanced-entry>summary>span,.maintenance-details>summary>span{margin-left:auto;font-size:11px;color:#8295a8}
+.compact-entry[open]>summary,.integration-shell[open]>summary{margin-bottom:12px}
+.compact-entry .settings-card-title p{margin-bottom:0}
+.entry-points-panel>.compact-entry p,.entry-points-panel>.integration-shell>p{font-size:12px;line-height:1.8;color:#73879b}
+.entry-points-panel .settings-muted{font-size:11px}
+.entry-points-panel>.advanced-entry{border-style:dashed;background:#f8fafc}
+.workflow-dialog.bookmark-settings-dialog,.workflow-dialog.retention-policy-dialog{width:760px}
+.settings-dialog-draft{font-size:12px;color:#7b8fa3;margin-right:auto}
+.settings-backup-latest{font-size:13px;padding:14px 0;color:#526e88;border-top:1px solid #e5ebf2;margin-top:16px}
+.settings-page .maintenance-panel>.settings-section{padding:20px}
+.settings-page .maintenance-panel .settings-more{margin-top:16px;border-top:1px solid #e5ebf2;padding-top:12px}
+.maintenance-detail-content{display:grid;gap:20px;margin-top:18px}
+.maintenance-detail-content>.settings-section{padding-bottom:18px;border-bottom:1px solid #e2e9f1;min-width:0}
+.maintenance-detail-content>details>summary{font-size:13px;color:#59738c;cursor:pointer;padding-block:7px}
+.maintenance-detail-content .settings-card-title>button{font-size:11px}
+.settings-maintenance-summary{display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap;font-size:12px;color:#70879e;padding:12px 0;border-block:1px solid #e4ebf3}
+.settings-maintenance-summary strong{color:#446483;font-size:15px;margin-inline:4px}
+.settings-secondary-link{font-size:12px;margin-top:15px;color:#587b9e}
+.settings-page .auth-root-grid{grid-template-columns:1fr;gap:10px;padding-top:12px}
+.settings-page .auth-root-card{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:14px;padding:14px 16px;border-radius:5px;box-shadow:none}
+.settings-page .auth-root-heading{padding:0;min-width:0;gap:10px;align-items:start}
+.settings-page .auth-root-heading>div{flex:1;min-width:0}
+.settings-page .auth-root-heading strong{font-size:13px}
+.settings-page .auth-root-heading>.auth-access{margin-left:8px;font-size:11px;white-space:nowrap;flex-shrink:0}
+.settings-page .auth-root-icon{width:32px;height:32px;min-width:32px}
+.auth-path-disclosure{min-width:0;margin-top:6px;font-size:11px;color:#7b90a5}
+.auth-path-disclosure>summary{cursor:pointer;list-style:none;min-width:0}
+.auth-path-disclosure>span{display:block;overflow-wrap:anywhere;margin-top:7px;background:#f5f8fc;padding:7px;border-radius:3px;user-select:text}
+.auth-path-disclosure .auth-root-path{margin:0}
+.auth-root-summary{display:flex;gap:8px;flex-wrap:wrap;font-size:11px;color:#7990a6;max-width:170px}
+.settings-page .auth-root-actions{padding:0;border:0;background:transparent;gap:7px;display:flex;flex-wrap:wrap}
+.settings-page .auth-root-actions>span{display:none}
+.settings-page .auth-section-head{margin-bottom:14px}
+.settings-page .auth-filter-bar{padding-bottom:10px}
+.settings-page .auth-scope-note{font-size:11px;line-height:1.8}
+@media(max-width:1200px){
+ .settings-page .auth-root-card{grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:12px}
+ .settings-page .auth-root-actions{grid-column:1/-1;border-top:1px solid #e6ecf3;padding-top:10px;justify-content:flex-end}
+ .settings-page .auth-root-heading{flex-wrap:wrap}.settings-page .auth-root-heading>.auth-access{margin-left:0}
+ .settings-page .auth-root-summary{justify-content:flex-end;max-width:105px}
+}
+@media(max-height:720px){.settings-page .global-setting-row{padding-block:12px}.settings-page .settings-navigation>button{min-height:34px;padding-block:6px}.settings-page .settings-navigation>.settings-about-link{margin-top:15px}.settings-page .auth-section-head p{max-width:360px}}
+@media(prefers-reduced-motion:reduce){.settings-page .setting-item-reset{transition:none}}
+
+/* Keep authorization badges visible even when the scanner hides its readonly toolbar hint. */
+.settings-page .auth-root-heading>.auth-access{display:inline-flex}

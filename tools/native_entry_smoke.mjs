@@ -145,7 +145,7 @@ try {
   for (const [file, hash] of originals) assert.equal(digest(await fs.readFile(file)), hash);
   assert.equal(await fs.stat(path.join(source, '归档')).then(() => true, () => false), false);
   await page.getByRole('button', {name: '设置与授权目录', exact: true}).click();
-  await page.getByRole('button', {name: '设置分组：集成与高级', exact: true}).click();
+  await page.getByRole('button', {name: '设置分组：投递与系统入口', exact: true}).click();
   await page.locator('#setting-dropzone').scrollIntoViewIfNeeded();
   await page.screenshot({path: path.join(project, 'work', 'native-entry-integration.png'), fullPage: true});
   await exit(); await delay(500); await attach(); floating = await findFloating();

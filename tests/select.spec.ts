@@ -1,3 +1,4 @@
+import {openPreferences} from './settings-fixture';
 import {test,expect,type Page,type Locator} from '@playwright/test';
 import {installSettingsFixture} from './settings-fixture';
 import {openPickerMetrics} from '../tools/select_geometry.mjs';
@@ -104,7 +105,7 @@ test('monitor configuration and global settings share the bounded picker inside 
  const dialog=page.getByRole('dialog',{name:'设置文件夹监控',exact:true});
  for(const select of await dialog.getByRole('combobox').all()){await boundedPicker(page,select);await page.keyboard.press('Escape');await expect(dialog).toBeVisible();}
  await dialog.getByRole('button',{name:'关闭对话框',exact:true}).click();
- await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：扫描与预览',exact:true}).click();
+ await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await openPreferences(page);
  const batch=page.locator('#control-previewPageSize');await boundedPicker(page,batch);await batch.getByRole('option',{name:'500 项',exact:true}).click();
  await expect(batch).toHaveValue('500');await expect(page.getByRole('button',{name:'保存设置',exact:true})).toBeVisible();
 });

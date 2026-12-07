@@ -1,14 +1,14 @@
 import {test,expect} from '@playwright/test';
-import {settingsFixture,entryFixture} from './settings-fixture';
+import {settingsFixture,entryFixture,openMaintenance} from './settings-fixture';
 test.beforeEach(async({page})=>{
  await page.addInitScript(({settings,entry})=>{
   const calls:any[]=[];let plan=0,automatic=false;
   const inventory=()=>({policy:{automatic,snapshotKeep:3,snapshotDays:30,previewDays:7,observingLimit:500,observingDays:30,archiveDays:90,warningMb:500},groups:[{kind:'scans',label:'扫描快照',records:20,bytes:100000,reclaimableRecords:10,reclaimableBytes:50000,protectedRecords:10}],protections:[{reason:'执行历史与恢复凭据保留',records:10,bytes:50000}],candidates:[{kind:'scans',id:'old',revision:1,bytes:50000,action:'delete',reason:'旧快照'}],reclaimableBytes:50000,reclaimableRecords:10,archiveRecords:0,protectedBytes:50000,logicalBytes:100000,reusableBytes:4096,databaseBytes:100000,warning:false,recoveryReview:0,limited:false,checkedAt:Date.now()/1000});
   Object.assign(window,{maintenanceCalls:calls,staleMaintenance:false});
-  const callbacks=new Map<number,any>();let seq=0;
+  const callbacks=new Map<number,any>(),listeners=new Map<string,number>();let seq=0;Object.assign(window,{requestDesktop:()=>{const id=listeners.get('fileflow:desktop-request');if(id)callbacks.get(id)?.({event:'fileflow:desktop-request',id,payload:'close'});}});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{transformCallback:(fn:any)=>{callbacks.set(++seq,fn);return seq;},invoke:async(cmd:string,args:any)=>{
-   calls.push({cmd,args});if(cmd==='plugin:event|listen')return args.handler;if(cmd==='plugin:event|unlisten')return;
+   calls.push({cmd,args});if(cmd==='plugin:event|listen'){listeners.set(args.event,args.handler);return args.handler;}if(cmd==='plugin:event|unlisten')return;
    if(cmd==='settings_get')return structuredClone(settings);if((entry as any)[cmd])return structuredClone((entry as any)[cmd]);
    if(cmd==='root_list'||cmd==='rules_list'||cmd==='queue_list'||cmd==='preview_list'||cmd==='monitor_status'||cmd==='authorization_overview')return[];
    if(cmd==='profiles_list')return[{id:'default',name:'默认方案',enabled:true,rootIds:[],monitorEnabled:false,intervalSeconds:60}];
@@ -25,10 +25,10 @@ test.beforeEach(async({page})=>{
    throw Error('Unexpected retention command '+cmd);
   }}});
  },{settings:settingsFixture,entry:entryFixture});
- await page.goto('/');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();
+ await page.goto('/');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：备份与维护',exact:true}).click();await openMaintenance(page);
 });
 test('maintenance previews protection and stale rejection before a confirmed retry',async({page})=>{
- await expect(page.locator('.retention-metrics')).toBeVisible();
+ await expect(page.locator('.settings-maintenance-summary')).toBeVisible();
  await page.getByRole('button',{name:'预览记录维护',exact:true}).click();const dialog=page.getByRole('dialog',{name:'确认记录维护',exact:true});
  await expect(dialog.getByRole('button',{name:'确认维护应用记录'})).toBeDisabled();await dialog.getByText('为什么这些数据会保留',{exact:true}).click();await expect(dialog).toContainText('执行历史与恢复凭据保留');
  await page.evaluate(()=>(window as any).staleMaintenance=true);await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认维护应用记录'}).click();await expect(dialog.getByRole('alert')).toContainText('未执行清理');
@@ -36,9 +36,9 @@ test('maintenance previews protection and stale rejection before a confirmed ret
  const calls=await page.evaluate(()=>(window as any).maintenanceCalls);expect(calls.some((c:any)=>['plan_execute','batch_undo','root_permissions'].includes(c.cmd))).toBe(false);
 });
 test('automatic maintenance and physical compaction need separate explicit confirmation and remain bounded',async({page})=>{
- await page.getByText('保留策略与自动维护',{exact:true}).click();await page.getByRole('checkbox',{name:'空闲时每日自动维护应用记录（默认关闭）'}).check();await page.getByRole('button',{name:'保存保留策略'}).click();
+ await page.getByRole('button',{name:'调整保留策略…',exact:true}).click();await page.getByRole('checkbox',{name:'空闲时每日自动维护应用记录（默认关闭）'}).check();await page.getByRole('button',{name:'保存保留策略'}).click();
  const auto=page.getByRole('dialog',{name:'启用每日记录维护'});await expect(auto.getByRole('button',{name:'确认启用'})).toBeDisabled();await auto.getByRole('checkbox').check();await auto.getByRole('button',{name:'确认启用'}).click();await expect(auto).not.toBeVisible();
- await page.getByRole('spinbutton',{name:'旧快照保留天数'}).fill('45');await page.getByRole('button',{name:'保存保留策略'}).click();await expect(auto).toBeVisible();await auto.getByRole('checkbox').check();await auto.getByRole('button',{name:'确认启用'}).click();await expect(auto).not.toBeVisible();
+ await page.getByRole('button',{name:'调整保留策略…',exact:true}).click();await page.getByRole('spinbutton',{name:'旧快照保留天数'}).fill('45');await page.getByRole('button',{name:'保存保留策略'}).click();await expect(auto).toBeVisible();await auto.getByRole('checkbox').check();await auto.getByRole('button',{name:'确认启用'}).click();await expect(auto).not.toBeVisible();
  await page.getByText('数据库空间维护',{exact:true}).click();await page.getByRole('button',{name:'检查并收缩数据库…'}).click();const compact=page.getByRole('dialog',{name:'确认收缩应用数据库'});await expect(compact.getByRole('button',{name:'确认收缩'})).toBeDisabled();await compact.getByRole('button',{name:'取消',exact:true}).click();
  for(const [name,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){await page.setViewportSize({width,height});await page.locator('.retention-panel').scrollIntoViewIfNeeded();expect(await page.locator('.settings-controller').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await page.screenshot({path:`work/retention/${name}.png`,fullPage:true});}
  expect((await page.evaluate(()=>(window as any).maintenanceCalls)).some((c:any)=>c.cmd==='maintenance_compact')).toBe(false);
@@ -51,10 +51,12 @@ test('history uses complete totals, searches in the backend and retains partial 
 });
 
 
-test('unsaved retention policy survives search and groups and blocks leaving until discarded',async({page})=>{
- await page.locator('.retention-panel>details').filter({has:page.locator('summary',{hasText:'保留策略与自动维护'})}).locator('summary').first().click();
- await page.getByRole('spinbutton',{name:'旧快照保留天数',exact:true}).fill('60');await expect(page.locator('.settings-savebar')).toContainText('有未保存的设置');
- await page.getByRole('textbox',{name:'搜索全部设置',exact:true}).fill('备份');await page.getByRole('textbox',{name:'搜索全部设置',exact:true}).fill('');await expect(page.getByRole('spinbutton',{name:'旧快照保留天数',exact:true})).toHaveValue('60');
- await page.getByRole('button',{name:'设置分组：常规与启动',exact:true}).click();await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();await expect(page.getByRole('spinbutton',{name:'旧快照保留天数',exact:true})).toHaveValue('60');
- await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();const guard=page.getByRole('dialog',{name:'全局设置尚未保存',exact:true});await expect(guard).toBeVisible();await guard.getByRole('button',{name:'留在设置',exact:true}).click();await page.locator('.settings-savebar').getByRole('button',{name:'放弃修改',exact:true}).click();await expect(page.getByRole('spinbutton',{name:'旧快照保留天数',exact:true})).toHaveValue('30');expect((await page.evaluate(()=>(window as any).maintenanceCalls)).some((c:any)=>c.cmd==='retention_policy')).toBe(false);
+test('retention owns its draft and close guard, without a competing global save',async({page})=>{
+ await page.getByRole('button',{name:'设置分组：基础与启动',exact:true}).click();await page.getByRole('combobox',{name:'启动页面',exact:true}).selectOption('history');await expect(page.locator('.settings-savebar')).toBeVisible();
+ await page.getByRole('button',{name:'设置分组：备份与维护',exact:true}).click();await page.getByRole('button',{name:'调整保留策略…',exact:true}).click();const policy=page.getByRole('dialog',{name:'保留策略与自动维护',exact:true});
+ await expect(page.locator('.settings-savebar')).not.toBeVisible();await policy.getByRole('spinbutton',{name:'旧快照保留天数',exact:true}).fill('60');
+ await policy.getByRole('button',{name:'取消',exact:true}).click();const guard=page.getByRole('dialog',{name:'尚有未保存的修改',exact:true});await expect(guard).toBeVisible();await guard.getByRole('button',{name:'继续编辑',exact:true}).click();await expect(policy.getByRole('spinbutton',{name:'旧快照保留天数',exact:true})).toHaveValue('60');
+ await page.evaluate(()=>(window as any).requestDesktop());const exitGuard=page.getByRole('dialog',{name:'编辑内容尚未保存',exact:true});await expect(exitGuard).toBeVisible();await expect(exitGuard.getByRole('button',{name:/保存并/})).toHaveCount(0);await exitGuard.getByRole('button',{name:'留在设置',exact:true}).click();
+ await page.keyboard.press('Escape');await guard.getByRole('button',{name:'放弃修改并继续',exact:true}).click();await expect(policy).not.toBeVisible();await expect(page.locator('.settings-savebar')).toBeVisible();
+ await page.getByRole('button',{name:'调整保留策略…',exact:true}).click();await expect(policy.getByRole('spinbutton',{name:'旧快照保留天数',exact:true})).toHaveValue('30');expect((await page.evaluate(()=>(window as any).maintenanceCalls)).some((c:any)=>c.cmd==='retention_policy')).toBe(false);
 });

@@ -121,7 +121,7 @@ test('module filters, authorization tools, monitor records and input proposals o
   await page.locator('.auth-advanced-filters>summary').click();await inspect(page.locator('.settings-page'));
   await page.getByRole('button',{name:'授权日志',exact:true}).click();dialog=page.getByRole('dialog',{name:'目录授权日志',exact:true});
   await inspect(dialog);await dialog.getByRole('button',{name:'关闭',exact:true}).click();
-  for(const group of ['常规与启动','扫描与预览','执行与安全']){await page.getByRole('button',{name:'设置分组：'+group,exact:true}).click();await inspect(page.locator('.settings-page'));}
+  for(const group of ['基础与启动','扫描与整理']){await page.getByRole('button',{name:'设置分组：'+group,exact:true}).click();await inspect(page.locator('.settings-page'));}
   await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
   dialog=page.getByRole('dialog',{name:'编辑规则',exact:true});await dialog.getByRole('checkbox',{name:'使用多个动作，按顺序处理',exact:true}).check();await inspect(dialog);
   await dialog.getByRole('button',{name:'关闭编辑',exact:true}).click();
@@ -201,8 +201,8 @@ test('configuration, record and confirmation dialogs preserve hierarchy and fixe
   await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
   await page.getByRole('button',{name:'授予写入权限…',exact:true}).click();
   dialog=await inspect('确认目录权限变更','permissions');await expect(dialog.getByRole('button',{name:'确认变更',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();
-  await page.getByRole('button',{name:'设置分组：集成与高级',exact:true}).click();
-  await page.getByRole('button',{name:'更新右键菜单',exact:true}).click();
+  await page.getByRole('button',{name:'设置分组：投递与系统入口',exact:true}).click();
+  await page.locator('#setting-integration>summary').click();await page.getByRole('button',{name:'更新右键菜单',exact:true}).click();
   dialog=await inspect('安装或更新右键菜单','shell-update');await dialog.getByRole('button',{name:'取消',exact:true}).click();
   await page.getByRole('button',{name:'移除右键菜单',exact:true}).click();
   dialog=await inspect('移除右键菜单','shell-remove');await dialog.getByRole('button',{name:'取消',exact:true}).click();

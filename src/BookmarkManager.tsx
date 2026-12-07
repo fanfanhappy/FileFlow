@@ -1,12 +1,14 @@
 import {Select} from './Select';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Bookmark,Plus,ChevronDown,ChevronUp,ArrowUp,ArrowDown,Trash2} from 'lucide-react';
 import {bookmarkColors,bookmarkConfig,bookmarkItems,type BookmarkConfig,type DropzoneStatus} from './DropzoneSurface';
-export function BookmarkManager({status,locked,onSave}:{status:DropzoneStatus;locked:boolean;onSave:(items:BookmarkConfig[])=>Promise<void>}){
+export function BookmarkManager({status,locked,onSave,onDraft}:{onDraft?:(dirty:boolean,discard:()=>void)=>void;status:DropzoneStatus;locked:boolean;onSave:(items:BookmarkConfig[])=>Promise<void>}){
  const items=bookmarkItems(status),[editing,setEditing]=useState<string|null>(null),[draft,setDraft]=useState<BookmarkConfig|null>(null),[newProfile,setNewProfile]=useState(''),[remove,setRemove]=useState<string|null>(null),[draftNotice,setDraftNotice]=useState('');
  useEffect(()=>{if(editing){const b=items.find(b=>b.id===editing);if(!b){setEditing(null);setDraft(null);}}},[status]);
  const available=status.profiles.filter(p=>p.enabled&&!items.some(b=>b.profileId===p.id));
  const dirty=!!editing&&!!draft&&JSON.stringify(draft)!==JSON.stringify(items.find(b=>b.id===draft.id)?bookmarkConfig(items.find(b=>b.id===draft.id)!):null);
+ const draftCallback=useRef(onDraft);draftCallback.current=onDraft;
+ useEffect(()=>{draftCallback.current?.(dirty,()=>{setEditing(null);setDraft(null);setDraftNotice('');});},[dirty]);
  function edit(b:BookmarkConfig){if(dirty){setDraftNotice('请先保存当前书签，或放弃本次修改后再切换。');return;}setDraftNotice('');if(editing===b.id){setEditing(null);setDraft(null);}else{setEditing(b.id);setDraft(bookmarkConfig(b));}setRemove(null);}
  async function add(){const id=['1','2','3','4'].find(id=>!items.some(b=>b.id===id)),p=available.find(p=>p.id===newProfile)||available[0];if(!id||!p)return;const color=bookmarkColors.find(([c])=>!items.some(b=>b.color===c))?.[0]||'blue';await onSave([...items.map(bookmarkConfig),{id,profileId:p.id,shortName:Array.from(p.name).slice(0,2).join(''),monitor:null,edge:'right',color,position:24,visible:true,size:'standard'}]);}
  async function save(){if(!draft)return;const next=items.map(b=>b.id===draft.id?draft:bookmarkConfig(b)).map(b=>b.edge===draft.edge&&b.monitor===draft.monitor?{...b,position:draft.position}:b);await onSave(next);setEditing(null);setDraft(null);setDraftNotice('');}

@@ -108,7 +108,7 @@ c=sqlite3.connect(sys.argv[1]);assert c.execute('PRAGMA integrity_check').fetcho
  for(const [file,hash] of originals)assert.equal(digest(await fs.readFile(file)),hash);
  await assert.rejects(call(page,'maintenance_compact',{confirmed:false}));await call(page,'maintenance_compact',{confirmed:true});
  console.log('PASS real schema10 migration, >200 history, older exception, monitor SQL filtering, stale plan refusal, confirmed idempotent cleanup, undo after cleanup, physical compaction and source hashes');
- await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：数据与维护',exact:true}).click();await page.locator('.retention-panel').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(project,'work/retention/native-maintenance.png'),fullPage:true});
+ await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：备份与维护',exact:true}).click();await page.locator('.maintenance-details>summary').click();await page.locator('.retention-panel').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(project,'work/retention/native-maintenance.png'),fullPage:true});
  const auto=spawnSync('python',[path.join(project,'tools/seed_lifecycle_fixture.py'),data,'--automatic'],{encoding:'utf8',windowsHide:true});assert.equal(auto.status,0,auto.stderr);
  const policy={...inventory.policy,automatic:true};await assert.rejects(call(page,'retention_policy',{policy,confirmed:false}));await call(page,'retention_policy',{policy,confirmed:true});
  await until(async()=>{const state=await call(page,'retention_inventory');return !state.candidates.some(r=>r.id==='auto-terminal'||r.id==='auto-cache');},75000);

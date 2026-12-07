@@ -176,6 +176,18 @@ pub(crate) fn set_in(c: &Connection, values: Settings, expected: u64) -> Result<
 pub fn reset(mut values: serde_json::Value, group: &str) -> Result<serde_json::Value> {
     let fields: &[&str] = match group {
         "general" => &["startupPage", "defaultProfileId", "closeBehavior"],
+        "behavior" => &[
+            "includeSpecial",
+            "scanPageSize",
+            "previewPageSize",
+            "previewTtlMinutes",
+            "restoreSnapshot",
+            "defaultConflict",
+            "monitorIntervalSeconds",
+            "monitorStableSeconds",
+            "monitorRecursive",
+            "monitorExcluded",
+        ],
         "scan" => &[
             "includeSpecial",
             "scanPageSize",
@@ -255,6 +267,21 @@ mod tests {
         let reset_draft = reset(incomplete, "scan").unwrap();
         assert_eq!(reset_draft["previewTtlMinutes"], 15);
         assert_eq!(reset_draft["monitorStableSeconds"], -20);
+        assert_eq!(get(&c).unwrap().revision, 0);
+    }
+    #[test]
+    fn combined_preferences_reset_preserves_general_and_is_draft_only() {
+        let c = db();
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        value["startupPage"] = serde_json::json!("history");
+        value["previewTtlMinutes"] = serde_json::json!(50);
+        value["monitorStableSeconds"] = serde_json::json!(90);
+        value["defaultConflict"] = serde_json::json!("autoRename");
+        let next = reset(value, "behavior").unwrap();
+        assert_eq!(next["startupPage"], "history");
+        assert_eq!(next["previewTtlMinutes"], 15);
+        assert_eq!(next["monitorStableSeconds"], 30);
+        assert_eq!(next["defaultConflict"], "skip");
         assert_eq!(get(&c).unwrap().revision, 0);
     }
     fn reset_group_error(c: &Connection) -> bool {

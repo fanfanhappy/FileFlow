@@ -41,7 +41,7 @@ test.beforeEach(async({page})=>{
    throw Error('Unexpected directory command '+cmd);
   }}});
  });
- await page.goto('/');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+ await page.goto('/');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
  await expect(page.locator('.auth-root-card')).toHaveCount(5);
  await expect(page.locator('.auth-root-card[data-root-id="downloads"]').getByRole('button',{name:'改为只读',exact:true})).toBeEnabled();
 });
@@ -50,16 +50,16 @@ test('directory search, filters and path actions preserve full Chinese and UNC p
  const cards=page.locator('.auth-root-card');
  await page.getByRole('textbox',{name:'搜索授权目录'}).fill('家庭存储');await expect(cards).toHaveCount(1);
  await expect(cards.locator('.auth-root-path')).toHaveText('\\\\家庭存储\\共享照片\\2026');
- await cards.getByRole('button',{name:'复制路径：家庭照片',exact:true}).click();expect(await page.evaluate(()=>(window as any).copiedPath)).toBe('\\\\家庭存储\\共享照片\\2026');
- await cards.getByRole('button',{name:'打开目录：家庭照片',exact:true}).click();
+ await cards.getByRole('button',{name:'目录详情',exact:true}).click();const details=page.getByRole('dialog',{name:'目录绑定与影响',exact:true});await details.getByRole('button',{name:'复制路径',exact:true}).click();expect(await page.evaluate(()=>(window as any).copiedPath)).toBe('\\\\家庭存储\\共享照片\\2026');
+ await details.getByRole('button',{name:'打开目录',exact:true}).click();await details.getByRole('button',{name:'关闭',exact:true}).click();
  const opened=await page.evaluate(()=>(window as any).authorizationCalls.filter((c:any)=>c.cmd==='authorization_open'));expect(opened[0].args).toEqual({id:'unc'});
  await page.getByRole('textbox',{name:'搜索授权目录'}).fill('');await page.getByRole('combobox',{name:'按权限筛选目录'}).selectOption('readWrite');await expect(cards).toHaveCount(2);
  await page.getByRole('combobox',{name:'按权限筛选目录'}).selectOption('all');await page.locator('.auth-advanced-filters>summary').click();await page.getByRole('combobox',{name:'按绑定筛选目录'}).selectOption('monitored');await expect(cards).toHaveCount(1);await expect(cards).toContainText('下载资料');
- await page.getByRole('combobox',{name:'按绑定筛选目录'}).selectOption('all');await page.getByRole('combobox',{name:'按可用状态筛选目录'}).selectOption('unavailable');await expect(cards).toHaveCount(1);await expect(cards).toContainText('移动硬盘');await expect(cards.getByRole('button',{name:'打开目录：移动硬盘',exact:true})).toBeDisabled();
+ await page.getByRole('combobox',{name:'按绑定筛选目录'}).selectOption('all');await page.getByRole('combobox',{name:'按可用状态筛选目录'}).selectOption('unavailable');await expect(cards).toHaveCount(1);await expect(cards).toContainText('移动硬盘');await cards.getByRole('button',{name:'目录详情',exact:true}).click();await expect(details.getByRole('button',{name:'打开目录',exact:true})).toBeDisabled();
 });
 
 test('batch readonly and unused removals require explicit confirmation and leave an audit trail',async({page})=>{
- await page.getByRole('checkbox',{name:'选择授权目录：下载资料',exact:true}).check();await page.getByRole('checkbox',{name:'选择授权目录：办公备份',exact:true}).check();
+ await page.getByRole('button',{name:'批量管理',exact:true}).click();await page.getByRole('checkbox',{name:'选择授权目录：下载资料',exact:true}).check();await page.getByRole('checkbox',{name:'选择授权目录：办公备份',exact:true}).check();
  await page.getByRole('button',{name:'批量改只读（2）',exact:true}).click();const readonly=page.getByRole('dialog',{name:'批量改为只读',exact:true});
  await expect(readonly).toContainText('办公归档方案');await expect(readonly).toContainText('复制到办公备份');await expect(readonly.getByRole('button',{name:'确认变更',exact:true})).toBeDisabled();
  await readonly.getByRole('button',{name:'取消',exact:true}).click();expect(await page.evaluate(()=>(window as any).authorizationCalls.filter((c:any)=>c.cmd==='authorization_change'))).toEqual([]);
@@ -71,7 +71,7 @@ test('batch readonly and unused removals require explicit confirmation and leave
 });
 
 test('removal impact is explicit and changed references invalidate a prior confirmation',async({page})=>{
- const root=page.locator('.auth-root-card[data-root-id="downloads"]');await root.getByRole('button',{name:'移除授权',exact:true}).click();const dialog=page.getByRole('dialog',{name:'确认移除授权',exact:true});
+ const root=page.locator('.auth-root-card[data-root-id="downloads"]');await root.getByRole('button',{name:'目录详情',exact:true}).click();await page.getByRole('dialog',{name:'目录绑定与影响',exact:true}).getByRole('button',{name:'移除授权',exact:true}).click();const dialog=page.getByRole('dialog',{name:'确认移除授权',exact:true});
  await expect(dialog).toContainText('无法自动撤销');await expect(dialog).toContainText('办公归档方案');await expect(dialog).toContainText('历史批次');
  await page.evaluate(()=>(window as any).changeAuthorizationBindings());await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认移除',exact:true}).click();
  await expect(dialog).not.toBeVisible();await expect(page.getByRole('alert')).toContainText('重新确认');await expect(page.locator('.auth-root-card')).toHaveCount(5);
@@ -81,14 +81,14 @@ test('directory center and impact dialogs remain readable and bounded at desktop
  for(const [size,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){
   await page.setViewportSize({width,height});expect(await page.locator('.settings-controller').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
   await page.screenshot({path:`work/authorization/center-${size}.png`,fullPage:true});
-  await page.locator('.auth-root-card[data-root-id="downloads"]').getByRole('button',{name:'绑定与影响',exact:true}).click();const dialog=page.getByRole('dialog',{name:'目录绑定与影响',exact:true});
+  await page.locator('.auth-root-card[data-root-id="downloads"]').getByRole('button',{name:'目录详情',exact:true}).click();const dialog=page.getByRole('dialog',{name:'目录绑定与影响',exact:true});
   await expect(dialog.getByRole('button',{name:'关闭',exact:true})).toBeInViewport();expect(await dialog.locator('.workflow-dialog-content').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
   await page.screenshot({path:`work/authorization/impact-${size}.png`,fullPage:true});await dialog.getByRole('button',{name:'关闭',exact:true}).click();
  }
 });
 
 test('directory tools remain visible while only the card list scrolls, including expanded compact controls',async({page})=>{
- await page.goto('/?many-roots=1');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+ await page.goto('/?many-roots=1');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
  await expect(page.locator('.auth-root-card')).toHaveCount(25);
  for(const [width,height] of [[1440,1000],[1000,650],[1100,700]]){
   await page.setViewportSize({width,height});
@@ -101,7 +101,7 @@ test('directory tools remain visible while only the card list scrolls, including
   expect(await page.locator('.settings-controller').evaluate(el=>el.scrollTop)).toBe(0);
   await list.focus();await page.keyboard.press('End');await expect.poll(()=>list.evaluate(el=>el.scrollTop)).toBeGreaterThan(100);await expect(page.getByRole('textbox',{name:'搜索授权目录'})).toBeInViewport();
   await page.screenshot({path:`work/scrolling/directories-default-${width}.png`,fullPage:true});
-  await page.getByRole('checkbox',{name:'选择授权目录：临时资料',exact:true}).check();
+  if(await page.getByRole('button',{name:'批量管理',exact:true}).count())await page.getByRole('button',{name:'批量管理',exact:true}).click();await page.getByRole('checkbox',{name:'选择授权目录：临时资料',exact:true}).check();
   await page.locator('.auth-advanced-filters>summary').click();
   expect((await list.boundingBox())!.height).toBeGreaterThan(150);
   await expect(page.getByRole('combobox',{name:'按绑定筛选目录'})).toBeInViewport();
