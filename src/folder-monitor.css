@@ -72,6 +72,7 @@
 .monitor-records-header h3>svg{color:#6e8ca8}
 .monitor-record-filter{display:flex;align-items:center;gap:8px;font-size:10px;color:#7b8c9d;flex-shrink:0}
 .monitor-record-filter select{font-size:11px;min-height:29px;max-width:155px;background:#fff}
+.monitor-attention-jump{margin-left:auto;font-size:11px;min-height:29px;padding:4px 8px;color:#986a32;border-color:#e5cfaa;background:#fff8e9}
 .monitor-record-table-wrap{overflow-x:auto;padding:0 12px 7px}
 .folder-monitor-page .monitor-record-table{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0 7px}
 .monitor-record-table .run-time-col{width:14%}.monitor-record-table .run-source-col{width:18%}.monitor-record-table .run-state-col{width:16%}.monitor-record-table .run-count-col{width:11%}.monitor-record-table .run-action-col{width:104px}

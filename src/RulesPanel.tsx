@@ -47,14 +47,14 @@ function RuleCard({rule,color,saved,visible,expanded,onOpen,onClose,onSave,onDel
  const [singleConfirm,setSingleConfirm]=useState(false),[actionUndo,setActionUndo]=useState<Rule['actions']>();
  function singleAction(){const first=draft.actions?.[0];setActionUndo(draft.actions);change({...draft,...first,actions:[]});setSingleConfirm(false);}
  const [testRootId,setTestRootId]=useState(rootId);
- const [testResult,setTestResult]=useState<RuleTestResult|null>(null),[testFilter,setTestFilter]=useState('all'),[testing,setTesting]=useState(false);
+ const [testResult,setTestResult]=useState<RuleTestResult|null>(null),[testFilter,setTestFilter]=useState('matched'),[testing,setTesting]=useState(false);
  const testGeneration=useRef(0);useEffect(()=>{setTestRootId(rootId);testGeneration.current++;setTestResult(null);},[rootId]);
  const change=(value:Rule)=>{testGeneration.current++;setTestResult(null);setDraft(value);setError('');setNotice('');};
  function switchMode(value:boolean){if(value===advanced)return;try{if(value)setJson(JSON.stringify(draft,null,2));else setDraft(parseRule(json,rule.id));setAdvanced(value);content.current?.scrollTo({top:0});setError('');}catch(e){setError(String(e));}}
  async function save(){setError('');setToggleError('');setNotice('');setPending(true);try{if(!advanced&&variableError)throw Error(variableError);const value=advanced?parseRule(json,rule.id):draft;await onSave(value);ruleBaseline.current=value;setDraft(value);if(advanced)setJson(JSON.stringify(value,null,2));setNotice('已保存');onClose();}catch(e){setError(String(e));}finally{setPending(false);}}
  function remove(){onDelete();}
  async function duplicate(){setPending(true);setError('');try{await onDuplicate(rule.id);onClose();}catch(e){setError(String(e));}finally{setPending(false);}}
- async function testRule(offset=0,filter='all',reuse=false){const generation=++testGeneration.current;setPending(true);setTesting(true);if(!reuse)setTestResult(null);setError('');try{const r=advanced?parseRule(json,rule.id):draft;const result=await call<RuleTestResult>('rule_test',{rootId:testRootId,rule:r,offset,filter,testId:reuse?testResult?.testId:null});if(generation===testGeneration.current){setTestResult(result);setTestFilter(filter);}}catch(e){if(generation===testGeneration.current)setError(String(e));}finally{setPending(false);setTesting(false);}}
+ async function testRule(offset=0,filter='matched',reuse=false){const generation=++testGeneration.current;setPending(true);setTesting(true);if(!reuse)setTestResult(null);setError('');try{const r=advanced?parseRule(json,rule.id):draft;const result=await call<RuleTestResult>('rule_test',{rootId:testRootId,rule:r,offset,filter,testId:reuse?testResult?.testId:null});if(generation===testGeneration.current){setTestResult(result);setTestFilter(filter);}}catch(e){if(generation===testGeneration.current)setError(String(e));}finally{setPending(false);setTesting(false);}}
  async function toggle(){
   if(working||toggleLock.current)return;
   if(!saved){try{const current=advanced?parseRule(json,rule.id):draft;const next={...current,enabled:!current.enabled};change(next);setToggleError('');if(advanced)setJson(JSON.stringify(next,null,2));}catch{setToggleError('请先修正 JSON，再设置新规则的启用状态');}return;}

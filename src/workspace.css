@@ -83,6 +83,19 @@ tr[data-state=failed] .record-reasons p,tr[data-state=blocked] .record-reasons p
 .organizer-summary select{margin-left:auto;font-size:11px;min-height:29px}
 .organizer-table-section{margin:0;min-height:150px}
 .organizer-table .select-col{width:34px}.organizer-table .source-col{width:23%}.organizer-table .action-col{width:15%}.organizer-table .target-col{width:25%}
+.organizer-table td{padding:8px 10px;white-space:nowrap;line-height:1.5;vertical-align:middle}
+.organizer-table .path-line{margin:0;line-height:1.5}
+.organizer-table .path-line>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
+.organizer-table .operation-explanation{margin-top:5px}
+.organizer-table .operation-reason-summary{margin-top:5px;line-height:1.5}
+.organizer-table tr[data-state=unmatched] td{color:#728395}
+.organizer-table tr[data-state=unmatched] .operation-explanation,.organizer-table tr[data-state=unmatched] .operation-reason-summary{display:none}
+.muted-action{color:#9aa8b6}
+.organizer-filter{min-width:132px}
+.organizer-filter option{white-space:nowrap}
+.organizer-empty{padding:34px 20px}
+.organizer-empty p{max-width:680px}
+.organizer-empty .workflow-toolbar{justify-content:center;margin-top:4px}
 .workflow-page .organizer-table td:first-child,.workflow-page .organizer-table th:first-child{padding-inline:7px}
 .record-rule{display:block;font-size:11px;font-weight:500;color:#506d88;margin-bottom:5px}
 .organizer-table .record-secondary{font-size:10px}

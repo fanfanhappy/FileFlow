@@ -726,10 +726,15 @@ pub fn page(c: &Connection, id: &str, offset: u64, limit: u64, filter: &str) -> 
     let counts = counts(c, id)?;
     let total = if filter == "all" {
         counts.values().sum()
+    } else if filter == "attention" {
+        ["ready", "conflict", "blocked"]
+            .iter()
+            .map(|state| counts.get(*state).copied().unwrap_or(0))
+            .sum()
     } else {
         *counts.get(filter).unwrap_or(&0)
     };
-    let mut q=sql(c.prepare("SELECT payload,state,error FROM operations WHERE batch_id=?1 AND (?2='all' OR state=?2) ORDER BY position LIMIT ?3 OFFSET ?4"))?;
+    let mut q=sql(c.prepare("SELECT payload,state,error FROM operations WHERE batch_id=?1 AND (?2='all' OR (?2='attention' AND state IN ('ready','conflict','blocked')) OR state=?2) ORDER BY position LIMIT ?3 OFFSET ?4"))?;
     let rows = sql(
         q.query_map(params![id, filter, limit.min(500), offset], |r| {
             Ok((
@@ -1390,6 +1395,21 @@ mod tests {
         c.execute("UPDATE operations SET state='blocked' WHERE id=?1", [&id])
             .unwrap();
         assert!(selection_page(&c, &p.batch.id, std::slice::from_ref(&id), 0).is_err());
+    }
+    #[test]
+    fn attention_page_contains_ready_conflict_and_blocked_but_not_unmatched() {
+        let (_root, _db, mut c, scan) = fixture("copy");
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let id = p.rows[0].id.clone();
+        let attention = page(&c, &p.batch.id, 0, 10, "attention").unwrap();
+        assert_eq!(attention.total, 1);
+        assert_eq!(attention.rows.len(), 1);
+        c.execute("UPDATE operations SET state='unmatched' WHERE id=?1", [&id])
+            .unwrap();
+        let attention = page(&c, &p.batch.id, 0, 10, "attention").unwrap();
+        assert_eq!(attention.total, 0);
+        assert!(attention.rows.is_empty());
+        assert_eq!(page(&c, &p.batch.id, 0, 10, "all").unwrap().total, 1);
     }
     #[test]
     fn archived_flag_comes_from_record_not_the_list_filter() {

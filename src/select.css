@@ -25,6 +25,9 @@
   min-inline-size:0;min-block-size:30px;padding:6px 8px;gap:8px;border-radius:3px;
   white-space:normal;overflow-wrap:anywhere;line-height:1.5;
  }
+ select.short-options{min-inline-size:132px}
+ select.short-options::picker(select){inline-size:max(anchor-size(width),132px)}
+ select.short-options option{white-space:nowrap;overflow-wrap:normal}
  select option::checkmark{flex-shrink:0;color:#477dd0}
  select option:checked{background:#eaf1fc;color:#2c62a9;font-weight:600}
  select option:where(:hover,:focus-visible){background:#f0f5fc;outline:2px solid #86abdc;outline-offset:-2px}
