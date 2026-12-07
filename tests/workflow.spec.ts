@@ -40,8 +40,8 @@ test('execution and undo each require a separate checked confirmation; queued ta
  expect(await page.evaluate(()=>(window as any).workflowCalls.filter((c:any)=>c.cmd==='plan_execute').length)).toBe(0);
  await page.getByRole('button',{name:'执行所选 1 项',exact:true}).click();
  await modal.getByRole('checkbox').check();await modal.getByRole('button',{name:'确认执行',exact:true}).click();
- await expect(page.getByText('完成 1 项')).toBeVisible();
- await page.getByRole('button',{name:'查看详情',exact:true}).click();
+ await page.getByRole('button',{name:'查看本次历史',exact:true}).click();await expect(page.getByText('完成 1 项')).toBeVisible();
+ await expect(page.getByRole('dialog',{name:'操作批次详情',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'撤销本批次…',exact:true}).click();
  modal=page.getByRole('dialog',{name:'确认撤销本批次',exact:true});
  await expect(modal.getByRole('button',{name:'确认撤销',exact:true})).toBeDisabled();
@@ -85,7 +85,7 @@ test('write access requires confirmation; compound rule and monitored profile sa
  await scheme.getByRole('button',{name:'＋ 新建方案'}).click();await scheme.getByLabel('方案名称',{exact:true}).fill('发票方案');
  await scheme.getByLabel('D:\\Disposable',{exact:true}).check();await scheme.getByLabel('监听目录变化，仅生成待确认任务').check();
  await scheme.getByLabel('检查间隔（秒，最小30）').fill('30');await scheme.getByRole('button',{name:'保存方案'}).click();
- await expect(scheme).toHaveCount(0);await expect(page.getByRole('combobox',{name:'规则方案',exact:true})).toHaveValue(await page.evaluate(()=>(window as any).savedProfiles()[1].id));
+ await expect(scheme).toHaveCount(0);await expect(page.getByRole('combobox',{name:'规则方案',exact:true})).toHaveValue('default');await page.getByRole('combobox',{name:'规则方案',exact:true}).selectOption(await page.evaluate(()=>(window as any).savedProfiles()[1].id));
  await page.getByRole('button',{name:'新建规则',exact:true}).click();const rule=page.getByRole('dialog',{name:'编辑规则',exact:true});
  await rule.getByLabel('规则名称',{exact:true}).fill('多条件归档');await rule.getByRole('combobox',{name:'文件属性',exact:true}).selectOption('all');
  await rule.getByRole('combobox',{name:'文件属性',exact:true}).nth(1).selectOption('extensions');await rule.getByLabel('扩展名（用逗号分隔）').fill('pdf,docx');

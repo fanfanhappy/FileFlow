@@ -58,7 +58,8 @@ test('directory records are opened from their card and only preview the selected
  await filter.selectOption('pending');await expect(table.locator('tbody tr')).toHaveCount(1);
  await filter.selectOption('all');await expect(table.locator('tbody tr')).toHaveCount(3);
  await filter.selectOption('pending');await table.getByRole('button',{name:'检查预览',exact:true}).click();
- await expect(dialog).not.toBeVisible();await expect(page.getByText('方案：下载目录分类',{exact:true})).toBeVisible();
+ await expect(dialog).not.toBeVisible();await expect(page.locator('.organizer-summary').getByText('方案：下载目录分类',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'返回监控记录 · 下载目录',exact:true}).click();await expect(dialog).toBeVisible();await expect(filter).toHaveValue('pending');
  const calls=await page.evaluate(()=>(window as any).presentationCalls);
  expect(calls.filter((c:any)=>c.cmd==='preview_resume').map((c:any)=>c.args.id)).toEqual(['preview-batch']);
  expect(calls.filter((c:any)=>c.cmd==='folder_monitor_runs').every((c:any)=>c.args.monitorId==='m1')).toBe(true);
@@ -69,7 +70,7 @@ test('multiple monitor states and long paths fit wide and compact desktop layout
  const cards=page.locator('.monitor-cards');
  await expect(cards.getByText('监控中',{exact:true})).toBeVisible();
  await expect(cards.getByText('已暂停',{exact:true})).toBeVisible();
- await expect(cards.getByText('已关闭',{exact:true})).toBeVisible();
+ await expect(cards.getByText('已停止',{exact:true})).toBeVisible();
  await expect(cards.locator('.monitor-path').first()).toHaveText('D:\\AI_Work\\FileFlow_Test\\下载资料与待整理文件\\输入');
  await expect(cards.locator('.monitor-path').nth(2)).toHaveText('\\\\家庭存储\\共享照片\\2026');
  await page.setViewportSize({width:1440,height:1000});

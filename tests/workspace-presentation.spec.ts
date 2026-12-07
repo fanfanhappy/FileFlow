@@ -125,7 +125,7 @@ test('module filters, authorization tools, monitor records and input proposals o
   await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
   dialog=page.getByRole('dialog',{name:'编辑规则',exact:true});await dialog.getByRole('checkbox',{name:'使用多个动作，按顺序处理',exact:true}).check();await inspect(dialog);
   await dialog.getByRole('button',{name:'关闭编辑',exact:true}).click();
-  await page.evaluate(()=>{(window as any).dialogDrop=true;});dialog=page.getByRole('dialog',{name:'选择整理方案',exact:true});
+  await page.evaluate(()=>{(window as any).dialogDrop=true;});await page.getByRole('button',{name:/^待处理/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();dialog=page.getByRole('dialog',{name:'选择整理方案',exact:true});
   await inspect(dialog);await dialog.getByRole('button',{name:'取消',exact:true}).click();
  }
 });
@@ -223,11 +223,11 @@ test('configuration, record and confirmation dialogs preserve hierarchy and fixe
   dialog=await inspect('删除规则','rule-delete');await dialog.getByRole('button',{name:'取消',exact:true}).click();
   await page.getByRole('button',{name:'管理方案',exact:true}).click();
   dialog=await inspect('管理规则方案','profile-settings');await dialog.getByRole('button',{name:'常用模板',exact:true}).click();
-  await expect(dialog.getByRole('button',{name:'使用此模板',exact:true})).toBeVisible();await inspect('管理规则方案','profile-templates');
+  await expect(dialog.getByRole('button',{name:'创建模板副本',exact:true})).toBeVisible();await inspect('管理规则方案','profile-templates');
   await dialog.getByRole('button',{name:'备份恢复',exact:true}).click();await expect(dialog.getByRole('button',{name:'恢复为新方案',exact:true})).toBeVisible();await inspect('管理规则方案','profile-backups');
   await dialog.getByRole('button',{name:'关闭对话框',exact:true}).click();
   await page.evaluate(()=>{(window as any).dialogDrop=true;});
-  dialog=await inspect('选择整理方案','input-proposal');await expect(dialog.getByRole('button',{name:'生成整理预览',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await page.getByRole('button',{name:/^待处理/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();dialog=await inspect('选择整理方案','input-proposal');await expect(dialog.getByRole('button',{name:'生成整理预览',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();
  }
  const calls=await page.evaluate(()=>(window as any).workspaceCalls);
  expect(calls.some((c:any)=>['plan_execute','batch_undo','plan_resume','root_permissions','shell_install','shell_remove','folder_monitor_save','folder_monitor_delete','rule_delete','profile_delete','drop_preview'].includes(c.cmd))).toBe(false);

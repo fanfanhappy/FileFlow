@@ -93,6 +93,8 @@ pub struct Batch {
     pub status: String,
     pub token: String,
     pub rules_hash: String,
+    #[serde(default)]
+    pub archived: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -656,6 +658,7 @@ pub fn create_custom_preview(
         .ok_or("方案不存在")?;
     let operations = build_operations(c, scan, &profile, rules)?;
     let batch = Batch {
+        archived: false,
         id: uuid::Uuid::new_v4().to_string(),
         root_id: scan.root_id.clone(),
         profile_id: profile.id.clone(),
@@ -703,6 +706,13 @@ pub fn batch(c: &Connection, id: &str) -> Result<Batch> {
     ))?;
     let mut b: Batch = decode(&payload)?;
     b.status = status;
+    b.archived = c
+        .query_row(
+            "SELECT archived FROM record_meta WHERE kind='batches' AND id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
     Ok(b)
 }
 fn counts(c: &Connection, id: &str) -> Result<BTreeMap<String, u64>> {
@@ -744,6 +754,37 @@ pub fn page(c: &Connection, id: &str, offset: u64, limit: u64, filter: &str) -> 
         batch,
         rows,
         counts,
+        total,
+        offset,
+    })
+}
+/// A bounded, read-only manifest of the exact selection shown at confirmation.
+pub fn selection_page(c: &Connection, id: &str, selected: &[String], offset: u64) -> Result<Page> {
+    let unique: HashSet<_> = selected.iter().collect();
+    if selected.is_empty()
+        || selected.len() > 10000
+        || unique.len() != selected.len()
+        || offset > 10000
+    {
+        return Err("请选择1至10000项独立操作".into());
+    }
+    let batch = batch(c, id)?;
+    if batch.status != "preview" || batch.expires_at < core::now() {
+        return Err("预览已失效，请重新生成并检查".into());
+    }
+    let selection = json(selected)?;
+    let total:u64=sql(c.query_row("SELECT COUNT(*) FROM operations WHERE batch_id=?1 AND state='ready' AND id IN (SELECT value FROM json_each(?2))",params![id,selection],|r|r.get(0)))?;
+    if total != selected.len() as u64 {
+        return Err("所选操作已变化或不属于此预览，请重新检查".into());
+    }
+    let mut q=sql(c.prepare("SELECT payload FROM operations WHERE batch_id=?1 AND id IN (SELECT value FROM json_each(?2)) ORDER BY position LIMIT 100 OFFSET ?3"))?;
+    let rows = sql(q.query_map(params![id, selection, offset], |r| r.get::<_, String>(0)))?
+        .map(|r| decode(&sql(r)?))
+        .collect::<Result<Vec<Operation>>>()?;
+    Ok(Page {
+        batch,
+        rows,
+        counts: counts(c, id)?,
         total,
         offset,
     })
@@ -1329,6 +1370,38 @@ mod tests {
             .unwrap();
         let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
         (root, db, c, scan)
+    }
+    #[test]
+    fn selection_manifest_is_exact_bounded_and_readonly() {
+        let (root, _db, mut c, scan) = fixture("copy");
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let id = p.rows[0].id.clone();
+        let page = selection_page(&c, &p.batch.id, std::slice::from_ref(&id), 0).unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.rows[0].source, "a.pdf");
+        assert!(selection_page(&c, &p.batch.id, &[], 0).is_err());
+        assert!(selection_page(&c, &p.batch.id, &[id.clone(), id.clone()], 0).is_err());
+        assert!(selection_page(&c, &p.batch.id, &["foreign-operation".into()], 0).is_err());
+        assert_eq!(
+            fs::read(root.path().join("a.pdf")).unwrap(),
+            b"original-content"
+        );
+        assert!(!root.path().join("docs").exists());
+        c.execute("UPDATE operations SET state='blocked' WHERE id=?1", [&id])
+            .unwrap();
+        assert!(selection_page(&c, &p.batch.id, std::slice::from_ref(&id), 0).is_err());
+    }
+    #[test]
+    fn archived_flag_comes_from_record_not_the_list_filter() {
+        let (_root, _db, mut c, scan) = fixture("copy");
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        assert!(!batch(&c, &p.batch.id).unwrap().archived);
+        c.execute(
+            "UPDATE record_meta SET archived=1 WHERE kind='batches' AND id=?1",
+            [&p.batch.id],
+        )
+        .unwrap();
+        assert!(page(&c, &p.batch.id, 0, 10, "all").unwrap().batch.archived);
     }
     #[test]
     fn insufficient_space_pauses_before_mutation_and_failed_retry_is_preview_only() {

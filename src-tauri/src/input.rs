@@ -1,7 +1,7 @@
 use super::{commands, BusyGuard, State};
 use fileflow::{core, organizer};
 use rusqlite::params;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 use tauri::{Emitter, Manager};
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DropProposal {
     pub id: String,
@@ -19,6 +19,8 @@ pub struct DropProposal {
     pub origin: String,
     pub profile_id: Option<String>,
     pub requires_authorization: bool,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 fn authorization_roots(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     fileflow::external::authorization_roots(paths)
@@ -63,7 +65,19 @@ pub fn propose_with_profile(
         origin: origin.into(),
         profile_id,
         requires_authorization,
+        error: None,
     };
+    {
+        let c = s.db.lock().map_err(|e| e.to_string())?;
+        init_requests(&c)?;
+        let count: u64 = c
+            .query_row("SELECT COUNT(*) FROM external_requests", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if count >= 32 {
+            return Err("待确认的外部请求已达32项，请先处理现有请求".into());
+        }
+        store_request(&c, &proposal)?;
+    }
     let mut pending = s.pending_drops.lock().map_err(|e| e.to_string())?;
     let mut proposals = s.pending_proposals.lock().map_err(|e| e.to_string())?;
     if pending.len() >= 32 {
@@ -74,7 +88,200 @@ pub fn propose_with_profile(
     drop(proposals);
     drop(pending);
     let _ = app.emit("fileflow:drop-proposal", &proposal);
+    let _ = app.emit("fileflow:queue-updated", ());
     Ok(proposal)
+}
+fn init_requests(c: &rusqlite::Connection) -> Result<(), String> {
+    c.execute_batch("CREATE TABLE IF NOT EXISTS external_requests(id TEXT PRIMARY KEY,payload TEXT NOT NULL,created INTEGER NOT NULL)").map_err(|e|e.to_string())
+}
+fn store_request(c: &rusqlite::Connection, p: &DropProposal) -> Result<(), String> {
+    c.execute("INSERT INTO external_requests VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",params![p.id,serde_json::to_string(p).map_err(|e|e.to_string())?,core::now()]).map(|_|()).map_err(|e|e.to_string())
+}
+fn update_request(app: &tauri::AppHandle, p: &DropProposal) -> Result<(), String> {
+    let s = app.state::<State>();
+    let stored = (|| {
+        let c = s.db.lock().map_err(|e| e.to_string())?;
+        store_request(&c, p)
+    })();
+    if let Ok(mut queue) = s.pending_proposals.lock() {
+        if let Some(current) = queue.iter_mut().find(|v| v.id == p.id) {
+            *current = p.clone();
+        }
+    }
+    let _ = app.emit("fileflow:queue-updated", ());
+    stored
+}
+fn retire_request(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
+    let s = app.state::<State>();
+    s.db.lock()
+        .map_err(|e| e.to_string())?
+        .execute("DELETE FROM external_requests WHERE id=?1", [id])
+        .map_err(|e| e.to_string())?;
+    if let Ok(mut p) = s.pending_drops.lock() {
+        p.remove(id);
+    }
+    if let Ok(mut q) = s.pending_proposals.lock() {
+        q.retain(|p| p.id != id);
+    }
+    let _ = app.emit("fileflow:queue-updated", ());
+    Ok(())
+}
+fn prepare_request(
+    app: &tauri::AppHandle,
+    id: &str,
+    profile: &str,
+) -> Result<Vec<organizer::Page>, String> {
+    let s = app.state::<State>();
+    let paths = s
+        .pending_drops
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(id)
+        .cloned()
+        .ok_or("外部请求已失效，请重新提交")?;
+    let result =
+        fileflow::external::prepare(&mut commands::open_db(app)?, &paths, profile, &s.cancel);
+    match &result {
+        Ok(pages) => {
+            if let Err(error) = retire_request(app, id) {
+                if let Some(mut p) = s
+                    .pending_proposals
+                    .lock()
+                    .ok()
+                    .and_then(|q| q.iter().find(|p| p.id == id).cloned())
+                {
+                    p.error = Some(format!(
+                        "预览已生成，但请求记录未更新：{error}；请检查待处理预览"
+                    ));
+                    let _ = update_request(app, &p);
+                }
+                return Err(format!("预览已生成，但请求记录未更新：{error}"));
+            }
+            super::dropzone::preview_ready(app, id, pages);
+        }
+        Err(error) => {
+            if let Some(mut p) = s
+                .pending_proposals
+                .lock()
+                .ok()
+                .and_then(|q| q.iter().find(|p| p.id == id).cloned())
+            {
+                p.error = Some(error.clone());
+                let _ = update_request(app, &p);
+            }
+            super::dropzone::request_feedback(app, id, "error", error);
+        }
+    }
+    result
+}
+#[tauri::command]
+pub fn drop_list(s: tauri::State<State>) -> Result<Vec<DropProposal>, String> {
+    Ok(s.pending_proposals
+        .lock()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .cloned()
+        .collect())
+}
+/// Background bookmark previews never depend on a visible or unthrottled webview.
+pub fn start_requests(app: tauri::AppHandle) -> Result<(), String> {
+    {
+        let s = app.state::<State>();
+        let c = s.db.lock().map_err(|e| e.to_string())?;
+        init_requests(&c)?;
+        let mut stmt = c
+            .prepare("SELECT payload FROM external_requests ORDER BY created,id LIMIT 32")
+            .map_err(|e| e.to_string())?;
+        let values = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        for value in values {
+            let p: DropProposal = serde_json::from_str(&value.map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            s.pending_drops
+                .lock()
+                .map_err(|e| e.to_string())?
+                .insert(p.id.clone(), p.paths.iter().map(PathBuf::from).collect());
+            s.pending_proposals
+                .lock()
+                .map_err(|e| e.to_string())?
+                .push_back(p);
+        }
+    }
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(400));
+        let s = app.state::<State>();
+        if app
+            .state::<super::desktop::Desktop>()
+            .quitting
+            .load(Ordering::SeqCst)
+        {
+            continue;
+        }
+        let proposal = s.pending_proposals.lock().ok().and_then(|q| {
+            q.iter()
+                .find(|p| {
+                    p.origin == "floatingDrop"
+                        && !p.requires_authorization
+                        && p.error.is_none()
+                        && p.profile_id.is_some()
+                })
+                .cloned()
+        });
+        let Some(mut proposal) = proposal else {
+            continue;
+        };
+        if s.busy.swap(true, Ordering::SeqCst) {
+            continue;
+        }
+        let _guard = BusyGuard(&s.busy);
+        s.cancel.store(false, Ordering::SeqCst);
+        let known = (|| {
+            let c = commands::open_db(&app)?;
+            let roots = organizer::roots(&c)?;
+            let paths = proposal.paths.iter().map(PathBuf::from).collect::<Vec<_>>();
+            Ok::<bool, String>(authorization_roots(&paths)?.iter().all(|p| {
+                roots.iter().any(|r| {
+                    core::authorized(Path::new(&r.path)).is_ok_and(|root| p.starts_with(root))
+                })
+            }))
+        })();
+        match known {
+            Ok(true) => {
+                let _ = prepare_request(
+                    &app,
+                    &proposal.id,
+                    proposal.profile_id.as_deref().unwrap_or(""),
+                );
+            }
+            Ok(false) => {
+                proposal.requires_authorization = true;
+                if let Err(error) = update_request(&app, &proposal) {
+                    let _ = app.emit(
+                        "fileflow:input-error",
+                        format!("外部请求状态尚未保存：{error}"),
+                    );
+                }
+                super::dropzone::request_feedback(
+                    &app,
+                    &proposal.id,
+                    "authorization",
+                    "需要确认只读访问 · 点击处理",
+                );
+            }
+            Err(e) => {
+                proposal.error = Some(e.clone());
+                if let Err(error) = update_request(&app, &proposal) {
+                    let _ = app.emit(
+                        "fileflow:input-error",
+                        format!("外部请求状态尚未保存：{error}"),
+                    );
+                }
+                super::dropzone::request_feedback(&app, &proposal.id, "error", &e);
+            }
+        }
+    });
+    Ok(())
 }
 #[tauri::command]
 pub fn drop_pending(s: tauri::State<State>) -> Result<Option<DropProposal>, String> {
@@ -102,35 +309,16 @@ pub async fn drop_preview(
     tauri::async_runtime::spawn_blocking(move || {
         let s = app.state::<State>();
         let _guard = BusyGuard(&s.busy);
-        let paths = s
-            .pending_drops
-            .lock()
-            .map_err(|e| e.to_string())?
-            .get(&id)
-            .cloned()
-            .ok_or("外部请求已失效，请重新提交")?;
-        let mut c = commands::open_db(&app)?;
-        let pages = fileflow::external::prepare(&mut c, &paths, &profile_id, &s.cancel)?;
-        if let Ok(mut pending) = s.pending_drops.lock() {
-            pending.remove(&id);
-        }
-        if let Ok(mut queue) = s.pending_proposals.lock() {
-            queue.retain(|p| p.id != id);
-        }
-        super::dropzone::preview_ready(&app, &id, &pages);
-        Ok(pages)
+        prepare_request(&app, &id, &profile_id)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub fn drop_dismiss(id: String, s: tauri::State<State>) {
-    if let Ok(mut pending) = s.pending_drops.lock() {
-        pending.remove(&id);
-    }
-    if let Ok(mut queue) = s.pending_proposals.lock() {
-        queue.retain(|p| p.id != id);
-    }
+pub fn drop_dismiss(id: String, app: tauri::AppHandle) -> Result<(), String> {
+    retire_request(&app, &id)?;
+    super::dropzone::request_feedback(&app, &id, "cancelled", "本次投递已取消");
+    Ok(())
 }
 #[tauri::command]
 pub async fn drop_accept(
@@ -165,6 +353,7 @@ pub async fn drop_accept(
     if let Ok(mut queue) = s.pending_proposals.lock() {
         queue.retain(|p| p.id != id);
     }
+    retire_request(&app, &id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let s = app.state::<State>();
         let _guard = BusyGuard(&s.busy);
@@ -486,6 +675,38 @@ fn monitor_signature(scan: &core::Scan) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn external_request_retains_consent_scope_and_error_across_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queue.db");
+        let c = rusqlite::Connection::open(&path).unwrap();
+        init_requests(&c).unwrap();
+        let p = DropProposal {
+            id: "request-one".into(),
+            paths: vec!["D:\\样本\\甲.txt".into()],
+            authorization_roots: vec!["D:\\样本".into()],
+            origin: "floatingDrop".into(),
+            profile_id: Some("office".into()),
+            requires_authorization: true,
+            error: Some("等待只读授权".into()),
+        };
+        store_request(&c, &p).unwrap();
+        drop(c);
+        let c = rusqlite::Connection::open(&path).unwrap();
+        init_requests(&c).unwrap();
+        let text: String = c
+            .query_row(
+                "SELECT payload FROM external_requests WHERE id=?1",
+                [&p.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let restored: DropProposal = serde_json::from_str(&text).unwrap();
+        assert!(restored.requires_authorization);
+        assert_eq!(restored.paths, p.paths);
+        assert_eq!(restored.profile_id, p.profile_id);
+        assert_eq!(restored.error, p.error);
+    }
     #[test]
     fn monitor_detects_readonly_and_subsecond_changes() {
         let dir = tempfile::tempdir().unwrap();

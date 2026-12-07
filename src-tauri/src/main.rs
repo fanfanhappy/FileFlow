@@ -366,6 +366,7 @@ fn main() {
             lifecycle_commands::start(app.handle());
             desktop::start(app.handle());
             dropzone::start(app.handle());
+            input::start_requests(app.handle().clone()).map_err(std::io::Error::other)?;
             entrypoints::start(app.handle().clone(), launch.request);
             input::start_monitor(app.handle().clone());
             monitor_commands::start(app.handle().clone());
@@ -461,6 +462,7 @@ fn main() {
                     commands::profile_from_template,
                     commands::preview_create,
                     commands::preview_page,
+                    commands::preview_selection,
                     commands::preview_ready_ids,
                     commands::rule_test,
                     commands::rule_template_preview,
@@ -495,6 +497,7 @@ fn main() {
                     shell_menu::shell_install,
                     shell_menu::shell_remove,
                     input::drop_pending,
+                    input::drop_list,
                     input::drop_preview,
                     input::drop_dismiss,
                     input::drop_accept,

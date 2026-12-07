@@ -23,6 +23,7 @@ test('native drop proposal needs explicit read permission and opens a scoped rea
   }}});
  });
  await page.goto('/');await expect.poll(()=>page.evaluate(()=>(window as any).emitNativeDrop())).toBe(true);
+ await expect(page.getByRole('dialog',{name:'选择整理方案',exact:true})).not.toBeVisible();await page.getByRole('button',{name:/^待处理/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();
  const modal=page.getByRole('dialog',{name:'选择整理方案',exact:true});
  await expect(modal).toContainText('D:\\Temporary');
  await expect(modal.getByRole('button',{name:'生成整理预览'})).toBeDisabled();

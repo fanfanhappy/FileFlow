@@ -107,6 +107,9 @@ try {
 
   await emitDrop([path.join(unknown, '新来源.txt')]);
   const dialog = page.getByRole('dialog', {name: '选择整理方案', exact: true});
+  await page.getByRole('button',{name:'待处理 拖入文件与目录监听',exact:true}).click();
+  await until(async()=>(await page.getByRole('button',{name:'检查投递',exact:true}).count())===1);
+  await page.getByRole('button',{name:'检查投递',exact:true}).click();
   await until(async () => await dialog.count());
   assert.equal(await dialog.getByRole('button', {name: '生成整理预览', exact: true}).isEnabled(), false);
   assert.equal((await call(page, 'root_list')).length, 1);
@@ -125,6 +128,9 @@ try {
   const shortcut = JSON.parse(inspected.stdout.trim());
   assert.equal(shortcut.target.toLowerCase(), binary.toLowerCase()); assert.equal(shortcut.arguments, '--send-to --');
   await forward(['--send-to', '--', ...names.slice(0, 2).map(n => path.join(source, n))]);
+  await page.getByRole('button',{name:'待处理 拖入文件与目录监听',exact:true}).click();
+  await until(async()=>(await page.getByRole('button',{name:'检查投递',exact:true}).count())===1);
+  await page.getByRole('button',{name:'检查投递',exact:true}).click();
   await until(async () => await dialog.count()); assert.match(await dialog.innerText(), /来自 Windows 发送到/);
   await dialog.getByRole('button', {name: '生成整理预览', exact: true}).click(); await until(async () => !await dialog.count());
   assert.equal((await call(page, 'sendto_change', {install: false, confirmed: true})).installed, false);
@@ -140,6 +146,9 @@ try {
   await assert.rejects(call(page, 'modern_menu_change', {install: true, confirmed: true}));
   const probe = spawnSync('python', [path.join(project, 'tools/native_shell_probe.py'), '--dll', dll, '--expected-exe', binary, '--test-data-dir', data, '--invoke', ...names.slice(0, 2).map(n => path.join(source, n))], {env, cwd: project, encoding: 'utf8', windowsHide: true});
   assert.equal(probe.status, 0, probe.stderr); assert.equal(JSON.parse(probe.stdout).invoked, true);
+  await page.getByRole('button',{name:'待处理 拖入文件与目录监听',exact:true}).click();
+  await until(async()=>(await page.getByRole('button',{name:'检查投递',exact:true}).count())===1);
+  await page.getByRole('button',{name:'检查投递',exact:true}).click();
   await until(async () => await dialog.count()); assert.match(await dialog.innerText(), /来自 Windows 现代菜单/);
   await dialog.getByRole('button', {name: '生成整理预览', exact: true}).click(); await until(async () => !await dialog.count());
   for (const [file, hash] of originals) assert.equal(digest(await fs.readFile(file)), hash);

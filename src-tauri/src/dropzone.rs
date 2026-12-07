@@ -824,16 +824,17 @@ pub async fn dropzone_submit(
         {
             return Err("当前方案已停用或移除，请在设置中重新绑定".into());
         }
-        if d.last
-            .lock()
-            .map_err(|e| e.to_string())?
+        // Publish the request and its feedback under one lock: the background
+        // worker may finish immediately after propose_with_profile returns.
+        let mut last = d.last.lock().map_err(|e| e.to_string())?;
+        if last
             .get(&selected)
             .is_some_and(|f| matches!(f.state.as_str(), "processing" | "authorization"))
         {
             return Err("请先在主窗口完成上次投递的检查".into());
         }
         let proposal = input::propose_with_profile(&a, paths, Some(profile), "floatingDrop")?;
-        d.last.lock().map_err(|e| e.to_string())?.insert(
+        last.insert(
             selected,
             Feedback {
                 profile_id: Some(profile.into()),
@@ -856,7 +857,6 @@ pub async fn dropzone_submit(
                 attention_count: 0,
             },
         );
-        desktop::show(&a);
         Ok(())
     })
     .await
@@ -893,6 +893,21 @@ pub fn dropzone_feedback(
     Ok(())
 }
 
+pub fn request_feedback(app: &tauri::AppHandle, request: &str, state: &str, message: &str) {
+    let d = app.state::<Dropzone>();
+    if let Ok(mut last) = d.last.lock() {
+        for f in last
+            .values_mut()
+            .filter(|f| f.id.as_deref() == Some(request))
+        {
+            f.state = state.into();
+            f.message = message.into();
+            f.unread = true;
+        }
+    }
+    save_results(app);
+    let _ = app.emit("fileflow:dropzone-changed", ());
+}
 pub fn preview_ready(app: &tauri::AppHandle, request: &str, pages: &[organizer::Page]) {
     let d = app.state::<Dropzone>();
     if let Ok(mut last) = d.last.lock() {

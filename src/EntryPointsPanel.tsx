@@ -9,7 +9,7 @@ import type {Call} from './domain';
 import type {DropzoneStatus} from './DropzoneSurface';
 type SendToStatus={installed:boolean;needsUpdate:boolean;conflict:boolean;directory:string};
 type ModernStatus={supported:boolean;extensionReady:boolean;packageReady:boolean;installed:boolean;needsUpdate:boolean;message:string};
-export function EntryPointsPanel({active,call,busy,onWorking,shell,onShellChanged,onDraft,editRequest=0,onEditorOpen,children,onEditRequestHandled}:{onEditRequestHandled?:()=>void;children?:ReactNode;onEditorOpen?:(open:boolean)=>void;editRequest?:number;onDraft?:(dirty:boolean,discard:()=>void)=>void;active:boolean;call:Call;busy:boolean;onWorking:(v:boolean)=>void;shell?:{installed:boolean;needsUpdate:boolean};onShellChanged?:()=>Promise<void>}){
+export function EntryPointsPanel({active,call,busy,onWorking,shell,onShellChanged,onDraft,editRequest=0,onEditorOpen,children,onEditRequestHandled,ordinaryDirty=false}:{ordinaryDirty?:boolean;onEditRequestHandled?:()=>void;children?:ReactNode;onEditorOpen?:(open:boolean)=>void;editRequest?:number;onDraft?:(dirty:boolean,discard:()=>void)=>void;active:boolean;call:Call;busy:boolean;onWorking:(v:boolean)=>void;shell?:{installed:boolean;needsUpdate:boolean};onShellChanged?:()=>Promise<void>}){
  const [drop,setDrop]=useState<DropzoneStatus|null>(null),[send,setSend]=useState<SendToStatus|null>(null),[modern,setModern]=useState<ModernStatus|null>(null),[working,setWorking]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[confirm,setConfirm]=useState<{type:'sendto'|'modern'|'upgrade';install:boolean}|null>(null),[checked,setChecked]=useState(false);
  const [bookmarksOpen,setBookmarksOpen]=useState(false),[bookmarkDirty,setBookmarkDirty]=useState(false);const discardBookmarks=useRef<()=>void>(()=>{});
  const bookmarkGuard=useDraftGuard(bookmarkDirty,busy||working);
@@ -37,6 +37,7 @@ export function EntryPointsPanel({active,call,busy,onWorking,shell,onShellChange
   </details></details>
   {notice&&<div className="settings-success" role="status">{notice}</div>}{error&&<div className="workflow-dialog-error" role="alert">{error}</div>}
   <Modal open={bookmarksOpen} title="配置投递书签" description="每个方案一个入口，修改后在此保存" layout="workspace" className="bookmark-settings-dialog" busy={working} onClose={closeBookmarks} actions={<button disabled={working} onClick={closeBookmarks}>完成</button>}>
+   {ordinaryDirty&&<p className="draft-scope-note">普通偏好另有未保存修改；本面板仅保存书签配置，完成后仍需处理普通偏好。</p>}
    {drop&&bookmarksOpen&&<BookmarkManager status={drop} locked={locked} onSave={saveBookmarks} onDraft={(changed,discard)=>{setBookmarkDirty(changed);discardBookmarks.current=discard;onDraft?.(changed,()=>{discard();setBookmarkDirty(false);setBookmarksOpen(false);});}}/>}
    <div className="settings-inline-actions"><button disabled={locked||!drop} onClick={()=>void action(async()=>{setDrop(await call<DropzoneStatus>('dropzone_configure',{visible:!drop?.visible,profileId:null}));})}>{drop?.visible?'隐藏全部书签':'显示投递书签'}</button><button disabled={locked} onClick={()=>void action(refresh)}><RefreshCw size={13}/>刷新入口状态</button></div>
    <p className="settings-muted">默认一个，最多四个；位置、颜色和方案在此管理，新来源需先确认只读访问。文件执行仍在主窗口确认。</p>{error&&<div className="workflow-dialog-error" role="alert">{error}</div>}

@@ -1,3 +1,5 @@
+import {useState} from 'react';
+import {Modal} from './Modal';
 import {Select} from './Select';
 import {SizeInput} from './SizeInput';
 import {Plus,Trash2} from 'lucide-react';
@@ -7,9 +9,14 @@ function initial(type:string):Condition{if(type==='all'||type==='any')return{typ
 const types=[['nameEquals','文件名等于'],['nameStartsWith','文件名开头为'],['nameEndsWith','文件名结尾为'],['pathDirectory','所在目录（相对根目录）'],['parentDirectory','父目录名等于'],['subdirectory','目录及其子目录'],['sizeLess','大小小于'],['createdPeriod','创建时间周期'],['createdBetween','创建时间区间'],['hidden','隐藏属性'],['system','系统属性'],['fileType','文件类型'],['extension','扩展名等于'],['extensions','多个扩展名'],['nameContains','文件名包含'],['nameGlob','文件名通配符'],['nameRegex','文件名正则'],['pathContains','路径包含'],['sizeGreater','大小大于'],['sizeBetween','大小区间'],['modifiedBefore','修改时间早于'],['modifiedAfter','修改时间晚于'],['olderThanDays','超过指定天数'],['readonly','只读属性'],['all','全部满足 AND'],['any','任一满足 OR'],['not','排除 NOT']];
 export function ConditionEditor({value,onChange,depth=0}:{value:Condition;onChange:(value:Condition)=>void;depth?:number}){
  const type=String(value.type),group=type==='all'||type==='any';
+ const [pendingType,setPendingType]=useState(''),[previous,setPrevious]=useState<Condition|null>(null);
+ function applyType(next:string){setPrevious(value);if(['all','any'].includes(next))onChange(group?{...value,type:next}:{type:next,conditions:[value]});else if(next==='not')onChange({type:'not',condition:value});else onChange(initial(next));setPendingType('');}
+ function switchType(next:string){if(next===type)return;if((group||type==='not')&&!['all','any','not'].includes(next))setPendingType(next);else applyType(next);}
  const children=Array.isArray(value.conditions)?value.conditions as Condition[]:[];
  return <div className={`condition-node ${group||type==='not'?'is-group':''}`}>
-  <label>文件属性<Select value={type} onChange={e=>onChange(initial(e.target.value))}>{types.map(([id,label])=><option key={id} value={id} disabled={depth>=8&&['all','any','not'].includes(id)}>{label}</option>)}</Select></label>
+  <label>文件属性<Select value={type} onChange={e=>switchType(e.target.value)}>{types.map(([id,label])=><option key={id} value={id} disabled={depth>=8&&['all','any','not'].includes(id)}>{label}</option>)}</Select></label>
+  {previous&&<button className="condition-undo" onClick={()=>{onChange(previous);setPrevious(null);}}>恢复切换前条件</button>}
+  <Modal open={!!pendingType} title="替换组合条件" description="组合内已有内容将被替换，可恢复切换前条件" onClose={()=>setPendingType('')} actions={<><button onClick={()=>setPendingType('')}>保留原条件</button><button onClick={()=>applyType(pendingType)}>确认替换条件</button></>}><p>切换为单项条件会替换当前组合及其子条件。AND／OR之间切换会直接保留子条件，不需要替换。</p></Modal>
   {group?<div className="condition-children">{children.map((child,index)=><div className="condition-child" key={index}><ConditionEditor value={child} depth={depth+1} onChange={next=>onChange({...value,conditions:children.map((item,i)=>i===index?next:item)})}/><button className="condition-remove" aria-label="删除此条件" disabled={children.length<=1} onClick={()=>onChange({...value,conditions:children.filter((_,i)=>i!==index)})}><Trash2 size={13}/></button></div>)}<button disabled={children.length>=50} onClick={()=>onChange({...value,conditions:[...children,leaf()]})}><Plus size={13}/> 添加条件</button></div>
   :type==='not'?<div className="condition-children"><ConditionEditor value={(value.condition as Condition)||leaf()} depth={depth+1} onChange={condition=>onChange({...value,condition})}/></div>
   :type==='createdPeriod'||type==='fileType'?<label>选项<Select value={String(value.value)} onChange={e=>onChange({...value,value:e.target.value})}>{(type==='createdPeriod'?[['today','今天'],['week','本周（周一开始）'],['month','本月']]:[['image','图片'],['document','文档'],['video','视频'],['audio','音频'],['archive','压缩包'],['other','其他']]).map(([id,label])=><option key={id} value={id}>{label}</option>)}</Select></label>

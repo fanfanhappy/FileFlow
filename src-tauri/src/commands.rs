@@ -195,6 +195,19 @@ pub async fn preview_page(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+pub async fn preview_selection(
+    id: String,
+    selected: Vec<String>,
+    offset: u64,
+    app: tauri::AppHandle,
+) -> Result<organizer::Page, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        organizer::selection_page(&open_db(&app)?, &id, &selected, offset)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 pub async fn rule_test(
     root_id: String,
     rule: core::Rule,

@@ -83,9 +83,9 @@ try{
  assert.equal(await dialog.getByRole('button',{name:'确认执行',exact:true}).isEnabled(),false);
  assert.equal(await fs.readFile(path.join(source,'a.pdf'),'utf8'),'disposable-original-content');
  await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认执行',exact:true}).click();
- await until(async()=>await page.getByRole('button',{name:'查看详情',exact:true}).count());
+ await until(async()=>await page.getByRole('button',{name:'查看本次历史',exact:true}).count());await page.getByRole('button',{name:'查看本次历史',exact:true}).click();
  assert.equal(await fs.readFile(path.join(source,'docs','new_a.pdf'),'utf8'),'disposable-original-content');
- await page.getByRole('button',{name:'查看详情',exact:true}).click();
+ await until(async()=>await page.getByRole('dialog',{name:'操作批次详情',exact:true}).count());
  const resolvedBatch=(await invoke('history_list',{query:{archive:'all',limit:50}})).items?.find(h=>['completed','cancelled'].includes(h.batch.status));
  assert.ok(resolvedBatch,'A real completed batch is required for review verification');
  {const beforePage=await invoke('preview_page',{id:resolvedBatch.batch.id,offset:0,filter:'all'}),review=await invoke('attention_review_state',{id:resolvedBatch.batch.id});await assert.rejects(invoke('attention_review',{id:resolvedBatch.batch.id,revision:review.revision,reviewed:true,confirmed:false}));await invoke('attention_review',{id:resolvedBatch.batch.id,revision:review.revision,reviewed:true,confirmed:true});const acknowledged=await invoke('attention_review_state',{id:resolvedBatch.batch.id});assert.equal(acknowledged.reviewed,true);await assert.rejects(invoke('attention_review',{id:resolvedBatch.batch.id,revision:review.revision,reviewed:false,confirmed:true}));await invoke('attention_review',{id:resolvedBatch.batch.id,revision:acknowledged.revision,reviewed:false,confirmed:true});const afterPage=await invoke('preview_page',{id:resolvedBatch.batch.id,offset:0,filter:'all'});assert.deepEqual(afterPage.rows,beforePage.rows);}
@@ -288,6 +288,7 @@ try{
  const unsavedSettings=page.getByRole('dialog',{name:'全局设置尚未保存',exact:true});await until(async()=>await unsavedSettings.count());
  assert.equal((await invoke('settings_get')).revision,0);
  await unsavedSettings.getByRole('button',{name:'保存并离开',exact:true}).click();await until(async()=>!await unsavedSettings.count());
+ const retainedHistory=page.getByRole('dialog',{name:'操作批次详情',exact:true});if(await retainedHistory.count())await retainedHistory.getByRole('button',{name:'关闭',exact:true}).click();
  const globalConfigSnapshot=await invoke('settings_get');assert.equal(globalConfigSnapshot.revision,1);assert.equal(globalConfigSnapshot.values.previewPageSize,500);assert.equal(globalConfigSnapshot.values.monitorIntervalSeconds,75);
  await fs.writeFile(path.join(source,'.设置隐藏样本.txt'),'hidden fixture content');
  await page.getByRole('button',{name:'文件扫描 分析目录与存储空间',exact:true}).click();
