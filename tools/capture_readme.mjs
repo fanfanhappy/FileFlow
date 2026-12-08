@@ -76,6 +76,9 @@ try{
    if(cmd==='root_list')return roots;if(cmd==='profiles_list')return profiles;if(cmd==='rules_list')return rules;
    if(cmd==='scan_latest'||cmd==='scan_start')return scan;
    if(cmd==='drop_pending')return null;
+   if(cmd==='drop_list')return[];
+   if(cmd==='onboarding_status')return{needsSetup:false,showUpgrade:false,revision:0,version};
+   if(cmd==='folder_monitor_attention')return[];
    if(cmd==='queue_list')return{items:[],total:0,offset:0,limit:50};
    if(cmd==='preview_list')return{items:[{batch:preview.batch,counts:preview.counts}],total:1,offset:0,limit:50};
    if(cmd==='pending_summary')return{discovered:0,ready:1,expired:0};

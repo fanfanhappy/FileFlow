@@ -28,7 +28,7 @@
 
 <p align="center">
   <img src="docs/images/overview.png" width="1200" alt="FileFlow 文件扫描：左侧模块导航、分类容量摘要和带比例色条的层级文件表">
-  <br><sub>文件扫描与容量分析。界面图来自演示数据截图，部分为先前版本；不代表原生操作验收。</sub>
+  <br><sub>文件扫描与容量分析。界面图来自 4.0.0 演示数据截图，不代表原生操作验收。</sub>
 </p>
 
 ## 为什么使用 FileFlow
@@ -76,8 +76,8 @@
 > 截图中的文件、目录、状态与容量均为演示数据，用于展示当前界面；没有访问这些示例路径，也没有执行真实文件操作。[截图来源与复现方式](docs/images/README.md)
 
 <p align="center">
-  <img src="docs/images/first-use.png" width="1000" alt="FileFlow 2.1首次配置向导：分色用途卡片、四步导航和固定操作区">
-  <br><sub>2.1首次配置向导，可跳过并从设置重新打开。截图使用专门的演示数据。</sub>
+  <img src="docs/images/first-use.png" width="1000" alt="FileFlow 4.0 首次配置向导：六套中文用途卡片、四步导航和固定操作区">
+  <br><sub>4.0 首次配置向导，支持点击已完成步骤回跳，可跳过并从设置重新打开。截图使用专门的演示数据。</sub>
 </p>
 
 ## 功能总览
