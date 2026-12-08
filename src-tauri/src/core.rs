@@ -619,6 +619,7 @@ pub enum Condition {
     ModifiedAfter { value: u64 },
     OlderThanDays { value: u64 },
     Readonly { value: bool },
+    Always,
 }
 #[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -938,6 +939,7 @@ pub fn matches(c: &Condition, e: &Entry) -> bool {
             .modified
             .is_some_and(|m| m < now().saturating_sub(value.saturating_mul(86400))),
         Condition::Readonly { value } => e.readonly == *value,
+        Condition::Always => true,
     }
 }
 #[derive(Serialize)]

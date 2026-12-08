@@ -161,6 +161,16 @@ pub fn templates() -> Vec<Template> {
             name: "归档与备份",
             description: "30天未修改的文档归档并复制备份；不含压缩",
         },
+        Template {
+            id: "wechat",
+            name: "微信 / QQ 文件按月归档",
+            description: "图片、文档、视频、压缩包按年月分类，其余文件走兜底归档",
+        },
+        Template {
+            id: "invoices",
+            name: "发票、合同与报销汇总",
+            description: "按文件名关键词将发票、合同、报销单分别归档到对应年月目录",
+        },
     ]
 }
 pub fn from_template(c: &mut Connection, id: &str) -> Result<String, String> {
@@ -222,6 +232,50 @@ pub(crate) fn insert_template(c: &Connection, id: &str) -> Result<String, String
                 "办公/PDF",
             ),
         ],
+        "wechat" => vec![
+            (
+                "图片按月归档",
+                serde_json::json!({"type":"fileType","value":"image"}),
+                "图片/{year}/{month}",
+            ),
+            (
+                "文档按月归档",
+                serde_json::json!({"type":"fileType","value":"document"}),
+                "文档/{year}/{month}",
+            ),
+            (
+                "视频按月归档",
+                serde_json::json!({"type":"fileType","value":"video"}),
+                "视频/{year}/{month}",
+            ),
+            (
+                "压缩包按月归档",
+                serde_json::json!({"type":"fileType","value":"archive"}),
+                "压缩包/{year}/{month}",
+            ),
+            (
+                "其余文件兜底归档",
+                serde_json::json!({"type":"always"}),
+                "其他/{year}/{month}",
+            ),
+        ],
+        "invoices" => vec![
+            (
+                "电子发票归档",
+                serde_json::json!({"type":"any","conditions":[{"type":"nameContains","value":"发票"},{"type":"nameContains","value":"invoice"}]}),
+                "财务/发票/{year}/{month}",
+            ),
+            (
+                "合同协议归档",
+                serde_json::json!({"type":"any","conditions":[{"type":"nameContains","value":"合同"},{"type":"nameContains","value":"协议"}]}),
+                "财务/合同/{year}",
+            ),
+            (
+                "报销与收据归档",
+                serde_json::json!({"type":"any","conditions":[{"type":"nameContains","value":"报销"},{"type":"nameContains","value":"收据"}]}),
+                "财务/报销/{year}/{month}",
+            ),
+        ],
         _ => vec![(
             "旧文档归档与备份",
             serde_json::json!({"type":"all","conditions":[{"type":"fileType","value":"document"},{"type":"olderThanDays","value":30}]}),
@@ -229,8 +283,13 @@ pub(crate) fn insert_template(c: &Connection, id: &str) -> Result<String, String
         )],
     };
     organizer::save_profile(c, &profile)?;
-    for (name, condition, folder) in specifications {
-        let mut value = serde_json::json!({"id":uuid::Uuid::new_v4().to_string(),"name":name,"enabled":true,"priority":100,"condition":condition,"profileId":profile.id,"action":"move","targetFolder":folder,"renameTemplate":"{name}","conflict":"skip"});
+    for (idx, (name, condition, folder)) in specifications.into_iter().enumerate() {
+        let priority = if condition["type"] == "always" {
+            999
+        } else {
+            100 + (idx as i32) * 10
+        };
+        let mut value = serde_json::json!({"id":uuid::Uuid::new_v4().to_string(),"name":name,"enabled":true,"priority":priority,"condition":condition,"profileId":profile.id,"action":"move","targetFolder":folder,"renameTemplate":"{name}","conflict":"skip"});
         if id == "archive" {
             value["actions"] = serde_json::json!([{"action":"move","targetFolder":folder},{"action":"copy","targetFolder":"备份/{year}/{month}"}]);
             value["name"] = serde_json::json!("旧文档归档并备份");
