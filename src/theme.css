@@ -1321,3 +1321,112 @@ details.path-line.path-disclosure[open] > span,
   border-radius: var(--ff-radius-control);
   user-select: text;
 }
+
+/* Fix monitor card footer squeezing when "更多操作" opens + floating popover menu */
+.folder-monitor-page .monitor-card {
+  overflow: visible;
+}
+
+.folder-monitor-page .monitor-card-open {
+  border-radius: var(--ff-radius-card) var(--ff-radius-card) 0 0;
+}
+
+.monitor-card-actions {
+  flex-wrap: nowrap;
+  gap: 6px;
+  border-radius: 0 0 var(--ff-radius-card) var(--ff-radius-card);
+}
+
+.monitor-card-actions > label,
+.monitor-card-actions > button,
+.monitor-card-more > summary {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.monitor-card-more {
+  margin-left: auto;
+  position: relative;
+}
+
+.monitor-card-more > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 29px;
+  padding: 4px 8px;
+  border-radius: var(--ff-radius-control);
+  color: var(--ff-ink-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.monitor-card-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.monitor-card-more > summary::after {
+  content: '▾';
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+.monitor-card-more[open] {
+  display: block;
+}
+
+.monitor-card-more[open] > summary {
+  background: var(--ff-surface);
+  color: var(--ff-ink);
+  box-shadow: inset 0 0 0 1px var(--ff-line-strong);
+}
+
+.monitor-card-more-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  min-width: 176px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: var(--ff-surface);
+  border: 1px solid var(--ff-line-strong);
+  border-radius: var(--ff-radius-card);
+  box-shadow: var(--ff-shadow-dialog);
+}
+
+.monitor-card-more-menu > button {
+  width: 100%;
+  justify-content: flex-start;
+  margin-left: 0;
+  padding: 6px 10px;
+  min-height: 30px;
+  border: 0;
+  border-radius: var(--ff-radius-control);
+  background: transparent;
+  color: var(--ff-ink);
+  white-space: nowrap;
+}
+
+.monitor-card-more-menu > button:hover {
+  background: var(--ff-surface-subtle);
+}
+
+.monitor-card-more-menu > button.monitor-remove {
+  color: var(--ff-danger-ink);
+}
+
+.monitor-card-more-menu > button.monitor-remove:hover {
+  background: var(--ff-danger-soft);
+  color: var(--ff-danger-ink);
+}
+
+/* Prevent narrow button wrapping across directory center & rule cards */
+.auth-root-actions > button,
+.rule-card-footer button {
+  white-space: nowrap;
+}

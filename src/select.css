@@ -9,7 +9,7 @@
  select.ff-select>button.ff-select-button{all:unset;display:flex;flex:1;min-inline-size:0;max-inline-size:100%;font:inherit;color:inherit}
  select.ff-select selectedcontent{display:block;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  select::picker-icon{color:#758aa2;flex-shrink:0;font-size:11px}
- select:open{border-color:#7ea7db;outline:2px solid #7ea7db55;outline-offset:0}
+ select:open{border-color:#3b5bdb;outline:2px solid rgba(59,91,219,.24);outline-offset:0}
  select:disabled{cursor:default}
  select:not([multiple]):where(:not([size]),[size="1"])::picker(select){
   box-sizing:border-box;position-area:block-end span-inline-end;
@@ -25,12 +25,12 @@
   min-inline-size:0;min-block-size:30px;padding:6px 8px;gap:8px;border-radius:3px;
   white-space:normal;overflow-wrap:anywhere;line-height:1.5;
  }
- select.short-options{min-inline-size:132px}
- select.short-options::picker(select){inline-size:max(anchor-size(width),132px)}
+ select.short-options{min-inline-size:152px}
+ select.short-options::picker(select){inline-size:max-content;min-inline-size:max(anchor-size(width),168px);max-inline-size:min(280px,calc(100dvw - 16px))}
  select.short-options option{white-space:nowrap;overflow-wrap:normal}
- select option::checkmark{flex-shrink:0;color:#477dd0}
- select option:checked{background:#eaf1fc;color:#2c62a9;font-weight:600}
- select option:where(:hover,:focus-visible){background:#f0f5fc;outline:2px solid #86abdc;outline-offset:-2px}
+ select option::checkmark{flex-shrink:0;color:#3b5bdb}
+ select option:checked{background:#eef2ff;color:#1e3a8a;font-weight:600}
+ select option:where(:hover,:focus-visible){background:#f4f7ff;outline:2px solid rgba(59,91,219,.35);outline-offset:-2px}
  select option:disabled{color:#9da8b5;background:transparent;outline:none}
  @media(forced-colors:active){
   select::picker(select){border-color:ButtonText}

@@ -109,8 +109,7 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
       <div className="monitor-card-actions"><label className="workflow-check"><input type="checkbox" aria-label={`选择监控：${root?.name||m.id}`} checked={chosen.has(m.id)} disabled={busy} onChange={e=>setChosen(current=>{const next=new Set(current);e.target.checked?next.add(m.id):next.delete(m.id);return next;})}/>选择</label>
        <button className="monitor-toggle" disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:m.state==='running'?'paused':'running'}))}>{m.state==='running'?<Pause size={13}/>:<Play size={13}/>}{m.state==='running'?'暂停此目录':'恢复此目录'}</button>
        <button disabled={busy} onClick={()=>edit(m)}><Settings2 size={13}/>设置</button>
-       <details className="monitor-card-more"><summary>更多操作</summary>{m.state!=='stopped'&&<button disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:'stopped'}))}><Square size={12}/>停止监控（保留配置）</button>}
-       <button className="monitor-remove" disabled={busy} onClick={()=>setRemoving(m)}><Trash2 size={13}/>移除</button></details>
+       <details className="monitor-card-more"><summary>更多操作</summary><div className="monitor-card-more-menu">{m.state!=='stopped'&&<button disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:'stopped'}))}><Square size={12}/>停止监控（保留配置）</button>}<button className="monitor-remove" disabled={busy} onClick={()=>setRemoving(m)}><Trash2 size={13}/>移除</button></div></details>
       </div>
      </article>;
     })}</div>
