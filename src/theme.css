@@ -1001,3 +1001,80 @@ footer {
   font-size: var(--ff-text-xs);
   color: var(--ff-ink-secondary);
 }
+
+/* 11. Settings Top Segmented Tabs — Eliminate Double Vertical Sidebar */
+.settings-page .settings-controller {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 18px 12px;
+}
+
+.settings-page .settings-controller.is-directory-group {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.settings-page .settings-navigation {
+  position: static;
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: var(--ff-surface);
+  border: 1px solid var(--ff-line);
+  border-radius: var(--ff-radius-surface);
+  box-shadow: var(--ff-shadow-sm);
+  flex-shrink: 0;
+}
+
+.settings-page .settings-navigation > button {
+  width: auto;
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 3px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--ff-radius-control);
+  background: transparent;
+  color: var(--ff-ink-secondary);
+  font-size: var(--ff-text-sm);
+  font-weight: 500;
+}
+
+.settings-page .settings-group-content > #setting-directories > .authorization-center {
+  padding: 12px 14px;
+}
+
+.settings-page .auth-directory-scroll {
+  margin: 0 -14px -12px;
+  padding: 0 14px 12px;
+}
+
+.settings-page .settings-navigation > button:hover {
+  background: var(--ff-surface-hover);
+  color: var(--ff-ink);
+}
+
+.settings-page .settings-navigation > button.is-active {
+  background: var(--ff-accent-soft);
+  color: var(--ff-accent-ink);
+  border-color: var(--ff-accent-border);
+}
+
+.settings-page .settings-navigation > .settings-about-link {
+  margin-top: 0;
+  margin-left: auto;
+  border-top: 0;
+  padding-top: 5px;
+  border-radius: var(--ff-radius-control);
+}
+
+.settings-page .settings-group-content {
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+}
