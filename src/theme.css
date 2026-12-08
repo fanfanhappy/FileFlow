@@ -1286,3 +1286,38 @@ footer {
   margin: 0 -14px -12px;
   padding: 0 14px 12px;
 }
+
+/* Fix long path <details class="path-line path-disclosure"> vertical 1-char squeeze */
+details.path-line.path-disclosure {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
+
+details.path-line.path-disclosure > summary {
+  display: block;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+details.path-line.path-disclosure[open] > span,
+.organizer-table details.path-line.path-disclosure[open] > span {
+  display: block;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  margin-top: 6px;
+  padding: 6px 8px;
+  font-size: var(--ff-text-xs);
+  line-height: 1.5;
+  color: var(--ff-ink);
+  background: var(--ff-surface-subtle);
+  border: 1px solid var(--ff-line);
+  border-radius: var(--ff-radius-control);
+  user-select: text;
+}
