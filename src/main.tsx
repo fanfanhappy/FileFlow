@@ -106,15 +106,15 @@ function App(){
  async function pick(){await action(async()=>{const r=await call<Root|null>('select_directory');if(r){setRoots(await call('root_list'));setRootId(r.id);setMessage('目录已授权 · 只读');}});}
  async function start(){
   if(!rootId||busy||taskBusy||!configuration)return;
-  ++generation.current;setInitialPreview(null);setBusy(true);setPlanRevision(v=>v+1);setProgress(null);setElapsed(0);setMessage('正在扫描目录…');
+  const g=++generation.current;setInitialPreview(null);setBusy(true);setPlanRevision(v=>v+1);setProgress(null);setElapsed(0);setMessage('正在扫描目录…');
   const started=performance.now();let active=true,polling=false;
   const timer=setInterval(()=>{
    setElapsed((performance.now()-started)/1000);
    if(polling)return;polling=true;
    void call<ScanProgress|null>('scan_progress',{rootId}).then(p=>{if(active&&p)setProgress(p);}).catch(()=>{}).finally(()=>{polling=false;});
   },200);
-  try{setError('');const s=await call<Scan>('scan_start',{rootId,includeSpecial});setScan(s);setRestoredScan(false);setLimit(configurationRef.current?.values.scanPageSize||s.entries.length);setMessage(s.cancelled?'扫描已取消 · 当前结果不完整':`扫描完成 · ${((performance.now()-started)/1000).toFixed(2)} 秒 · ${s.skipped} 项已跳过`);}
-  catch(e){setRestoredScan(true);setError(String(e));setMessage('扫描失败 · 如有列表则仍为上次结果，请重试');}
+  try{setError('');const s=await call<Scan>('scan_start',{rootId,includeSpecial});if(g===generation.current){setScan(s);setRestoredScan(false);setLimit(configurationRef.current?.values.scanPageSize||s.entries.length);setMessage(s.cancelled?'扫描已取消 · 当前结果不完整':`扫描完成 · ${((performance.now()-started)/1000).toFixed(2)} 秒 · ${s.skipped} 项已跳过`);}}
+  catch(e){if(g===generation.current){if(scan)setRestoredScan(true);setError(String(e));setMessage('扫描失败 · 如有列表则仍为上次结果，请重试');}}
   finally{active=false;clearInterval(timer);setBusy(false);setProgress(null);}
  }
  useEffect(()=>{if(setupScan&&rootId===setupScan&&configuration&&!busy&&!taskBusy){setSetupScan(null);void start();}},[setupScan,rootId,configuration]);
@@ -139,7 +139,7 @@ function App(){
  {page==='organizer'&&previewOrigin&&<div className="preview-origin"><span>{previewOrigin.label} / 整理预览</span><button disabled={taskBusy} onClick={returnToSource}>返回{previewOrigin.label}</button></div>}
  <OrganizerPanel onHistory={viewHistory} roots={roots} permissionUpdate={permissionUpdate} onRootsChange={inlineRoots} onEditRule={editTaskRule} onEditRules={()=>navigate('rules')} rootPath={roots.find(r=>r.id===rootId)?.path} pageSize={configuration?.values.previewPageSize||0} active={page==='organizer'} rootId={rootId} profileId={profileId} profileEnabled={profiles.find(p=>p.id===profileId)?.enabled!==false} contextKey={`${rootId}|${profileId}|${scan?.id}|${planRevision}`} call={call} onBusy={setTaskBusy} onFinished={filesChanged} initialPreview={initialPreview}/>
  <TasksPanel deferInput={setupOpen||welcomeOpen||setupChecking} focusIds={bookmarkPreviewIds} onClearFocus={()=>setBookmarkPreviewIds([])} active={page==='tasks'} roots={roots} call={call} profiles={profiles} profileId={profileId} onProfile={setProfileId} onCount={setQueueCount} onAccepted={async()=>{setRoots(await call<Root[]>('root_list'));}} onPreview={p=>{openPreview(p,'待处理');setMessage('所选内容的预览已生成；其他目录预览保留在待处理');}}/>
- <FolderMonitorPanel onDefaults={()=>{setMonitorDefaultsRequest(v=>v+1);navigate('settings');}} attentionRequest={monitorAttentionRequest} defaults={configuration?.values} active={page==='monitor'} call={call} roots={roots} profiles={profiles} onPick={pick} onPreview={p=>openPreview(p,'监控记录 · '+(roots.find(r=>r.id===p.batch.rootId)?.name||'目录'))} onHistory={()=>{setHistoryRefresh(v=>v+1);navigate('history');}}/>
+ <FolderMonitorPanel onDefaults={()=>{setMonitorDefaultsRequest(v=>v+1);navigate('settings');}} attentionRequest={monitorAttentionRequest} defaults={configuration?.values} active={page==='monitor'} call={call} roots={roots} profiles={profiles} onPick={pick} onRootsChange={inlineRoots} onPreview={p=>openPreview(p,'监控记录 · '+(roots.find(r=>r.id===p.batch.rootId)?.name||'目录'))} onHistory={batchId=>{if(batchId)viewHistory(batchId);else{setHistoryRefresh(v=>v+1);navigate('history');}}}/>
  <HistoryPanel onOpenRequestHandled={()=>setHistoryOpenRequest(undefined)} openRequest={historyOpenRequest} pageSize={configuration?.values.previewPageSize||0} active={page==='history'||page==='exceptions'} exceptions={page==='exceptions'} onPreview={p=>openPreview(p,page==='exceptions'?'异常中心':'历史记录')} refreshKey={historyRefresh} call={call} onBusy={setTaskBusy} onChanged={filesChanged}/>
  <DuplicatesPanel fileRevision={fileRevision} active={page==='duplicates'} rootId={rootId} profileId={profileId} call={call} onBusy={setTaskBusy} onPreview={p=>openPreview(p,'重复文件检测')}/>
  <SettingsPanel monitorDefaultsRequest={monitorDefaultsRequest} onSetup={()=>setSetupOpen(true)} bookmarkRequest={bookmarkRequest} snapshot={configuration} onSaved={applyConfiguration} profiles={profiles} profileId={profileId} onProfileChange={setProfileId} onRefreshProfiles={refreshRules} onStatus={(dirty,working,localDirty)=>{setSettingsDirty(dirty);setSettingsWorking(working);setSettingsLocalDirty(localDirty);}} onActions={actions=>{settingsActions.current=actions;}} active={page==='settings'} roots={roots} busy={busy||taskBusy} call={call} onPick={pick} onRootsChange={value=>{setRoots(value);setRootId(id=>value.some(r=>r.id===id)?id:'');setPlanRevision(v=>v+1);}}/>

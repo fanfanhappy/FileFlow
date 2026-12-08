@@ -1078,3 +1078,39 @@ footer {
   min-width: 0;
   flex: 1;
 }
+
+/* 12. Phase 3 Compact Top Chrome & Inline Organizer Rule Tag */
+.summary {
+  min-height: 54px;
+  padding: 8px 20px;
+}
+
+.summary > div {
+  padding: 6px 10px;
+  gap: 8px;
+}
+
+.summary > div > svg {
+  width: 20px;
+  height: 20px;
+}
+
+.toolbar {
+  min-height: 44px;
+  padding: 6px 20px;
+}
+
+.organizer-rule-inline {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: var(--ff-text-xs);
+  font-weight: 500;
+  color: var(--ff-ink-secondary);
+  vertical-align: middle;
+}
+
+.duplicates-page .duplicate-selection-scope,
+.duplicates-page .duplicate-mode-bar,
+.duplicates-page .duplicate-summary {
+  padding-block: 6px;
+}

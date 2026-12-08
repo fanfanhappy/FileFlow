@@ -1,10 +1,11 @@
 import {useEditSession} from './EditSessions';
 import {useDraftGuard} from './useDraftGuard';
 import {Select} from './Select';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Folder,History,ShieldCheck,Settings2,Pause,Play,Square,Trash2,Eye,Zap,ChevronRight,Info,Clock3,RefreshCw,Plus,Archive} from 'lucide-react';
 import {useRecordLease} from './RecordLease';
 import {Modal} from './Modal';
+import {RootWriteAccess,type AuthorizationChange} from './RootWriteAccess';
 import type {Call,Root,Profile,Preview} from './domain';
 import type {SettingsValues} from './settings';
 import './folder-monitor.css';
@@ -40,8 +41,8 @@ function displayPath(path=''){
 function runDate(timestamp:number){return new Date(timestamp*1000).toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'});}
 function runTime(timestamp:number){return new Date(timestamp*1000).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});}
 
-export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,roots,profiles,onPick,onPreview,onHistory,onDefaults}:{attentionRequest?:number;defaults?:SettingsValues;active:boolean;call:Call;roots:Root[];profiles:Profile[];onPick:()=>Promise<void>;onPreview:(p:Preview)=>void;onHistory:()=>void;onDefaults?:()=>void}){
- const [onlyAttention,setOnlyAttention]=useState(false),[attentionIds,setAttentionIds]=useState<string[]>([]),[chosen,setChosen]=useState(new Set<string>()),[bulk,setBulk]=useState<'paused'|'stopped'|null>(null),[bulkChecked,setBulkChecked]=useState(false);
+export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,roots,profiles,onPick,onRootsChange,onPreview,onHistory,onDefaults}:{attentionRequest?:number;defaults?:SettingsValues;active:boolean;call:Call;roots:Root[];profiles:Profile[];onPick:()=>Promise<void>;onRootsChange?:(roots:Root[])=>void;onPreview:(p:Preview)=>void;onHistory:(batchId?:string|null)=>void;onDefaults?:()=>void}){
+ const [onlyAttention,setOnlyAttention]=useState(false),[attentionIds,setAttentionIds]=useState<string[]>([]),[chosen,setChosen]=useState(new Set<string>()),[bulk,setBulk]=useState<'paused'|'stopped'|null>(null),[bulkChecked,setBulkChecked]=useState(false),[writeRootId,setWriteRootId]=useState<string|null>(null);
  useEffect(()=>{if(attentionRequest)setOnlyAttention(true);},[attentionRequest]);
  const [globalPaused,setGlobalPaused]=useState(false),[globalStatusError,setGlobalStatusError]=useState(''),[globalReady,setGlobalReady]=useState(false);
  useEffect(()=>{if(!active)return;let live=true,polling=false;async function refresh(){if(polling)return;polling=true;try{const value=await call<{monitoringPaused:boolean}>('desktop_status');if(live&&value){setGlobalPaused(value.monitoringPaused);setGlobalReady(true);setGlobalStatusError('');}}catch(e){if(live){setGlobalReady(false);setGlobalStatusError('全局监控状态暂不可用：'+String(e));}}finally{polling=false;}}void refresh();const timer=setInterval(()=>void refresh(),3000);return()=>{live=false;clearInterval(timer);};},[active]);
@@ -54,7 +55,9 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
  const [archiveOpen,setArchiveOpen]=useState(false),[archived,setArchived]=useState<Run[]>([]),[archiveLoading,setArchiveLoading]=useState(false),[archiveError,setArchiveError]=useState('');
  const [runFilter,setRunFilter]=useState<RunFilter>('all'),[runOffset,setRunOffset]=useState(0),[runTotal,setRunTotal]=useState(0),[runCounts,setRunCounts]=useState<Record<string,number>>({}),[includeArchived,setIncludeArchived]=useState(false);
  useRecordLease(call,'monitor',selectedHistory?.id,active);
- async function refresh(){try{const ids=await call<string[]>('folder_monitor_attention').catch(()=>null);if(ids)setAttentionIds(ids);const [m,r]=await Promise.all([call<Monitor[]>('folder_monitor_list'),call<Run[]>('folder_monitor_latest_runs')]);setItems(m);setRuns(r);setChosen(current=>new Set([...current].filter(id=>m.some(item=>item.id===id))));}catch(e){setError(String(e));}}
+ const aliveRef=useRef(true),pollingRef=useRef(false);
+ useEffect(()=>{aliveRef.current=true;return()=>{aliveRef.current=false;};},[]);
+ async function refresh(){if(pollingRef.current)return;pollingRef.current=true;try{const ids=await call<string[]>('folder_monitor_attention').catch(()=>null);const [m,r]=await Promise.all([call<Monitor[]>('folder_monitor_list'),call<Run[]>('folder_monitor_latest_runs')]);if(!aliveRef.current)return;if(ids)setAttentionIds(ids);setItems(m);setRuns(r);setError('');setChosen(current=>new Set([...current].filter(id=>m.some(item=>item.id===id))));}catch(e){if(aliveRef.current)setError(String(e));}finally{pollingRef.current=false;}}
  useEffect(()=>{if(!active)return;void refresh();const timer=setInterval(()=>void refresh(),5000);return()=>clearInterval(timer);},[active]);
  function openHistory(selection:HistorySelection){setHistoryRows([]);setHistoryError('');setRunFilter('all');setRunOffset(0);setIncludeArchived(false);setSelectedHistory(selection);}
  useEffect(()=>{if(!active){setArchiveOpen(false);}},[active]);
@@ -127,9 +130,9 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
      <td><time dateTime={new Date(r.createdAt*1000).toISOString()}><strong>{runTime(r.createdAt)}</strong><small>{runDate(r.createdAt)}</small></time></td>
      <td><StatusBadge status={r.status}/></td><td><span className={`run-file-count ${r.stableFiles?'has-files':''}`}>{r.stableFiles}<small> 个</small></span></td>
      <td><p className="run-message">{r.message}</p>{r.rootPath&&displayPath(r.rootPath)!==selectedHistory.path&&<small className="run-record-profile">当时目录：{displayPath(r.rootPath)}</small>}{r.profileName&&<small className="run-record-profile">方案：{r.profileName}</small>}</td>
-     <td>{r.batchId?(['preview','review'].includes(r.status)?<button className="run-preview-action" disabled={busy} onClick={()=>void inspectRun(r)}>检查预览<ChevronRight size={12}/></button>:<button disabled={busy} onClick={()=>{setSelectedHistory(null);onHistory();}}>历史记录<ChevronRight size={12}/></button>):<span className="run-no-action">—</span>}</td>
+     <td>{r.batchId?(['preview','review'].includes(r.status)?<button className="run-preview-action" disabled={busy} onClick={()=>void inspectRun(r)}>检查预览<ChevronRight size={12}/></button>:<button disabled={busy} onClick={()=>{setSelectedHistory(null);onHistory(r.batchId);}}>历史记录<ChevronRight size={12}/></button>):<span className="run-no-action">—</span>}</td>
     </tr>)}</tbody></table></div>
-    <div className="workflow-pager"><label><input type="checkbox" checked={includeArchived} onChange={e=>{setIncludeArchived(e.target.checked);setRunOffset(0);}}/>含归档记录</label><span>{runTotal?runOffset+1:0}–{Math.min(runOffset+historyRows.length,runTotal)} / {runTotal}</span><button disabled={historyLoading||!runOffset} onClick={()=>setRunOffset(Math.max(0,runOffset-50))}>上一页</button><button disabled={historyLoading||runOffset+historyRows.length>=runTotal} onClick={()=>setRunOffset(runOffset+50)}>下一页</button></div>
+    <div className="workflow-pager"><label><input type="checkbox" checked={includeArchived} onChange={e=>{setIncludeArchived(e.target.checked);setRunOffset(0);}}/>含归档记录</label><span>{runTotal?runOffset+1:0}–{Math.min(runOffset+historyRows.length,runTotal)} / {runTotal}</span><button disabled={busy||historyLoading||!runOffset} onClick={()=>setRunOffset(Math.max(0,runOffset-50))}>上一页</button><button disabled={busy||historyLoading||runOffset+historyRows.length>=runTotal} onClick={()=>setRunOffset(runOffset+50)}>下一页</button></div>
     {!historyLoading&&!historyError&&!visibleRuns.length&&<div className="monitor-record-empty"><History size={22}/><p>{historyRows.length?'此分类暂无运行记录':'该目录暂无运行记录'}</p>{runFilter!=='all'&&<button onClick={()=>setRunFilter('all')}>查看全部记录</button>}</div>}
    </section></>}
  </Modal>
@@ -140,7 +143,7 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
   <div className="monitor-archive-list">{archived.map(r=><button key={r.monitorId} onClick={()=>{setArchiveOpen(false);openHistory({id:r.monitorId,name:r.rootName||'已移除目录',path:displayPath(r.rootPath),profileName:r.profileName||'方案未记录',archived:true});}}><Folder size={18}/><span><strong>{r.rootName||'已移除目录'}</strong><small>{displayPath(r.rootPath)||'原目录路径未记录'}</small><small>最后记录：{runDate(r.createdAt)} {runTime(r.createdAt)}</small></span><ChevronRight size={15}/></button>)}</div>
  </Modal>
 
- <Modal open={!!draft} title="设置文件夹监控" layout="workspace" description="先选择目录与方案，再设置扫描和处理方式" className="monitor-settings-dialog" busy={busy} onClose={()=>draftGuard.request(()=>setDraft(null))} actions={<><button disabled={busy} onClick={()=>draftGuard.request(()=>setDraft(null))}>取消</button><button className="primary" disabled={busy||!draft?.rootId||!draft?.profileId||(draft?.automatic&&!confirmed)} onClick={()=>void save()}>{draft?.automatic?'确认授权并保存':'保存监控'}</button></>}>
+ <Modal open={!!draft} title="设置文件夹监控" layout="workspace" description="先选择目录与方案，再设置扫描和处理方式" className="monitor-settings-dialog" busy={busy} onClose={()=>draftGuard.request(()=>setDraft(null))} actions={<><button disabled={busy} onClick={()=>draftGuard.request(()=>setDraft(null))}>取消</button><button className="primary" disabled={busy||!draft?.rootId||!draft?.profileId||(draft?.automatic&&(!confirmed||selectedRoot?.access!=='readWrite'))} onClick={()=>void save()}>{draft?.automatic?'确认授权并保存':'保存监控'}</button></>}>
  {draft&&<>
   <section className="dialog-section"><h3><span>01</span>监控范围</h3><div className="monitor-form-grid">
    <label>监控目录<Select value={draft.rootId} disabled={busy} onChange={e=>{setDraft({...draft,rootId:e.target.value});setConfirmed(false);}}>{roots.map(r=><option key={r.id} value={r.id}>{r.path}</option>)}</Select></label>
@@ -155,9 +158,9 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
   </section>
   <section className="dialog-section"><h3><span>03</span>处理方式与授权</h3>
    <label className="workflow-check"><input type="checkbox" checked={draft.automatic} onChange={e=>{setDraft({...draft,automatic:e.target.checked});setConfirmed(false);}}/>自动整理稳定文件，无需逐次确认</label>
-   {draft.automatic?<div className="monitor-authority"><b>确认自动整理范围</b><p>目录：{selectedRoot?.path}<br/>方案：{profiles.find(p=>p.id===draft.profileId)?.name}</p><p>将按照保存时的规则自动执行移动、复制、重命名或回收暂存。仍检查目录权限、冲突及文件变化；每次操作记入历史，可独立确认撤销。规则或方案改变后，自动授权失效，需重新确认。</p>{selectedRoot?.access!=='readWrite'&&<p className="monitor-error">请先在设置中授予此目录读写权限，再保存自动整理授权。</p>}<label className="workflow-check"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>我明确授权此监控按当前方案自动整理上述范围内的稳定文件。</label></div>:<p className="dialog-note">当前仅生成待确认预览，不修改文件。</p>}
+   {draft.automatic?<div className="monitor-authority"><b>确认自动整理范围</b><p>目录：{selectedRoot?.path}<br/>方案：{profiles.find(p=>p.id===draft.profileId)?.name}</p><p>将按照保存时的规则自动执行移动、复制、重命名或回收暂存。仍检查目录权限、冲突及文件变化；每次操作记入历史，可独立确认撤销。规则或方案改变后，自动授权失效，需重新确认。</p>{selectedRoot?.access!=='readWrite'&&<p className="monitor-error">请先在设置中授予此目录读写权限，再保存自动整理授权。{selectedRoot&&onRootsChange&&<button type="button" className="button-accent" style={{marginLeft:8}} disabled={busy} onClick={()=>setWriteRootId(selectedRoot.id)}>就地授予写入权限…</button>}</p>}<label className="workflow-check"><input type="checkbox" disabled={busy||selectedRoot?.access!=='readWrite'} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>我明确授权此监控按当前方案自动整理上述范围内的稳定文件。</label></div>:<p className="dialog-note">当前仅生成待确认预览，不修改文件。</p>}
   </section>{error&&<div role="alert" className="workflow-dialog-error">{error}</div>}
  </>}
 
- </Modal><Modal open={!!removing} title="移除监控配置" description="停止监控并移除配置，运行记录仍会保留" tone="danger" busy={busy} onClose={()=>setRemoving(null)} actions={<><button disabled={busy} onClick={()=>setRemoving(null)}>取消</button><button disabled={busy} onClick={()=>void action(async()=>{await call('folder_monitor_delete',{id:removing?.id,confirmed:true});setRemoving(null);})}>确认移除</button></>}><p>将停止并移除此监控，保留运行记录和历史，不删除任何文件。</p></Modal>{draftGuard.prompt}</>;
+ </Modal><RootWriteAccess rootId={writeRootId} call={call} onClose={()=>setWriteRootId(null)} onGranted={(change:AuthorizationChange)=>{onRootsChange?.(change.roots);setWriteRootId(null);}}/><Modal open={!!removing} title="移除监控配置" description="停止监控并移除配置，运行记录仍会保留" tone="danger" busy={busy} onClose={()=>setRemoving(null)} actions={<><button disabled={busy} onClick={()=>setRemoving(null)}>取消</button><button disabled={busy} onClick={()=>void action(async()=>{await call('folder_monitor_delete',{id:removing?.id,confirmed:true});setRemoving(null);})}>确认移除</button></>}><p>将停止并移除此监控，保留运行记录和历史，不删除任何文件。</p></Modal>{draftGuard.prompt}</>;
 }
