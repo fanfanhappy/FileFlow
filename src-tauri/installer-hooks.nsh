@@ -3,15 +3,16 @@
 ; user-controlled safe exit instead, so journals and active writes can finish.
 Var FileFlowGuardSession
 
-!define MUI_TEXTCOLOR "344E63"
+!define MUI_TEXTCOLOR "1E293B"
 !define MUI_BGCOLOR "FFFFFF"
-!define MUI_INSTFILESPAGE_COLORS "5F7890 F6F8FB"
+!define MUI_INSTFILESPAGE_COLORS "334155 F4F6FA"
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装 FileFlow"
-!define MUI_WELCOMEPAGE_TEXT "让文件各归其位。$\r$\n$\r$\n本向导将为当前用户安装 FileFlow，并设置程序位置和快捷方式。$\r$\n$\r$\n开始菜单与桌面入口统一使用 FileFlow 名称。$\r$\n$\r$\n文件操作留在本机。安装不会整理文件、授予目录写入权限或开启自动监控。$\r$\n$\r$\n继续前请先从托盘退出旧版 FileFlow。"
-!define MUI_DIRECTORYPAGE_TEXT_TOP "选择程序的安装位置。规则、历史和恢复凭据保存在独立的用户数据目录，升级将保留这些数据。"
+!define MUI_WELCOMEPAGE_TEXT "让文件各归其位，安全可控。$\r$\n$\r$\n本向导将为当前用户安装 FileFlow，并配置快捷方式。$\r$\n$\r$\n所有文件操作均留在本机，安装不会自动整理文件或修改目录权限。"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "选择程序安装位置。你的整理方案、操作历史和恢复记录保存在独立的用户数据目录，升级或重装均会保留。"
 
 !macro FileFlowRequireClosed
   !define FileFlowGuardID ${__LINE__}
+  fileflow_check_loop_${FileFlowGuardID}:
   IfFileExists "$INSTDIR\${MAINBINARYNAME}.exe" 0 fileflow_closed_${FileFlowGuardID}
   !insertmacro RestartManager_StartSession $FileFlowGuardSession
   ${If} $FileFlowGuardSession == ""
@@ -27,8 +28,9 @@ Var FileFlowGuardSession
   System::Call 'RSTRTMGR::RmGetList(p $FileFlowGuardSession, *i .r1, *i .r2, p 0, *i .r3) i .r0'
   !insertmacro RestartManager_EndSession $FileFlowGuardSession
   ${If} $0 != 0
-    IfSilent +2 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "FileFlow 仍在运行。请先从系统托盘安全退出，等待文件操作完成后再重试。"
+    IfSilent fileflow_silent_abort_${FileFlowGuardID} 0
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "FileFlow 仍在运行。$\r$\n$\r$\n请先右键系统托盘中的 FileFlow 图标选择「退出」，再点击「重试」继续安装。" IDRETRY fileflow_check_loop_${FileFlowGuardID}
+    fileflow_silent_abort_${FileFlowGuardID}:
     SetErrorLevel 1602
     Abort "请先从系统托盘安全退出 FileFlow。"
   ${EndIf}
@@ -43,8 +45,7 @@ Var FileFlowGuardSession
   !insertmacro FileFlowRequireClosed
 !macroend
 !macro NSIS_HOOK_PREFINISHPAGE
-  !define MUI_FINISHPAGE_RUN_NOTCHECKED
   !define MUI_FINISHPAGE_TITLE "安装完成，准备开始"
-  !define MUI_FINISHPAGE_TEXT "FileFlow 已安装。$\r$\n$\r$\n点击“完成”退出安装程序。可以立即启动，也可以稍后从开始菜单打开。$\r$\n$\r$\n已有用户的方案、权限和历史保持原样。"
-  !define MUI_FINISHPAGE_RUN_TEXT "启动 FileFlow"
+  !define MUI_FINISHPAGE_TEXT "FileFlow 已安装就绪。$\r$\n$\r$\n点击「完成」即可启动，升级用户的原有方案、权限和历史均已完整保留。"
+  !define MUI_FINISHPAGE_RUN_TEXT "立即启动 FileFlow"
 !macroend
