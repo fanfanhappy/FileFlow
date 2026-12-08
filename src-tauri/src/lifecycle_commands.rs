@@ -99,21 +99,26 @@ pub async fn retention_execute(
         }
         let _guard = BusyGuard(&s.busy);
         let state = app.state::<Maintenance>();
-        let plans = state.plans.lock().map_err(|e| e.to_string())?;
-        let p = plans
-            .get(&ticket)
-            .filter(|p| p.expires >= core::now())
-            .ok_or("清理确认已过期，请重新预览")?;
+        let (rows, policy) = {
+            let plans = state.plans.lock().map_err(|e| e.to_string())?;
+            let p = plans
+                .get(&ticket)
+                .filter(|p| p.expires >= core::now())
+                .ok_or("清理确认已过期，请重新预览")?;
+            (p.rows.clone(), p.policy.clone())
+        };
         let result = r::execute(
             &mut commands::open_db(&app)?,
             &ticket,
-            &p.rows,
-            &p.policy,
+            &rows,
+            &policy,
             true,
             false,
             core::now(),
         )?;
-        drop(plans);
+        if let Ok(mut plans) = state.plans.lock() {
+            plans.remove(&ticket);
+        }
         let _ = app.emit("fileflow:records-maintained", ());
         Ok(result)
     })

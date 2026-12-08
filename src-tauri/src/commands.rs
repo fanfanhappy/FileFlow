@@ -57,6 +57,9 @@ pub fn root_permissions(
     s: tauri::State<State>,
     app: tauri::AppHandle,
 ) -> Result<Vec<organizer::Root>, String> {
+    if !matches!(access.as_str(), "readOnly" | "readWrite") {
+        return Err("仅支持切换只读或读写权限".into());
+    }
     if s.busy.swap(true, Ordering::SeqCst) {
         return Err("请先结束正在执行的任务".into());
     }

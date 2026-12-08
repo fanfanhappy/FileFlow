@@ -180,7 +180,8 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
             .share_mode(0)
             .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    let mut file = options.open(path).map_err(|e| {
+    let pinned_target = _guard.path.join(name);
+    let mut file = options.open(&pinned_target).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
             "目标文件已存在，请使用新文件名，原文件未覆盖".into()
         } else {

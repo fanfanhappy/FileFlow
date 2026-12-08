@@ -112,7 +112,18 @@ pub fn delete(c: &mut Connection, id: &str, confirmed: bool) -> Result<(), Strin
         tx.execute("DELETE FROM rules WHERE id=?1", [r.id])
             .map_err(|e| e.to_string())?;
     }
-    tx.execute("UPDATE batches SET status='discarded' WHERE status='preview' AND json_extract(payload,'$.profileId')=?1",[id]).map_err(|e|e.to_string())?;
+    tx.execute("UPDATE batches SET status='discarded',payload=CASE WHEN json_valid(payload) THEN json_set(payload,'$.status','discarded') ELSE payload END WHERE status='preview' AND json_valid(payload) AND json_extract(payload,'$.profileId')=?1",[id]).map_err(|e|e.to_string())?;
+    tx.execute("UPDATE folder_monitors SET payload=json_set(payload,'$.state','stopped','$.automatic',json('false')) WHERE json_valid(payload) AND json_extract(payload,'$.profileId')=?1",[id]).map_err(|e|e.to_string())?;
+    if tx
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'",
+            [],
+            |_| Ok(()),
+        )
+        .is_ok()
+    {
+        tx.execute("UPDATE settings SET value=json_set(value,'$.defaultProfileId','default'),revision=revision+1 WHERE key='global.v1' AND json_valid(value) AND json_extract(value,'$.defaultProfileId')=?1",[id]).map_err(|e|e.to_string())?;
+    }
     for table in ["queue", "monitor_state"] {
         tx.execute(&format!("DELETE FROM {table} WHERE profile_id=?1"), [id])
             .map_err(|e| e.to_string())?;

@@ -353,7 +353,10 @@ pub async fn drop_accept(
     if let Ok(mut queue) = s.pending_proposals.lock() {
         queue.retain(|p| p.id != id);
     }
-    retire_request(&app, &id)?;
+    if let Err(e) = retire_request(&app, &id) {
+        s.busy.store(false, Ordering::SeqCst);
+        return Err(e);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let s = app.state::<State>();
         let _guard = BusyGuard(&s.busy);

@@ -145,6 +145,7 @@ pub fn desktop_close(exit: bool, confirmed: bool, app: tauri::AppHandle) -> Resu
     std::thread::spawn(move || {
         loop {
             let state = app.state::<State>();
+            state.cancel.store(true, Ordering::SeqCst);
             // Reserve the task gate before terminating. Existing journaled operations finish first.
             if state
                 .busy

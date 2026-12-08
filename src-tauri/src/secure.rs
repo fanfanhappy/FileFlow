@@ -153,8 +153,8 @@ pub fn fingerprint(file: &File) -> Result<Fingerprint, String> {
             .modified()
             .map_err(|e| e.to_string())?
             .duration_since(UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_nanos(),
+            .map(|d| d.as_nanos())
+            .unwrap_or(0),
     })
 }
 pub fn pin_root(path: &Path) -> Result<RootGuard, String> {

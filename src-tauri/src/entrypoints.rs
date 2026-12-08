@@ -189,14 +189,7 @@ fn write_output(path: &Path, value: &serde_json::Value) -> Result<(), String> {
     if bytes.len() > 64 * 1024 * 1024 {
         return Err("JSON结果超过64MB，请分批处理".into());
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|e| format!("无法创建JSON文件（不会覆盖）：{e}"))?;
-    file.write_all(&bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|e| e.to_string())?;
+    fileflow::maintenance::write_new(path, &bytes)?;
     println!("已生成只读预览：{}", path.display());
     Ok(())
 }
@@ -321,6 +314,13 @@ pub fn start(app: tauri::AppHandle, initial: Option<Request>) {
     }
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(400));
+        if app
+            .state::<super::desktop::Desktop>()
+            .quitting
+            .load(Ordering::SeqCst)
+        {
+            break;
+        }
         let Ok(dir) = super::data_directory(&app) else {
             continue;
         };
@@ -360,11 +360,24 @@ pub fn start(app: tauri::AppHandle, initial: Option<Request>) {
                             }
                         } else {
                             let s = app.state::<State>();
-                            if s.busy.swap(true, Ordering::SeqCst) {
+                            if app
+                                .state::<super::desktop::Desktop>()
+                                .quitting
+                                .load(Ordering::SeqCst)
+                                || s.busy.swap(true, Ordering::SeqCst)
+                            {
                                 continue;
                             }
                             let _guard = BusyGuard(&s.busy);
                             s.cancel.store(false, Ordering::SeqCst);
+                            if app
+                                .state::<super::desktop::Desktop>()
+                                .quitting
+                                .load(Ordering::SeqCst)
+                            {
+                                s.cancel.store(true, Ordering::SeqCst);
+                                break;
+                            }
                             let result = (|| {
                                 let mut c = commands::open_db(&app)?;
                                 let pages = external::prepare(
