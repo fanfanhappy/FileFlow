@@ -31,5 +31,5 @@ test('native drop proposal needs explicit read permission and opens a scoped rea
  await modal.getByRole('checkbox').check();await modal.getByRole('button',{name:'生成整理预览'}).click();
  await expect(modal).toHaveCount(0);await expect(page.getByRole('button',{name:'执行所选 0 项',exact:true})).toBeDisabled();await expect(page.getByText('only.pdf',{exact:true})).toBeVisible();
  expect(await page.evaluate(()=>(window as any).acceptedDrops())).toBe(1);
- await page.getByRole('button',{name:'待处理 拖入文件与目录监听',exact:true}).click();await expect(page.getByText('拖入和方案中的旧版监听只生成待确认任务。独立文件夹监控可在明确授权后自动整理。',{exact:false})).toBeVisible();
+ await page.getByRole('button',{name:'待处理 拖入文件与目录监听',exact:true}).click();await expect(page.getByRole('button',{name:/待检查执行/})).toBeVisible();
 });

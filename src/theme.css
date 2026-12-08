@@ -1,6 +1,6 @@
-/* FileFlow Phase 1 Visual Overhaul — Modern Light-Fusion Theme
- * Establishes unified typography, WCAG AA contrast, compact light sidebar,
- * calm semantic color usage, clean collapsed tables, and responsive shell.
+/* FileFlow Direction B — Warm-Slate Eye-Comfort Layered Theme
+ * Distinct mist-slate sidebar (#dfe4ec) + eye-comfort rock-gray canvas (#eaecef)
+ * + elevated pure white cards + indigo accents + screenshot layout defect fixes.
  */
 
 /* 1. Base Typography, Controls & Responsive Shell */
@@ -34,18 +34,18 @@ button {
   padding: 5px 12px;
   border: 1px solid var(--ff-line-strong);
   background: var(--ff-surface);
-  color: var(--ff-ink-body);
+  color: var(--ff-ink);
   font-weight: 500;
-  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
 }
 
 button:hover:not(:disabled) {
-  background: var(--ff-surface-hover);
-  border-color: #94a3b8;
+  background: var(--ff-surface-subtle);
+  border-color: #6b7280;
 }
 
 button:disabled {
-  opacity: 0.52;
+  opacity: 0.48;
 }
 
 input:not([type='checkbox']):not([type='radio']):not([type='range']),
@@ -54,7 +54,7 @@ textarea {
   min-height: var(--ff-control-height);
   border: 1px solid var(--ff-line-strong);
   background: var(--ff-surface);
-  color: var(--ff-ink-body);
+  color: var(--ff-ink);
   padding: 6px 10px;
 }
 
@@ -62,20 +62,21 @@ input:focus,
 select:focus,
 textarea:focus,
 button:focus-visible {
-  outline: 2px solid rgba(37, 99, 235, 0.35);
+  outline: 2px solid rgba(59, 91, 219, 0.4);
   outline-offset: 1px;
 }
 
 .primary {
   background: var(--ff-accent);
-  border-color: var(--ff-accent);
+  border-color: var(--ff-accent-hover);
   color: #ffffff;
-  font-weight: 500;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(43, 75, 196, 0.25);
 }
 
 .primary:hover:not(:disabled) {
   background: var(--ff-accent-hover);
-  border-color: var(--ff-accent-hover);
+  border-color: #1e3a8a;
   color: #ffffff;
 }
 
@@ -83,117 +84,124 @@ button:focus-visible {
   background: var(--ff-accent-soft);
   border-color: var(--ff-accent-border);
   color: var(--ff-accent-ink);
+  font-weight: 500;
 }
 
 .button-accent:hover:not(:disabled) {
-  background: #dbeafe;
-  border-color: #93c5fd;
+  background: #dbe4ff;
+  border-color: #91a7ff;
+  color: #1e3a8a;
 }
 
 .button-danger-quiet {
   background: transparent;
   border-color: transparent;
-  color: #b91c1c;
+  color: var(--ff-red);
 }
 
 .button-danger-quiet:hover:not(:disabled) {
   background: var(--ff-red-soft);
   border-color: var(--ff-red-border);
-  color: var(--ff-red);
+  color: #991b1b;
 }
 
-/* 2. Light-Fusion Compact Sidebar */
+/* 2. Distinct Mist-Slate Sidebar (Compact Single-Line, Zero Clipping) */
 aside.app-sidebar {
-  width: 220px;
+  width: 214px;
   background: var(--ff-sidebar-bg);
   color: var(--ff-ink-body);
-  border-right: 1px solid var(--ff-line);
+  border-right: 1px solid var(--ff-sidebar-border);
 }
 
 aside.app-sidebar .brand {
-  height: 54px;
+  height: 50px;
   padding-inline: 16px;
   color: var(--ff-ink);
   font-size: var(--ff-text-lg);
   font-weight: 700;
   letter-spacing: -0.01em;
+  border-bottom: 1px solid var(--ff-sidebar-border);
 }
 
 aside.app-sidebar .brand svg {
   color: var(--ff-accent);
-  width: 22px;
-  height: 22px;
+  width: 21px;
+  height: 21px;
 }
 
 aside.app-sidebar .brand span {
   font-size: 11px;
   font-weight: 600;
   color: var(--ff-accent-ink);
-  background: var(--ff-accent-soft);
+  background: var(--ff-surface);
   border: 1px solid var(--ff-accent-border);
   border-radius: 999px;
-  padding: 2px 7px;
+  padding: 1px 7px;
 }
 
 aside.app-sidebar nav {
-  padding: 6px 10px;
+  padding: 8px 10px;
 }
 
 aside.app-sidebar nav button {
-  min-height: 44px;
-  padding: 7px 10px;
+  min-height: 38px;
+  padding: 6px 10px;
   gap: 10px;
   margin-bottom: 3px;
   border: 1px solid transparent;
+  border-left: 3px solid transparent;
   border-radius: var(--ff-radius-surface);
   background: transparent;
-  color: var(--ff-ink-body);
-  font-size: var(--ff-text-base);
+  color: var(--ff-ink-secondary);
+  font-size: var(--ff-text-sm);
   font-weight: 500;
 }
 
 aside.app-sidebar nav button:hover {
-  background: #e6ecf5;
+  background: var(--ff-sidebar-hover);
+  color: var(--ff-ink);
   border-color: transparent;
+  border-left-color: transparent;
 }
 
 aside.app-sidebar nav button.active {
   background: var(--ff-surface);
   color: var(--ff-accent-ink);
-  border-color: var(--ff-accent-border);
+  font-weight: 600;
+  border-color: var(--ff-line);
+  border-left: 3px solid var(--ff-accent);
   box-shadow: var(--ff-shadow-sm);
 }
 
 aside.app-sidebar nav button > svg {
   width: 18px;
   height: 18px;
-  color: var(--ff-ink-secondary);
+  color: var(--ff-ink-muted);
+}
+
+aside.app-sidebar nav button:hover > svg {
+  color: var(--ff-ink);
 }
 
 aside.app-sidebar nav button.active > svg {
   color: var(--ff-accent);
 }
 
+/* Keep nav single-line so all 8 destinations fit cleanly without clipping */
 aside.app-sidebar nav small {
-  font-size: 11.5px;
-  color: var(--ff-ink-muted);
-  margin-top: 2px;
-  font-weight: 400;
-}
-
-aside.app-sidebar nav button.active small {
-  color: #3b6fd8;
+  display: none;
 }
 
 aside.app-sidebar .nav-divider {
-  margin: 8px 6px;
-  background: var(--ff-line);
+  margin: 7px 6px;
+  background: var(--ff-sidebar-border);
 }
 
 aside.app-sidebar .nav-count {
   font-size: 11px;
   padding: 1px 6px;
   min-height: 18px;
+  font-weight: 600;
 }
 
 aside.app-sidebar .nav-count.tone-blue {
@@ -239,8 +247,8 @@ aside.app-sidebar nav button:focus-visible {
 
 aside.app-sidebar .side-bottom {
   padding: 10px 12px 12px;
-  border-top: 1px solid var(--ff-line);
-  background: rgba(255, 255, 255, 0.45);
+  border-top: 1px solid var(--ff-sidebar-border);
+  background: rgba(255, 255, 255, 0.35);
   color: var(--ff-ink-secondary);
   font-size: var(--ff-text-xs);
 }
@@ -248,7 +256,7 @@ aside.app-sidebar .side-bottom {
 aside.app-sidebar .side-bottom > div {
   padding-bottom: 8px;
   margin-bottom: 6px;
-  border-bottom: 1px solid var(--ff-line);
+  border-bottom: 1px solid var(--ff-sidebar-border);
   color: var(--ff-ink-muted);
 }
 
@@ -257,38 +265,43 @@ aside.app-sidebar .side-bottom button {
   justify-content: flex-start;
   min-height: 36px;
   padding: 6px 10px;
+  border: 1px solid transparent;
+  border-left: 3px solid transparent;
   border-radius: var(--ff-radius-surface);
+  background: transparent;
   color: var(--ff-ink-body);
   font-size: var(--ff-text-sm);
   font-weight: 500;
 }
 
 aside.app-sidebar .side-bottom button:hover {
-  background: #e6ecf5;
+  background: var(--ff-sidebar-hover);
 }
 
 aside.app-sidebar .side-bottom button.active,
 aside.app-sidebar .side-bottom button[aria-current='page'] {
   background: var(--ff-surface);
   color: var(--ff-accent-ink);
-  border: 1px solid var(--ff-accent-border);
+  font-weight: 600;
+  border-color: var(--ff-line);
+  border-left: 3px solid var(--ff-accent);
   box-shadow: var(--ff-shadow-sm);
 }
 
 aside.app-sidebar .side-bottom small {
   margin-top: 6px;
   padding-inline: 10px;
-  font-size: 11px;
-  letter-spacing: 0.04em;
+  font-size: 10px;
+  letter-spacing: 0.05em;
   color: var(--ff-ink-muted);
 }
 
-/* 3. Top Header, Panel Heads & Footer */
+/* 3. Layered Top Header, Panel Heads & Footer */
 header {
-  height: 54px;
-  min-height: 54px;
+  height: 50px;
+  min-height: 50px;
   padding-inline: 20px;
-  background: var(--ff-surface);
+  background: var(--ff-header-bg);
   border-bottom: 1px solid var(--ff-line);
   gap: 8px;
 }
@@ -296,31 +309,32 @@ header {
 header label {
   font-size: var(--ff-text-sm);
   color: var(--ff-ink-secondary);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 header select {
-  height: 34px;
-  min-height: 34px;
+  height: 32px;
+  min-height: 32px;
   background: var(--ff-surface);
+  border-color: var(--ff-line-strong);
 }
 
 header button {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   color: var(--ff-ink-secondary);
   border-radius: var(--ff-radius-control);
 }
 
 header button:hover {
-  background: var(--ff-surface-hover);
+  background: var(--ff-sidebar-bg);
   color: var(--ff-ink);
 }
 
 .panel-head {
   height: auto;
-  min-height: 52px;
-  padding: 10px 20px;
+  min-height: 50px;
+  padding: 9px 20px;
   background: var(--ff-surface);
   border-bottom: 1px solid var(--ff-line);
   gap: 12px;
@@ -328,7 +342,7 @@ header button:hover {
 
 .panel-head b {
   font-size: var(--ff-text-lg);
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ff-ink);
 }
 
@@ -339,8 +353,8 @@ header button:hover {
 }
 
 .workflow-summary {
-  padding: 10px 20px;
-  background: var(--ff-surface);
+  padding: 8px 20px;
+  background: var(--ff-surface-subtle);
   border-bottom: 1px solid var(--ff-line);
   font-size: var(--ff-text-sm);
   color: var(--ff-ink-secondary);
@@ -353,33 +367,40 @@ header button:hover {
 }
 
 footer {
-  height: 32px;
-  min-height: 32px;
+  height: 30px;
+  min-height: 30px;
   padding: 0 16px;
-  background: var(--ff-surface);
+  background: var(--ff-footer-bg);
   border-top: 1px solid var(--ff-line);
-  color: var(--ff-ink-muted);
+  color: var(--ff-ink-secondary);
   font-size: var(--ff-text-xs);
+  font-weight: 500;
 }
 
-/* 4. Scanner Surface — Readable Capacity Bars & Balanced Chrome */
+/* 4. Scanner Surface — Readable Capacity Bars & Compact Chrome */
 .summary {
-  min-height: 68px;
-  padding: 10px 20px;
+  min-height: 54px;
+  padding: 8px 20px;
   background: var(--ff-bg);
   gap: 10px;
 }
 
 .summary > div {
-  padding: 8px 12px;
+  padding: 7px 11px;
+  gap: 8px;
   background: var(--ff-surface);
   border: 1px solid var(--ff-line);
   border-radius: var(--ff-radius-surface);
   box-shadow: var(--ff-shadow-sm);
 }
 
+.summary > div > svg {
+  width: 20px;
+  height: 20px;
+}
+
 .summary > .total {
-  background: var(--ff-accent-soft);
+  background: linear-gradient(135deg, #edf2ff 0%, #dbe4ff 100%);
   border-color: var(--ff-accent-border);
   color: var(--ff-ink);
 }
@@ -387,13 +408,14 @@ footer {
 .summary small {
   font-size: var(--ff-text-xs);
   color: var(--ff-ink-secondary);
+  font-weight: 600;
   margin-top: 2px;
 }
 
 .toolbar {
   height: auto;
-  min-height: 48px;
-  padding: 8px 20px;
+  min-height: 44px;
+  padding: 6px 20px;
   background: var(--ff-surface);
   border-top: 1px solid var(--ff-line);
   border-bottom: 1px solid var(--ff-line);
@@ -409,6 +431,7 @@ footer {
 .scan-total strong {
   font-size: var(--ff-text-xl);
   color: var(--ff-ink);
+  font-weight: 700;
 }
 
 .scan-total span,
@@ -419,9 +442,9 @@ footer {
 }
 
 .table-options {
-  min-height: 40px;
-  padding: 6px 20px;
-  background: var(--ff-surface-subtle);
+  min-height: 38px;
+  padding: 5px 20px;
+  background: var(--ff-header-bg);
   border-bottom: 1px solid var(--ff-line);
   color: var(--ff-ink-secondary);
   font-size: var(--ff-text-xs);
@@ -439,7 +462,7 @@ footer {
   font-size: var(--ff-text-xs);
   font-weight: 600;
   color: var(--ff-ink-secondary);
-  background: var(--ff-surface-subtle);
+  background: #eef1f6;
   border-bottom: 1px solid var(--ff-line);
 }
 
@@ -451,7 +474,7 @@ footer {
 .file-row {
   height: 32px;
   font-size: var(--ff-text-sm);
-  color: var(--ff-ink-body);
+  color: var(--ff-ink);
 }
 
 .file-row > span:last-child {
@@ -459,20 +482,23 @@ footer {
   font-size: var(--ff-text-xs);
 }
 
-/* Soft, legible capacity bar behind text */
 .capacity {
-  opacity: 0.18;
+  opacity: 0.22;
+}
+
+.file-table tbody tr:nth-child(even) {
+  background: #f8f9fb;
 }
 
 .file-table tbody tr:hover {
-  background: #f1f5f9;
+  background: #edf2ff;
 }
 
 .file-table tbody tr.selected {
-  background: #e8f1fe;
+  background: #dbe4ff;
 }
 
-/* 5. Clean Workspace Surfaces, Cards & Modern Collapsed Tables */
+/* 5. Elevated White Cards on Warm-Slate Canvas + Crisp Tables */
 .workspace-content,
 .folder-monitor-page .monitor-workspace,
 .rules-grid-scroll,
@@ -488,7 +514,7 @@ footer {
 }
 
 .surface-heading {
-  padding: 12px 16px;
+  padding: 11px 16px;
   background: var(--ff-surface-subtle);
   border-bottom: 1px solid var(--ff-line);
 }
@@ -496,6 +522,7 @@ footer {
 .surface-heading h3 {
   font-size: var(--ff-text-base);
   color: var(--ff-ink);
+  font-weight: 600;
 }
 
 .surface-heading p,
@@ -507,8 +534,9 @@ footer {
 }
 
 .info-banner {
-  background: var(--ff-accent-soft);
+  background: #edf2ff;
   border: 1px solid var(--ff-accent-border);
+  border-left: 3px solid var(--ff-accent);
   border-radius: var(--ff-radius-surface);
   color: var(--ff-ink-secondary);
 }
@@ -524,13 +552,13 @@ footer {
 
 .section-count {
   font-size: var(--ff-text-xs);
-  color: var(--ff-ink-secondary);
-  background: var(--ff-surface-hover);
+  font-weight: 600;
+  color: var(--ff-accent-ink);
+  background: var(--ff-accent-soft);
   border-radius: 999px;
   padding: 1px 8px;
 }
 
-/* Unified clean horizontal-divider tables */
 .record-table-wrap,
 .monitor-record-table-wrap {
   padding: 0;
@@ -546,11 +574,11 @@ footer {
 .workflow-page .record-table th,
 .record-table th,
 .folder-monitor-page .monitor-record-table th {
-  background: var(--ff-surface-subtle);
-  color: var(--ff-ink-secondary);
+  background: #eef1f6;
+  color: var(--ff-ink-body);
   font-size: var(--ff-text-xs);
   font-weight: 600;
-  padding: 10px 14px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--ff-line);
 }
 
@@ -559,7 +587,7 @@ footer {
 .folder-monitor-page .monitor-record-table td {
   font-size: var(--ff-text-sm);
   color: var(--ff-ink-body);
-  padding: 11px 14px;
+  padding: 10px 12px;
   background: var(--ff-surface);
   border: 0;
   border-bottom: 1px solid var(--ff-line-subtle);
@@ -582,18 +610,18 @@ footer {
 
 .record-table tbody tr:nth-child(even) td,
 .folder-monitor-page .monitor-record-table tr:nth-child(even) td {
-  background: #fcfdff;
+  background: #f8f9fb;
 }
 
 .record-table tr[data-state='failed'] td,
 .record-table tr[data-state='blocked'] td,
 .folder-monitor-page .monitor-record-table tr[data-tone='red'] td {
-  background: #fff8f8;
+  background: #fef2f2;
 }
 
 .record-table tbody tr:hover td,
 .folder-monitor-page .monitor-record-table tbody tr:hover td {
-  background: #f5f9ff;
+  background: #edf2ff;
 }
 
 .record-title {
@@ -619,13 +647,13 @@ footer {
 .path-line > span,
 .duplicate-file-path {
   font-size: var(--ff-text-sm);
-  color: var(--ff-ink-body);
+  color: var(--ff-ink);
 }
 
 .date-stamp strong,
 .monitor-record-table time strong {
   font-size: var(--ff-text-sm);
-  color: var(--ff-ink-body);
+  color: var(--ff-ink);
 }
 
 .date-stamp small,
@@ -638,11 +666,57 @@ footer {
 .pending-table .record-actions > button,
 .monitor-record-table td button {
   font-size: var(--ff-text-xs);
-  min-height: 30px;
+  min-height: 29px;
   padding: 4px 10px;
 }
 
-/* Unified Semantic Tags */
+/* Fix Organizer Select Column & Execute Manifest Table Widths */
+.organizer-table .select-col {
+  width: 52px;
+}
+
+.organizer-table th:first-child {
+  white-space: nowrap;
+}
+
+.organizer-rule-inline {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: var(--ff-text-xs);
+  font-weight: 600;
+  color: var(--ff-ink-secondary);
+  vertical-align: middle;
+}
+
+.selection-manifest-table table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.selection-manifest-table th:nth-child(1),
+.selection-manifest-table td:nth-child(1) {
+  width: 42%;
+}
+
+.selection-manifest-table th:nth-child(2),
+.selection-manifest-table td:nth-child(2) {
+  width: 16%;
+}
+
+.selection-manifest-table th:nth-child(3),
+.selection-manifest-table td:nth-child(3) {
+  width: 42%;
+}
+
+.selection-manifest-table th,
+.selection-manifest-table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+/* Rich High-Contrast Semantic Pills */
 .status-tag,
 .action-tag,
 .monitor-status,
@@ -653,28 +727,41 @@ footer {
   font-size: var(--ff-text-xs);
   border-radius: 999px;
   padding: 2px 9px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
-.status-green {
+.status-green,
+.summary-ready {
   color: var(--ff-green);
   background: var(--ff-green-soft);
   border-color: var(--ff-green-border);
 }
 
-.status-blue {
+.status-blue,
+.summary-selected,
+.action-copy {
   color: var(--ff-accent-ink);
   background: var(--ff-accent-soft);
   border-color: var(--ff-accent-border);
 }
 
-.status-amber {
+.action-move {
+  color: var(--ff-violet);
+  background: var(--ff-violet-soft);
+  border-color: var(--ff-violet-border);
+}
+
+.status-amber,
+.summary-conflict,
+.action-rename {
   color: var(--ff-amber);
   background: var(--ff-amber-soft);
   border-color: var(--ff-amber-border);
 }
 
-.status-red {
+.status-red,
+.summary-blocked,
+.action-recycle {
   color: var(--ff-red);
   background: var(--ff-red-soft);
   border-color: var(--ff-red-border);
@@ -682,24 +769,56 @@ footer {
 
 .status-slate {
   color: var(--ff-ink-secondary);
-  background: var(--ff-surface-hover);
+  background: #e5e9ef;
   border-color: var(--ff-line);
 }
 
 .number-chip,
 .run-file-count {
   font-size: var(--ff-text-xs);
+  font-weight: 600;
   color: var(--ff-ink-secondary);
-  background: var(--ff-surface-hover);
+  background: #e5e9ef;
   border-color: var(--ff-line);
   border-radius: var(--ff-radius-control);
+}
+
+.number-blue,
+.run-file-count.has-files {
+  color: var(--ff-accent-ink);
+  background: var(--ff-accent-soft);
+  border-color: var(--ff-accent-border);
 }
 
 .run-no-action {
   color: var(--ff-ink-muted);
 }
 
-/* 6. Rules Cards — Clean White Surface, Calm Icon Accent */
+/* Tasks Stage Tabs — Compact Left-Aligned Segmented Control */
+.tasks-page > .pending-stages {
+  width: fit-content;
+  background: var(--ff-sidebar-bg);
+  border-color: var(--ff-line);
+  padding: 4px;
+  gap: 4px;
+}
+
+.pending-stages button {
+  flex: 0 0 auto;
+  padding: 6px 16px;
+  min-height: 32px;
+  color: var(--ff-ink-secondary);
+  font-weight: 500;
+}
+
+.pending-stages button[aria-pressed='true'] {
+  background: var(--ff-surface);
+  color: var(--ff-accent-ink);
+  font-weight: 600;
+  box-shadow: var(--ff-shadow-sm);
+}
+
+/* 6. Rules Cards — Crisp White Surface with Accent Top Stripe & Icon */
 .rules-grid-caption {
   font-size: var(--ff-text-xs);
   color: var(--ff-ink-secondary);
@@ -711,7 +830,7 @@ footer {
 .compact-rule-card {
   background: var(--ff-surface);
   border: 1px solid var(--ff-line);
-  border-top: 1px solid var(--ff-line);
+  border-top: 3px solid var(--rule-accent, var(--ff-accent));
   border-radius: var(--ff-radius-surface);
   box-shadow: var(--ff-shadow-sm);
   transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
@@ -719,19 +838,20 @@ footer {
 
 .compact-rule-card:hover {
   background: var(--ff-surface);
-  border-color: var(--ff-accent-border);
+  border-color: var(--rule-accent, var(--ff-accent));
   box-shadow: var(--ff-shadow-md);
+  transform: translateY(-1px);
 }
 
 .compact-rule-card.is-off {
-  background: var(--ff-surface-subtle);
+  background: #f3f4f6;
   border-color: var(--ff-line);
-  border-top-style: solid;
-  opacity: 0.82;
+  border-top: 3px solid #9ca3af;
+  opacity: 0.86;
 }
 
 .compact-rule-open {
-  min-height: 142px;
+  min-height: 140px;
   padding: 14px;
 }
 
@@ -742,7 +862,7 @@ footer {
 .compact-rule-top strong {
   font-size: var(--ff-text-base);
   color: var(--ff-ink);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .compact-rule-condition,
@@ -759,7 +879,7 @@ footer {
 
 .compact-rule-bottom > span:last-child {
   color: var(--ff-accent-ink);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .rule-switch {
@@ -775,8 +895,8 @@ footer {
 
 .add-rule-tile {
   border-radius: var(--ff-radius-surface);
-  border: 1px dashed var(--ff-line-strong);
-  background: var(--ff-surface);
+  border: 1.5px dashed var(--ff-line-strong);
+  background: rgba(255, 255, 255, 0.72);
   color: var(--ff-ink-secondary);
 }
 
@@ -808,12 +928,13 @@ footer {
 }
 
 .folder-monitor-page .monitor-card.stopped {
-  border-top-color: #94a3b8;
+  border-top-color: #6b7280;
 }
 
 .monitor-card-identity > b {
   font-size: var(--ff-text-base);
   color: var(--ff-ink);
+  font-weight: 700;
 }
 
 .folder-monitor-page .monitor-card .monitor-path,
@@ -830,12 +951,35 @@ footer {
 
 .monitor-card-actions {
   background: var(--ff-surface-subtle);
-  border-top-color: var(--ff-line-subtle);
+  border-top-color: var(--ff-line);
+}
+
+.duplicates-page .duplicate-selection-scope,
+.duplicates-page .duplicate-mode-bar,
+.duplicates-page .duplicate-summary {
+  padding-block: 7px;
+}
+
+.duplicate-inline-stats {
+  margin-left: auto;
+  font-size: var(--ff-text-xs);
+  color: var(--ff-ink-secondary);
+}
+
+/* Trim redundant section subtitles and developer timing strips */
+.rule-section-heading p,
+.rule-editor-test-head p,
+.rule-dialog .rule-editor-footer .rule-dialog-note {
+  display: none;
+}
+
+.scan-timing {
+  display: none;
 }
 
 .duplicates-page .duplicate-group {
   border: 1px solid var(--ff-line);
-  border-top: 1px solid var(--ff-line);
+  border-top: 3px solid var(--ff-accent);
   border-radius: var(--ff-radius-surface);
   box-shadow: var(--ff-shadow-sm);
 }
@@ -858,6 +1002,21 @@ footer {
   color: var(--ff-ink-secondary);
 }
 
+/* Fix Settings Search Double-Border */
+.settings-global-search {
+  border: 1px solid var(--ff-line-strong);
+  border-radius: var(--ff-radius-control);
+  background: var(--ff-surface);
+}
+
+.settings-global-search input {
+  border: 0 !important;
+  background: transparent !important;
+  outline: none !important;
+  min-height: 30px;
+  padding: 4px 2px;
+}
+
 .settings-page .settings-group-content > .settings-section,
 .settings-group-content > .global-settings-card,
 .maintenance-panel > .settings-section,
@@ -873,6 +1032,7 @@ footer {
 .settings-search-results h3 {
   font-size: var(--ff-text-base);
   color: var(--ff-ink);
+  font-weight: 700;
 }
 
 .settings-scope,
@@ -891,12 +1051,13 @@ footer {
 .settings-page .global-setting-row label {
   font-size: var(--ff-text-base);
   color: var(--ff-ink);
+  font-weight: 600;
 }
 
 .settings-savebar {
-  background: var(--ff-surface);
-  border-top: 1px solid var(--ff-accent-border);
-  box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
+  background: var(--ff-accent-soft);
+  border-top: 2px solid var(--ff-accent);
+  box-shadow: 0 -4px 16px rgba(17, 24, 39, 0.12);
 }
 
 .settings-savebar strong {
@@ -908,13 +1069,13 @@ footer {
 .workflow-dialog,
 .rules-card-page .rule-dialog {
   border-radius: var(--ff-radius-dialog);
-  border: 1px solid var(--ff-line);
+  border: 1px solid var(--ff-line-strong);
   box-shadow: var(--ff-shadow-dialog);
 }
 
 .workflow-dialog::backdrop,
 .rule-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.36);
+  background: rgba(17, 24, 39, 0.44);
   backdrop-filter: blur(2px);
 }
 
@@ -928,6 +1089,7 @@ footer {
 .rule-dialog .rule-editor-title > span {
   font-size: var(--ff-text-lg);
   color: var(--ff-ink);
+  font-weight: 700;
 }
 
 .dialog-heading p,
@@ -953,6 +1115,7 @@ footer {
   border-color: var(--ff-line);
   border-radius: var(--ff-radius-surface);
   background: var(--ff-surface);
+  box-shadow: var(--ff-shadow-sm);
 }
 
 .workflow-dialog .workflow-dialog-actions,
@@ -964,19 +1127,20 @@ footer {
 .rule-dialog .rule-card-fields label {
   font-size: var(--ff-text-xs);
   color: var(--ff-ink-secondary);
+  font-weight: 600;
 }
 
 .rule-dialog .rule-card-fields input:not([type='checkbox']),
 .rule-dialog .rule-card-fields select {
   font-size: var(--ff-text-sm);
-  color: var(--ff-ink-body);
+  color: var(--ff-ink);
   border-radius: var(--ff-radius-control);
 }
 
 /* 9. Dropzone Readability Polish */
 .bookmark-status {
   font-size: 11px;
-  opacity: 0.92;
+  opacity: 0.94;
 }
 
 /* 10. Empty States */
@@ -992,7 +1156,7 @@ footer {
 .monitor-empty b {
   font-size: var(--ff-text-base);
   color: var(--ff-ink);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .empty p,
@@ -1002,7 +1166,7 @@ footer {
   color: var(--ff-ink-secondary);
 }
 
-/* 11. Settings Top Segmented Tabs — Eliminate Double Vertical Sidebar */
+/* 11. Settings Top Segmented Tabs — Warm-Slate Pill Bar */
 .settings-page .settings-controller {
   display: flex;
   flex-direction: column;
@@ -1024,11 +1188,10 @@ footer {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  padding: 3px;
-  background: var(--ff-surface);
+  padding: 4px;
+  background: var(--ff-sidebar-bg);
   border: 1px solid var(--ff-line);
   border-radius: var(--ff-radius-surface);
-  box-shadow: var(--ff-shadow-sm);
   flex-shrink: 0;
 }
 
@@ -1036,7 +1199,7 @@ footer {
   width: auto;
   flex: 0 0 auto;
   min-height: 28px;
-  padding: 3px 12px;
+  padding: 4px 14px;
   border: 1px solid transparent;
   border-radius: var(--ff-radius-control);
   background: transparent;
@@ -1045,31 +1208,24 @@ footer {
   font-weight: 500;
 }
 
-.settings-page .settings-group-content > #setting-directories > .authorization-center {
-  padding: 12px 14px;
-}
-
-.settings-page .auth-directory-scroll {
-  margin: 0 -14px -12px;
-  padding: 0 14px 12px;
-}
-
 .settings-page .settings-navigation > button:hover {
-  background: var(--ff-surface-hover);
+  background: rgba(255, 255, 255, 0.65);
   color: var(--ff-ink);
 }
 
 .settings-page .settings-navigation > button.is-active {
-  background: var(--ff-accent-soft);
+  background: var(--ff-surface);
   color: var(--ff-accent-ink);
+  font-weight: 600;
   border-color: var(--ff-accent-border);
+  box-shadow: var(--ff-shadow-sm);
 }
 
 .settings-page .settings-navigation > .settings-about-link {
   margin-top: 0;
   margin-left: auto;
   border-top: 0;
-  padding-top: 5px;
+  padding-top: 4px;
   border-radius: var(--ff-radius-control);
 }
 
@@ -1079,38 +1235,11 @@ footer {
   flex: 1;
 }
 
-/* 12. Phase 3 Compact Top Chrome & Inline Organizer Rule Tag */
-.summary {
-  min-height: 54px;
-  padding: 8px 20px;
+.settings-page .settings-group-content > #setting-directories > .authorization-center {
+  padding: 12px 14px;
 }
 
-.summary > div {
-  padding: 6px 10px;
-  gap: 8px;
-}
-
-.summary > div > svg {
-  width: 20px;
-  height: 20px;
-}
-
-.toolbar {
-  min-height: 44px;
-  padding: 6px 20px;
-}
-
-.organizer-rule-inline {
-  display: inline-block;
-  margin-left: 8px;
-  font-size: var(--ff-text-xs);
-  font-weight: 500;
-  color: var(--ff-ink-secondary);
-  vertical-align: middle;
-}
-
-.duplicates-page .duplicate-selection-scope,
-.duplicates-page .duplicate-mode-bar,
-.duplicates-page .duplicate-summary {
-  padding-block: 6px;
+.settings-page .auth-directory-scroll {
+  margin: 0 -14px -12px;
+  padding: 0 14px 12px;
 }

@@ -1,4 +1,4 @@
-/* FileFlow Unified Design Tokens — Light-Fusion Desktop System */
+/* FileFlow Unified Design Tokens — Direction B: Warm Slate Eye-Comfort Layered System */
 :root {
   /* Typography */
   --ff-font-sans: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
@@ -9,42 +9,49 @@
   --ff-text-lg: 16px;
   --ff-text-xl: 18px;
 
-  /* Surfaces */
-  --ff-bg: #f6f8fb;
-  --ff-sidebar-bg: #f1f4f9;
+  /* 4-Layer Warm-Slate Surface Hierarchy (Clear Figure-Ground Depth) */
+  --ff-sidebar-bg: #dfe4ec;
+  --ff-sidebar-hover: #d3dae5;
+  --ff-sidebar-border: #c4cdd9;
+  --ff-bg: #eaecef;
+  --ff-header-bg: #f3f5f8;
+  --ff-footer-bg: #e2e6ee;
   --ff-surface: #ffffff;
-  --ff-surface-subtle: #f8fafc;
-  --ff-surface-hover: #f1f5f9;
-  --ff-surface-active: #e8f0fe;
+  --ff-surface-subtle: #f1f3f7;
+  --ff-surface-hover: #e5e9f0;
+  --ff-surface-active: #edf2ff;
 
-  /* Ink (WCAG AA compliant on white & subtle surfaces) */
-  --ff-ink: #0f172a;
-  --ff-ink-body: #1e293b;
-  --ff-ink-secondary: #475569;
-  --ff-ink-muted: #64748b;
+  /* Crisp High-Contrast Ink */
+  --ff-ink: #111827;
+  --ff-ink-body: #1f2937;
+  --ff-ink-secondary: #374151;
+  --ff-ink-muted: #4b5563;
 
-  /* Borders */
-  --ff-line: #e2e8f0;
-  --ff-line-strong: #cbd5e1;
-  --ff-line-subtle: #eef2f6;
+  /* Distinct Structural Borders */
+  --ff-line: #cdd5df;
+  --ff-line-strong: #9ca7b8;
+  --ff-line-subtle: #e5e9ef;
 
-  /* Brand & Accent */
-  --ff-accent: #2563eb;
-  --ff-accent-hover: #1d4ed8;
-  --ff-accent-soft: #eff6ff;
-  --ff-accent-border: #bfdbfe;
-  --ff-accent-ink: #1d4ed8;
+  /* Refined Indigo Brand Accent */
+  --ff-accent: #3b5bdb;
+  --ff-accent-hover: #2b4bc4;
+  --ff-accent-soft: #edf2ff;
+  --ff-accent-border: #bac8ff;
+  --ff-accent-ink: #2b4bc4;
 
-  /* Semantic Status */
-  --ff-green: #15803d;
-  --ff-green-soft: #f0fdf4;
-  --ff-green-border: #bbf7d0;
+  /* Rich, High-Contrast Semantic Colors */
+  --ff-green: #047857;
+  --ff-green-soft: #dcfce7;
+  --ff-green-border: #86efac;
   --ff-amber: #b45309;
-  --ff-amber-soft: #fffbeb;
-  --ff-amber-border: #fde68a;
-  --ff-red: #dc2626;
-  --ff-red-soft: #fef2f2;
-  --ff-red-border: #fecaca;
+  --ff-amber-soft: #fef3c7;
+  --ff-amber-border: #fcd34d;
+  --ff-red: #b91c1c;
+  --ff-red-soft: #fee2e2;
+  --ff-red-border: #fca5a5;
+  --ff-violet: #6d28d9;
+  --ff-violet-soft: #ede9fe;
+  --ff-violet-border: #c4b5fd;
 
   /* Geometry & Rhythm */
   --ff-radius-control: 6px;
@@ -53,10 +60,10 @@
   --ff-control-height: 34px;
   --ff-space: 16px;
 
-  /* Elevation */
-  --ff-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --ff-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
-  --ff-shadow-dialog: 0 20px 50px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.06);
+  /* Soft Tactile Elevation */
+  --ff-shadow-sm: 0 1px 3px rgba(17, 24, 39, 0.08), 0 1px 2px rgba(17, 24, 39, 0.04);
+  --ff-shadow-md: 0 4px 14px rgba(17, 24, 39, 0.11), 0 2px 4px rgba(17, 24, 39, 0.05);
+  --ff-shadow-dialog: 0 24px 56px rgba(17, 24, 39, 0.22), 0 6px 16px rgba(17, 24, 39, 0.08);
 
   /* Compatibility aliases for legacy selectors */
   --surface-soft: var(--ff-surface-subtle);
