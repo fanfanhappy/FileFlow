@@ -1,13 +1,110 @@
-html[data-surface=dropzone]{background:transparent!important;font-size:12px}html[data-surface=dropzone] body{margin:0;background:transparent!important;overflow:hidden}html[data-surface=dropzone] #root{height:100vh}
-.bookmark-surface{--accent:#5b8def;--ink:#30578f;--tint:#edf3ff;--line:#c5d7fa;width:100vw;height:100vh;overflow:hidden;display:flex;background:var(--tint);color:var(--ink);border:1px solid var(--line);box-sizing:border-box;isolation:isolate}
-.bookmark-surface.tone-mint{--accent:#4fae9b;--ink:#276d60;--tint:#edf8f4;--line:#b9dfd3}.bookmark-surface.tone-amber{--accent:#d9a24a;--ink:#805b22;--tint:#fff7e9;--line:#eed5aa}.bookmark-surface.tone-violet{--accent:#8e7cc3;--ink:#61518d;--tint:#f4f0fb;--line:#d7ccef}
-.bookmark-surface.edge-right{border-right:3px solid var(--accent);border-radius:8px 0 0 8px;flex-direction:row-reverse}.bookmark-surface.edge-left{border-left:3px solid var(--accent);border-radius:0 8px 8px 0}.bookmark-surface.edge-top{border-top:3px solid var(--accent);border-radius:0 0 8px 8px;flex-direction:column}
-.bookmark-surface:not(.is-expanded).edge-right{clip-path:polygon(0 6px,6px 0,100% 0,100% 100%,6px 100%,0 calc(100% - 6px))}.bookmark-surface:not(.is-expanded).edge-left{clip-path:polygon(0 0,calc(100% - 6px) 0,100% 6px,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%)}.bookmark-surface:not(.is-expanded).edge-top{clip-path:polygon(0 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,6px 100%,0 calc(100% - 6px))}
-.bookmark-surface button{font-family:inherit;border:0;min-height:0;border-radius:0;background:transparent;color:inherit;padding:0;cursor:pointer}.bookmark-trigger{position:relative;display:flex;flex-direction:column;gap:7px;align-items:center;justify-content:center;width:30px;min-width:30px;height:100%;flex-shrink:0;outline-offset:-3px;font-size:11px;font-weight:600}.bookmark-trigger>span{writing-mode:vertical-rl;letter-spacing:3px;line-height:1}.edge-top .bookmark-trigger{width:100%;height:30px;min-height:30px;flex-direction:row;gap:7px}.edge-top .bookmark-trigger>span{writing-mode:horizontal-tb;letter-spacing:2px}
-.bookmark-dot{position:absolute;right:3px;bottom:5px;width:6px;height:6px;border-radius:50%;background:var(--accent);display:grid;place-items:center}.bookmark-dot svg{width:9px;height:9px}.bookmark-dot.is-unread{width:11px;height:11px;color:#fff}.bookmark-surface.has-error .bookmark-dot{background:#a6674d;width:11px;height:11px;color:#fff}
-.bookmark-detail{flex:1;min-width:0;overflow:hidden;animation:bookmark-reveal 180ms ease-out both}.bookmark-content{display:flex;flex-direction:column;text-align:left;width:100%;height:100%;justify-content:center;gap:9px;padding:11px 10px!important}.bookmark-content strong{font-size:12px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.bookmark-prompt{font-size:11px;font-weight:500}.bookmark-status{display:flex;gap:4px;font-size:9px;opacity:.8;line-height:1.5;min-width:0}.bookmark-status>svg{flex-shrink:0;margin-top:1px}.bookmark-status>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.bookmark-status.is-error{color:#975e45;opacity:1}.bookmark-surface.is-dragging{background:color-mix(in srgb,var(--accent) 23%,white);border-color:var(--accent)}.bookmark-surface.is-dragging .bookmark-trigger{background:color-mix(in srgb,var(--accent) 12%,transparent)}.bookmark-surface button:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}.bookmark-menu{height:100%;display:flex;flex-direction:column;justify-content:center;padding:5px;box-sizing:border-box}.bookmark-menu button{display:flex;align-items:center;gap:6px;font-size:11px;text-align:left;padding:7px 5px;border-radius:3px}.bookmark-menu button:hover,.bookmark-surface button:hover{background:color-mix(in srgb,var(--accent) 10%,transparent)}
-.edge-top.is-expanded .bookmark-trigger{height:27px;min-height:27px}.edge-top .bookmark-content{padding:6px 12px!important;gap:5px}.edge-top .bookmark-menu{flex-direction:row;flex-wrap:wrap;justify-content:flex-start}.edge-top .bookmark-menu button{font-size:10px;padding:6px}
-@keyframes bookmark-reveal{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:translateY(0)}}@media(prefers-reduced-motion:reduce){.bookmark-detail{animation:none}}
-.bookmark-surface.needs-attention .bookmark-dot{background:#a66a24}.bookmark-surface.needs-attention .bookmark-prompt{color:#956526}
+html[data-surface=dropzone]{background:transparent!important;font-size:12px}
+html[data-surface=dropzone] body{margin:0;background:transparent!important;overflow:hidden}
+html[data-surface=dropzone] #root{height:100vh}
 
-.bookmark-surface.size-compact .bookmark-trigger{width:26px;min-width:26px;gap:5px;font-size:10px}.bookmark-surface.size-compact.edge-top .bookmark-trigger{width:100%;height:26px;min-height:26px}.bookmark-surface.size-compact .bookmark-content{padding:9px 8px!important;gap:6px}.bookmark-surface.size-compact .bookmark-trigger>span{letter-spacing:2px}
+.bookmark-surface{
+  --accent:#3b5bdb;--ink:#1e3a8a;--tint:#f4f7ff;--line:#b5c6f7;--ease:cubic-bezier(0.16,1,0.3,1);
+  width:100vw;height:100vh;overflow:hidden;display:flex;
+  background:var(--tint);color:var(--ink);border:1px solid var(--line);
+  box-sizing:border-box;isolation:isolate;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.78);
+  transition:background-color 180ms var(--ease),border-color 180ms var(--ease),color 180ms var(--ease),box-shadow 180ms var(--ease);
+}
+.bookmark-surface.tone-mint{--accent:#0f9d7a;--ink:#115e4b;--tint:#f1fbf7;--line:#9dd9c6}
+.bookmark-surface.tone-amber{--accent:#d97706;--ink:#78350f;--tint:#fffaf0;--line:#f0c987}
+.bookmark-surface.tone-violet{--accent:#6d4aff;--ink:#432d9e;--tint:#f6f3ff;--line:#c9bdf9}
+
+.bookmark-surface.edge-right{border-right:3px solid var(--accent);border-radius:9px 0 0 9px;flex-direction:row-reverse}
+.bookmark-surface.edge-left{border-left:3px solid var(--accent);border-radius:0 9px 9px 0}
+.bookmark-surface.edge-top{border-top:3px solid var(--accent);border-radius:0 0 9px 9px;flex-direction:column}
+.bookmark-surface:not(.is-expanded).edge-right{clip-path:polygon(0 6px,6px 0,100% 0,100% 100%,6px 100%,0 calc(100% - 6px))}
+.bookmark-surface:not(.is-expanded).edge-left{clip-path:polygon(0 0,calc(100% - 6px) 0,100% 6px,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%)}
+.bookmark-surface:not(.is-expanded).edge-top{clip-path:polygon(0 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,6px 100%,0 calc(100% - 6px))}
+
+.bookmark-surface button{
+  font-family:inherit;border:0;min-height:0;border-radius:0;background:transparent;color:inherit;padding:0;cursor:pointer;
+  transition:background-color 160ms var(--ease),color 160ms var(--ease),transform 160ms var(--ease);
+}
+.bookmark-trigger{
+  position:relative;display:flex;flex-direction:column;gap:6px;align-items:center;justify-content:center;
+  width:30px;min-width:30px;height:100%;flex-shrink:0;outline-offset:-3px;font-size:11px;font-weight:600;
+}
+.bookmark-trigger>svg{transition:transform 180ms var(--ease)}
+.bookmark-surface:not(.is-expanded).edge-right .bookmark-trigger:hover>svg{transform:translateX(-1.5px)}
+.bookmark-surface:not(.is-expanded).edge-left .bookmark-trigger:hover>svg{transform:translateX(1.5px)}
+.bookmark-surface:not(.is-expanded).edge-top .bookmark-trigger:hover>svg{transform:translateY(1.5px)}
+.bookmark-trigger>span{writing-mode:vertical-rl;letter-spacing:3px;line-height:1}
+.edge-top .bookmark-trigger{width:100%;height:30px;min-height:30px;flex-direction:row;gap:7px}
+.edge-top .bookmark-trigger>span{writing-mode:horizontal-tb;letter-spacing:2px}
+
+.bookmark-dot{
+  position:absolute;right:3px;bottom:5px;width:6px;height:6px;border-radius:50%;
+  background:var(--accent);display:grid;place-items:center;
+  transition:width 180ms var(--ease),height 180ms var(--ease),background-color 180ms var(--ease),transform 180ms var(--ease);
+}
+.bookmark-dot svg{width:9px;height:9px}
+.bookmark-dot.is-unread{width:11px;height:11px;color:#fff}
+.bookmark-surface.has-error .bookmark-dot{background:#b45309;width:11px;height:11px;color:#fff}
+.bookmark-surface.is-working .bookmark-dot{width:11px;height:11px;color:#fff}
+.bookmark-surface.is-working .bookmark-dot svg{animation:bookmark-spin 900ms linear infinite}
+
+.bookmark-detail{flex:1;min-width:0;overflow:hidden;will-change:transform,opacity}
+.edge-right .bookmark-detail{animation:bookmark-in-right 220ms var(--ease) both}
+.edge-left .bookmark-detail{animation:bookmark-in-left 220ms var(--ease) both}
+.edge-top .bookmark-detail{animation:bookmark-in-top 200ms var(--ease) both}
+.bookmark-surface.is-collapsing.edge-right .bookmark-detail{animation:bookmark-out-right 140ms ease-in both}
+.bookmark-surface.is-collapsing.edge-left .bookmark-detail{animation:bookmark-out-left 140ms ease-in both}
+.bookmark-surface.is-collapsing.edge-top .bookmark-detail{animation:bookmark-out-top 140ms ease-in both}
+
+.bookmark-content{
+  display:flex;flex-direction:column;text-align:left;width:100%;height:100%;
+  justify-content:center;gap:6px;padding:9px 10px!important;box-sizing:border-box;
+}
+.bookmark-content strong{font-size:12px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.bookmark-prompt{font-size:11px;font-weight:600;line-height:1.3}
+.bookmark-status{display:flex;gap:4px;font-size:10.5px;opacity:.88;line-height:1.35;min-width:0}
+.bookmark-status>svg{flex-shrink:0;margin-top:2px;transition:transform 180ms var(--ease)}
+.bookmark-status>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.bookmark-status.is-error{color:#b42318;opacity:1}
+
+.bookmark-surface.is-dragging{
+  background:color-mix(in srgb,var(--accent) 16%,#ffffff);
+  border-color:var(--accent);
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--accent) 45%,transparent);
+}
+.bookmark-surface.is-dragging .bookmark-trigger{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.bookmark-surface.is-dragging .bookmark-status>svg{animation:bookmark-drop-bob 850ms ease-in-out infinite}
+.bookmark-surface button:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+
+.bookmark-menu{height:100%;display:flex;flex-direction:column;justify-content:center;padding:4px;box-sizing:border-box}
+.bookmark-menu button{display:flex;align-items:center;gap:6px;font-size:11px;text-align:left;padding:5px 5px;border-radius:4px}
+.bookmark-menu button:hover,.bookmark-surface button:hover{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.bookmark-menu button:active{transform:scale(.98)}
+
+.edge-top.is-expanded .bookmark-trigger{height:27px;min-height:27px}
+.edge-top .bookmark-content{padding:5px 11px!important;gap:4px}
+.edge-top .bookmark-menu{flex-direction:row;flex-wrap:wrap;justify-content:flex-start}
+.edge-top .bookmark-menu button{font-size:10px;padding:4px 5px}
+
+.bookmark-surface.needs-attention .bookmark-dot{background:#b45309}
+.bookmark-surface.needs-attention .bookmark-prompt{color:#9a3412}
+
+.bookmark-surface.size-compact .bookmark-trigger{width:26px;min-width:26px;gap:5px;font-size:10px}
+.bookmark-surface.size-compact.edge-top .bookmark-trigger{width:100%;height:26px;min-height:26px}
+.bookmark-surface.size-compact .bookmark-content{padding:7px 8px!important;gap:4px}
+.bookmark-surface.size-compact .bookmark-status{font-size:10px;line-height:1.3}
+.bookmark-surface.size-compact .bookmark-trigger>span{letter-spacing:2px}
+
+@keyframes bookmark-in-right{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:translateX(0)}}
+@keyframes bookmark-in-left{from{opacity:0;transform:translateX(-14px)}to{opacity:1;transform:translateX(0)}}
+@keyframes bookmark-in-top{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}
+@keyframes bookmark-out-right{from{opacity:1;transform:translateX(0)}to{opacity:0;transform:translateX(12px)}}
+@keyframes bookmark-out-left{from{opacity:1;transform:translateX(0)}to{opacity:0;transform:translateX(-12px)}}
+@keyframes bookmark-out-top{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(-8px)}}
+@keyframes bookmark-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@keyframes bookmark-drop-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(2.5px)}}
+
+@media(prefers-reduced-motion:reduce){
+  .bookmark-surface,.bookmark-surface button,.bookmark-trigger>svg,.bookmark-dot,.bookmark-status>svg{transition:none}
+  .bookmark-detail,.bookmark-surface.is-collapsing .bookmark-detail,.bookmark-surface.is-dragging .bookmark-status>svg{animation:none}
+}

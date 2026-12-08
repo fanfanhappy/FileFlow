@@ -329,6 +329,34 @@ fn screens(app: &tauri::AppHandle) -> Result<Vec<Screen>, String> {
         })
         .collect())
 }
+fn apply_window_bounds(w: &tauri::WebviewWindow, r: &Placement) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+        };
+        // Update position and size in one atomic Win32 DWM frame to avoid right-edge jump/flash.
+        let ok = unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                r.x,
+                r.y,
+                r.width as i32,
+                r.height as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+        if ok.is_ok() {
+            return Ok(());
+        }
+    }
+    w.set_position(tauri::PhysicalPosition::new(r.x, r.y))
+        .map_err(|e| e.to_string())?;
+    w.set_size(tauri::PhysicalSize::new(r.width, r.height))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
 fn reflow(
     app: &tauri::AppHandle,
     p: &Preferences,
@@ -346,11 +374,8 @@ fn reflow(
     };
     for (id, r) in &layout {
         if let Some(w) = app.get_webview_window(&label(id)) {
-            // Move to the target DPI first, then apply the physical size. Never retain a transparent hit layer.
-            w.set_position(tauri::PhysicalPosition::new(r.x, r.y))
-                .map_err(|e| e.to_string())?;
-            w.set_size(tauri::PhysicalSize::new(r.width, r.height))
-                .map_err(|e| e.to_string())?;
+            // Atomic physical bounds update; never retain a transparent hit layer when collapsed.
+            apply_window_bounds(&w, r)?;
         }
     }
     *app.state::<Dropzone>()
@@ -489,6 +514,22 @@ pub fn start(app: &tauri::AppHandle) {
             std::thread::sleep(std::time::Duration::from_secs(1));
             if check_running(&watcher).is_err() {
                 break;
+            }
+            let any_visible = ["dropzone", "dropzone-2", "dropzone-3", "dropzone-4"]
+                .iter()
+                .any(|l| {
+                    watcher
+                        .get_webview_window(l)
+                        .and_then(|w| w.is_visible().ok())
+                        .unwrap_or(false)
+                });
+            if !any_visible
+                && !watcher
+                    .state::<Dropzone>()
+                    .reflow_requested
+                    .load(Ordering::SeqCst)
+            {
+                continue;
             }
             let Ok(current) = screens(&watcher) else {
                 continue;
