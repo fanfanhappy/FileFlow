@@ -154,3 +154,68 @@ pub(super) fn open_directory(directory: &std::path::Path) -> Result<(), String> 
         Err("当前仅支持Windows资源管理器".into())
     }
 }
+#[tauri::command]
+pub async fn reveal_in_explorer(
+    root_id: String,
+    relative_path: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let root = {
+        let s = app.state::<State>();
+        let c = s.db.lock().map_err(|e| e.to_string())?;
+        organizer::roots(&c)?
+            .into_iter()
+            .find(|r| r.id == root_id)
+            .ok_or("目录未授权")?
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let root_path = std::path::Path::new(&root.path);
+        let guard = fileflow::secure::pin_root(root_path)?;
+        let target = if relative_path.trim().is_empty() {
+            guard.path.clone()
+        } else {
+            let rel = fileflow::secure::normalize_relative(&relative_path)?;
+            guard.path.join(&rel)
+        };
+        let meta = std::fs::symlink_metadata(&target)
+            .map_err(|_| "文件或目录已不存在，无法在资源管理器中定位")?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use std::os::windows::process::CommandExt;
+            if meta.file_type().is_symlink() || (meta.file_attributes() & 0x0400) != 0 {
+                return Err("目标为符号链接或重解析点，出于安全策略拒绝定位".into());
+            }
+            let explorer = std::path::PathBuf::from(
+                std::env::var_os("SystemRoot").ok_or("无法定位资源管理器")?,
+            )
+            .join("explorer.exe");
+            if !explorer.is_absolute() {
+                return Err("无法定位资源管理器".into());
+            }
+            let raw = target.to_string_lossy();
+            let clean = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+                format!(r"\\{unc}")
+            } else {
+                raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+            };
+            let mut cmd = std::process::Command::new(explorer);
+            if relative_path.trim().is_empty() {
+                cmd.arg(&clean);
+            } else {
+                cmd.arg(format!("/select,{clean}"));
+            }
+            cmd.creation_flags(0x08000000)
+                .spawn()
+                .map_err(|e| format!("无法打开资源管理器：{e}"))?;
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = meta;
+            Err("当前仅支持Windows资源管理器".into())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

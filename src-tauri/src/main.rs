@@ -424,6 +424,7 @@ fn main() {
                     authorization_commands::authorization_change,
                     authorization_commands::authorization_probe,
                     authorization_commands::authorization_open,
+                    authorization_commands::reveal_in_explorer,
                     target_commands::target_pick,
                     target_commands::target_discard,
                     target_commands::target_authorize,

@@ -977,6 +977,49 @@ footer {
   display: none;
 }
 
+/* Batch 2 Quick Actions: Explorer Reveal, Scan-to-Rule & Rule Priority Order */
+.scan-row-quick-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+}
+
+.scan-row-quick-actions button {
+  min-height: 26px;
+  padding: 2px 9px;
+  font-size: var(--ff-text-xs);
+}
+
+.reveal-btn {
+  min-height: 24px !important;
+  padding: 2px 7px !important;
+  margin-left: 6px;
+  font-size: 11px !important;
+  background: transparent !important;
+  border-color: var(--ff-line) !important;
+  color: var(--ff-ink-secondary) !important;
+}
+
+.reveal-btn:hover:not(:disabled) {
+  background: var(--ff-accent-soft) !important;
+  border-color: var(--ff-accent-border) !important;
+  color: var(--ff-accent-ink) !important;
+}
+
+.rule-order-btn {
+  min-height: 24px !important;
+  padding: 2px 5px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: var(--ff-ink-muted) !important;
+}
+
+.rule-order-btn:hover:not(:disabled) {
+  background: var(--ff-accent-soft) !important;
+  color: var(--ff-accent-ink) !important;
+}
+
 .duplicates-page .duplicate-group {
   border: 1px solid var(--ff-line);
   border-top: 3px solid var(--ff-accent);
