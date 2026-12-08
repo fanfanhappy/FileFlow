@@ -99,9 +99,25 @@ pub struct Status {
     bookmark_id: String,
     bookmarks: Vec<BookmarkStatus>,
 }
+#[derive(Clone, Copy, Debug)]
+struct HitRect {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+impl HitRect {
+    fn contains_with_margin(self, px: i32, py: i32, margin: i32) -> bool {
+        px >= self.x - margin
+            && px <= self.x + self.width + margin
+            && py >= self.y - margin
+            && py <= self.y + self.height + margin
+    }
+}
 pub struct Dropzone {
     changes: Mutex<()>,
     layout: Mutex<HashMap<String, Placement>>,
+    handles: Mutex<HashMap<String, HitRect>>,
     reflow_requested: AtomicBool,
     fullscreen_hidden: AtomicBool,
     result_save: Mutex<()>,
@@ -358,31 +374,107 @@ fn apply_window_bounds(w: &tauri::WebviewWindow, r: &Placement) -> Result<(), St
         .map_err(|e| e.to_string())?;
     Ok(())
 }
+fn canvas_bounds_for(b: &Bookmark, handle: &Placement, screen: &Screen) -> (Placement, HitRect) {
+    let scale = screen.scale.max(1.0);
+    // Fixed outer transparent canvas roomy enough for the 240x128 floating card + 14px soft drop shadow.
+    let (cw_log, ch_log) = if b.edge == "top" {
+        (276.0, 162.0)
+    } else {
+        (272.0, 158.0)
+    };
+    let cw = (cw_log * scale).round().min(f64::from(screen.width)) as u32;
+    let ch = (ch_log * scale).round().min(f64::from(screen.height)) as u32;
+    let (cx, cy) = match b.edge.as_str() {
+        "left" => {
+            let cy = (handle.y + handle.height as i32 / 2 - ch as i32 / 2)
+                .clamp(screen.y, screen.y + screen.height as i32 - ch as i32);
+            (screen.x, cy)
+        }
+        "top" => {
+            let cx = (handle.x + handle.width as i32 / 2 - cw as i32 / 2)
+                .clamp(screen.x, screen.x + screen.width as i32 - cw as i32);
+            (cx, screen.y)
+        }
+        _ => {
+            let cy = (handle.y + handle.height as i32 / 2 - ch as i32 / 2)
+                .clamp(screen.y, screen.y + screen.height as i32 - ch as i32);
+            (screen.x + screen.width as i32 - cw as i32, cy)
+        }
+    };
+    // Exact physical hit-rect for the collapsed edge pill centered inside the canvas.
+    let (hw, hh) = if b.edge == "top" {
+        ((96.0 * scale).round() as i32, (36.0 * scale).round() as i32)
+    } else {
+        ((38.0 * scale).round() as i32, (92.0 * scale).round() as i32)
+    };
+    let hit = match b.edge.as_str() {
+        "left" => HitRect {
+            x: cx,
+            y: cy + (ch as i32 - hh) / 2,
+            width: hw,
+            height: hh,
+        },
+        "top" => HitRect {
+            x: cx + (cw as i32 - hw) / 2,
+            y: cy,
+            width: hw,
+            height: hh,
+        },
+        _ => HitRect {
+            x: cx + cw as i32 - hw,
+            y: cy + (ch as i32 - hh) / 2,
+            width: hw,
+            height: hh,
+        },
+    };
+    (
+        Placement {
+            x: cx,
+            y: cy,
+            width: cw,
+            height: ch,
+            compact: handle.compact,
+            note: handle.note.clone(),
+            monitor: handle.monitor.clone(),
+        },
+        hit,
+    )
+}
 fn reflow(
     app: &tauri::AppHandle,
     p: &Preferences,
-    expansion: &HashMap<String, bool>,
+    _expansion: &HashMap<String, bool>,
 ) -> Result<(), String> {
     let active = if p.visible {
         p.bookmarks.clone()
     } else {
         vec![]
     };
-    let layout = if active.iter().any(|b| b.visible) {
-        bookmark_layout::plan(&active, &screens(app)?, expansion)?
+    let screen_list = if active.iter().any(|b| b.visible) {
+        screens(app)?
+    } else {
+        vec![]
+    };
+    let layout = if !screen_list.is_empty() {
+        bookmark_layout::plan(&active, &screen_list, &HashMap::new())?
     } else {
         HashMap::new()
     };
+    let mut new_handles = HashMap::new();
     for (id, r) in &layout {
-        if let Some(w) = app.get_webview_window(&label(id)) {
-            // Atomic physical bounds update; never retain a transparent hit layer when collapsed.
-            apply_window_bounds(&w, r)?;
+        if let Some(b) = active.iter().find(|b| &b.id == id) {
+            if let Some(screen) = screen_list.iter().find(|s| s.id == r.monitor) {
+                let (canvas, hit) = canvas_bounds_for(b, r, screen);
+                new_handles.insert(id.clone(), hit);
+                if let Some(w) = app.get_webview_window(&label(id)) {
+                    apply_window_bounds(&w, &canvas)?;
+                }
+            }
         }
     }
-    *app.state::<Dropzone>()
-        .layout
-        .lock()
-        .map_err(|e| e.to_string())? = layout;
+    let d = app.state::<Dropzone>();
+    *d.layout.lock().map_err(|e| e.to_string())? = layout;
+    *d.handles.lock().map_err(|e| e.to_string())? = new_handles;
     Ok(())
 }
 fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
@@ -408,9 +500,9 @@ fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
             )
             .title(format!("FileFlow · 投递书签 {id}"))
             .initialization_script(
-                "Object.defineProperty(window,'__FILEFLOW_SURFACE__',{value:'dropzone'});",
+                "Object.defineProperty(window,'__FILEFLOW_SURFACE__',{value:'dropzone'});Object.defineProperty(window,'__FILEFLOW_DROPZONE_CANVAS__',{value:'fixed'});",
             )
-            .inner_size(34., 84.)
+            .inner_size(272., 158.)
             .resizable(false)
             .decorations(false)
             .focused(false)
@@ -510,10 +602,26 @@ fn is_fullscreen_active() -> bool {
     }
     false
 }
+#[cfg(windows)]
+fn cursor_position() -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+        Some((pt.x, pt.y))
+    } else {
+        None
+    }
+}
+#[cfg(not(windows))]
+fn cursor_position() -> Option<(i32, i32)> {
+    None
+}
 pub fn start(app: &tauri::AppHandle) {
     app.manage(Dropzone {
         changes: Mutex::new(()),
         layout: Mutex::new(HashMap::new()),
+        handles: Mutex::new(HashMap::new()),
         reflow_requested: AtomicBool::new(false),
         fullscreen_hidden: AtomicBool::new(false),
         result_save: Mutex::new(()),
@@ -523,6 +631,47 @@ pub fn start(app: &tauri::AppHandle) {
                 .unwrap_or_default(),
         ),
         expanded: Mutex::new(HashMap::new()),
+    });
+    // Lightweight Win32 cursor hit-test thread: keeps transparent canvas 100% click-through
+    // when collapsed, and enables mouse + OLE drag-drop the instant cursor reaches the edge pill.
+    let hit_app = app.clone();
+    std::thread::spawn(move || {
+        let mut last_ignore: HashMap<String, bool> = HashMap::new();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(35));
+            if check_running(&hit_app).is_err() {
+                break;
+            }
+            let d = hit_app.state::<Dropzone>();
+            if d.fullscreen_hidden.load(Ordering::SeqCst) {
+                continue;
+            }
+            let handles = match d.handles.lock() {
+                Ok(g) if !g.is_empty() => g.clone(),
+                _ => {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    continue;
+                }
+            };
+            let Some((px, py)) = cursor_position() else {
+                continue;
+            };
+            let expanded = d.expanded.lock().map(|g| g.clone()).unwrap_or_default();
+            for (id, rect) in handles {
+                let Some(w) = hit_app.get_webview_window(&label(&id)) else {
+                    continue;
+                };
+                if !w.is_visible().unwrap_or(false) {
+                    continue;
+                }
+                let is_open = expanded.get(&id) == Some(&true);
+                let should_ignore = !is_open && !rect.contains_with_margin(px, py, 8);
+                if last_ignore.get(&id).copied() != Some(should_ignore) {
+                    let _ = w.set_ignore_cursor_events(should_ignore);
+                    last_ignore.insert(id, should_ignore);
+                }
+            }
+        }
     });
     let watcher = app.clone();
     std::thread::spawn(move || {
@@ -802,40 +951,61 @@ pub async fn dropzone_expand(
     app: tauri::AppHandle,
 ) -> Result<Status, String> {
     let id = id_for(window.label())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let d = app.state::<Dropzone>();
+    check_running(&app)?;
+    let d = app.state::<Dropzone>();
+    let previously_expanded: Vec<String> = {
+        let mut exp = d.expanded.lock().map_err(|e| e.to_string())?;
+        let prev: Vec<String> = exp
+            .iter()
+            .filter(|(other_id, &val)| val && *other_id != &id)
+            .map(|(other_id, _)| other_id.clone())
+            .collect();
+        if expanded {
+            exp.clear();
+        }
+        exp.insert(id.clone(), expanded);
+        prev
+    };
+    if expanded {
+        let _ = window.set_ignore_cursor_events(false);
+        for other_id in previously_expanded {
+            let _ = app.emit_to(&label(&other_id), "fileflow:dropzone-changed", ());
+        }
+    }
+    status(&app, &id)
+}
+#[tauri::command]
+pub async fn dropzone_move(
+    position: u8,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<Status, String> {
+    let id = id_for(window.label())?;
+    let clamped = position.clamp(8, 92);
+    let selected = id.clone();
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let d = a.state::<Dropzone>();
         let _guard = d.changes.lock().map_err(|e| e.to_string())?;
-        check_running(&app)?;
-        let p = preferences(&commands::open_db(&app)?)?;
+        check_running(&a)?;
+        let c = commands::open_db(&a)?;
+        let mut p = preferences(&c)?;
         let b = p
             .bookmarks
-            .iter()
-            .find(|b| b.id == id)
+            .iter_mut()
+            .find(|b| b.id == selected)
             .ok_or("书签已移除")?;
-        if p.visible && b.visible {
-            let mut expansion = d.expanded.lock().map_err(|e| e.to_string())?.clone();
-            let previously_expanded: Vec<String> = expansion
-                .iter()
-                .filter(|(other_id, &val)| val && *other_id != &id)
-                .map(|(other_id, _)| other_id.clone())
-                .collect();
-            // One active panel avoids overlapping menus and keeps the incoming drop target stable.
-            if expanded {
-                expansion.clear();
-            }
-            expansion.insert(id.clone(), expanded);
-            reflow(&app, &p, &expansion)?;
-            *d.expanded.lock().map_err(|e| e.to_string())? = expansion;
-            if expanded {
-                for other_id in previously_expanded {
-                    let _ = app.emit_to(&label(&other_id), "fileflow:dropzone-changed", ());
-                }
-            }
+        if b.position == clamped {
+            return Ok(());
         }
-        status(&app, &id)
+        b.position = clamped;
+        validate(&p.bookmarks)?;
+        apply(&a, &c, &mut p)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    let _ = app.emit("fileflow:dropzone-changed", ());
+    status(&app, &id)
 }
 pub async fn hide_bookmark(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let a = app.clone();

@@ -380,6 +380,7 @@ fn main() {
                     dropzone::dropzone_configure,
                     dropzone::dropzone_submit,
                     dropzone::dropzone_expand,
+                    dropzone::dropzone_move,
                     dropzone::dropzone_hide,
                     dropzone::dropzone_cancel,
                     dropzone::dropzone_switch_profile,
@@ -515,6 +516,7 @@ fn main() {
                         invoke.message.command(),
                         "dropzone_status"
                             | "dropzone_expand"
+                            | "dropzone_move"
                             | "dropzone_hide"
                             | "dropzone_cancel"
                             | "dropzone_switch_profile"

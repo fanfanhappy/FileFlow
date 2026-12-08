@@ -4,8 +4,8 @@
   "platform": "x86_64-pc-windows-msvc",
   "locks": {
     "package-lock.json": "ccede65a62129d033a2fcc095cf7ea9ba6c0fd162c9a54617576aa47e3a82e88",
-    "src-tauri/Cargo.lock": "4577775321b6feab36ffd1f1b459fd2c99e7ba413140ed07b58ad661655c426f",
-    "native/fileflow-shell/Cargo.lock": "6c061853ec21fcf274efdfa01b5dd9aca63f184e47f8d1026e76549d4f05a4a7"
+    "src-tauri/Cargo.lock": "f6d4fc9b3adcd572a70198ffc62144273ad3a8a10707704c6a3f14d73093b3e2",
+    "native/fileflow-shell/Cargo.lock": "ba1affe4372a3777412f467ac755e9f652349718677e8b1250ca939ff2bd2cec"
   },
   "packages": [
     {
