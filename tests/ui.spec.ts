@@ -61,8 +61,8 @@ test('rule cards preserve independent drafts, save independently and keep JSON e
  const cards=page.locator('.compact-rule-card');
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
  await expect(cards).toHaveCount(3);
- const backgrounds=await cards.evaluateAll(items=>items.map(item=>getComputedStyle(item).backgroundColor));
- expect(new Set(backgrounds).size).toBe(3);
+ const iconBackgrounds=await cards.locator('.rule-card-icon').evaluateAll(items=>items.map(item=>getComputedStyle(item).backgroundColor));
+ expect(new Set(iconBackgrounds).size).toBe(3);
  const originalColors=await cards.evaluateAll(items=>items.map(item=>item.getAttribute('data-tone')));
  const colorIdentity=await cards.evaluateAll(items=>Object.fromEntries(items.map(item=>[item.getAttribute('data-rule-id'),item.getAttribute('data-tone')])));
  await expect(editor).toHaveCount(0);

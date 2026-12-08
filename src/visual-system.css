@@ -1,12 +1,4 @@
-/* One scale across the shell, cards, forms and dialogs. Toggles keep their pill shape. */
-:root{
- --ff-radius-control:3px;
- --ff-radius-surface:5px;
- --ff-radius-dialog:8px;
- --ff-control-height:32px;
- --ff-line:#d9e1e9;
- --ff-space:16px;
-}
+/* Legacy layout scale; design tokens now live in tokens.css. */
 .workflow-dialog:has(.profile-workspace){width:800px}.profile-workspace{display:grid;grid-template-columns:180px minmax(0,1fr);gap:18px}.profile-workspace .profile-manager-list{display:flex;flex-direction:column;gap:6px;max-height:440px;overflow:auto;align-self:start}.profile-workspace .profile-manager-list button{justify-content:flex-start;display:block;text-align:left;padding:8px 10px}.profile-manager-list small{display:block;color:#8795a5;font-size:10px;margin-top:4px}.profile-manager-content{min-width:0}.profile-manager-tabs{display:flex;gap:5px;border-bottom:1px solid var(--ff-line);padding-bottom:8px}.profile-manager-tabs button[aria-pressed=true]{background:#e4eefc;color:#416fa7}.profile-template{border:1px solid var(--ff-line);padding:12px;border-radius:5px;margin:10px 0;background:#f8fafd}.profile-template p{font-size:11px;color:#71859a}.profile-manager-content .workflow-toolbar{margin:10px 0}.profile-manager-content .workflow-toolbar button{font-size:11px}@media(max-width:760px){.profile-workspace{grid-template-columns:1fr}.profile-workspace .profile-manager-list{max-height:130px}}
 .rule-editor-action>.action-chain-editor{grid-column:1/-1}.action-chain-editor>p,.action-chain-editor>small{font-size:11px;line-height:1.8;color:#6c8097;display:block}.action-step{padding:10px;border:1px solid var(--ff-line);border-radius:3px;margin-bottom:10px;background:#f8fafd}.action-step-title{display:flex;gap:5px;align-items:center;margin-bottom:8px;font-size:11px}.action-step-title>b{margin-right:auto}.action-step-title button{min-height:23px;padding:3px 5px}.action-step p{font-size:11px;color:#806b55;line-height:1.8}.action-chain-editor>button{font-size:11px;margin-bottom:8px}
 .scan-extra{font-size:11px;display:flex;align-items:center;gap:5px;white-space:nowrap;color:#758599}.scan-extra input{width:13px;min-height:13px}

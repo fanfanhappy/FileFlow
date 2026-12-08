@@ -1,3 +1,4 @@
+import './tokens.css';
 import {captureScroll,restoreScroll,type ScrollPosition} from './ViewContext';
 import {useEditSessions} from './EditSessions';
 import {FirstRunWelcome} from './FirstRunWelcome';
@@ -33,6 +34,7 @@ import {Sidebar} from './Sidebar';
 import {useNavigationStatus} from './useNavigationStatus';
 import type {AuthorizationChange} from './RootWriteAccess';
 import type {Root,Profile,Preview,Operation} from './domain';
+import './theme.css';
 type Entry={path:string;parent:string;name:string;extension:string;directory:boolean;size:number;files:number;modified:number|null;readonly:boolean;category:string;categories:Record<string,number>};
 type Scan={id:string;rootId:string;entries:Entry[];warnings:string[];skipped:number;cancelled:boolean;timestamp:number;durationMs?:number;metadataMs?:number;storageMs?:number};
 type ScanProgress={rootId:string;entries:number;files:number;bytes:number;elapsedMs:number;stage:'scanning'|'saving'};

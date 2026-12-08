@@ -88,12 +88,12 @@ test('editor uses two columns and keeps save and validation feedback visible at 
 
 test('shell and dialogs share a consistent corner scale and fit a compact desktop',async({page})=>{
  const card=page.locator('.compact-rule-card').first();
- expect(await card.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('5px');
- expect(await page.getByRole('button',{name:'规则管理'}).evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('5px');
+ expect(await card.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('8px');
+ expect(await page.getByRole('button',{name:'规则管理'}).evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('8px');
  await card.getByRole('button',{name:/^编辑规则/}).click();
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
- expect(await editor.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('8px');
- expect(await editor.getByLabel('规则名称',{exact:true}).evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('3px');
+ expect(await editor.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('12px');
+ expect(await editor.getByLabel('规则名称',{exact:true}).evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('6px');
  await page.setViewportSize({width:1000,height:650});
  await expect(editor.getByRole('button',{name:'验证并保存',exact:true})).toBeInViewport();
  await editor.getByRole('button',{name:'关闭编辑',exact:true}).click();
@@ -101,7 +101,7 @@ test('shell and dialogs share a consistent corner scale and fit a compact deskto
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
  await card.getByRole('button',{name:/^删除规则：/}).click();
  const confirm=page.getByRole('dialog',{name:'删除规则',exact:true});
- expect(await confirm.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('8px');
+ expect(await confirm.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('12px');
  await expect(confirm.getByRole('button',{name:'确认删除',exact:true})).toBeInViewport();
 });
 
