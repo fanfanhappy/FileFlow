@@ -77,7 +77,15 @@ html[data-surface=dropzone] #root{height:100vh}
 .bookmark-surface button:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
 
 .bookmark-menu{height:100%;display:flex;flex-direction:column;justify-content:center;padding:4px;box-sizing:border-box}
-.bookmark-menu button{display:flex;align-items:center;gap:6px;font-size:11px;text-align:left;padding:5px 5px;border-radius:4px}
+.bookmark-menu button{display:flex;align-items:center;gap:5px;font-size:11px;text-align:left;padding:5px 5px;border-radius:4px;white-space:nowrap}
+.bookmark-menu-split{display:flex;gap:3px;min-width:0}
+.bookmark-menu-split>button{flex:1;min-width:0;justify-content:center;padding:5px 4px}
+.bookmark-menu-cancel{color:#b42318}
+.bookmark-menu-profiles{justify-content:flex-start;gap:2px}
+.bookmark-menu-back{font-size:10.5px;opacity:.85;padding:3px 4px!important}
+.bookmark-profile-list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:1px}
+.bookmark-profile-list>button{padding:4px 5px}
+.bookmark-profile-list>button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bookmark-menu button:hover,.bookmark-surface button:hover{background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .bookmark-menu button:active{transform:scale(.98)}
 

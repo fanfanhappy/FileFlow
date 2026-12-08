@@ -381,6 +381,8 @@ fn main() {
                     dropzone::dropzone_submit,
                     dropzone::dropzone_expand,
                     dropzone::dropzone_hide,
+                    dropzone::dropzone_cancel,
+                    dropzone::dropzone_switch_profile,
                     dropzone::dropzone_feedback,
                     dropzone::dropzone_open,
                     dropzone::dropzone_viewed,
@@ -514,6 +516,8 @@ fn main() {
                         "dropzone_status"
                             | "dropzone_expand"
                             | "dropzone_hide"
+                            | "dropzone_cancel"
+                            | "dropzone_switch_profile"
                             | "dropzone_open"
                             | "dropzone_submit"
                             | "desktop_action"

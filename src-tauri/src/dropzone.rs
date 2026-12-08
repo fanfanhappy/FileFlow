@@ -103,6 +103,7 @@ pub struct Dropzone {
     changes: Mutex<()>,
     layout: Mutex<HashMap<String, Placement>>,
     reflow_requested: AtomicBool,
+    fullscreen_hidden: AtomicBool,
     result_save: Mutex<()>,
     last: Mutex<HashMap<String, Feedback>>,
     expanded: Mutex<HashMap<String, bool>>,
@@ -493,11 +494,28 @@ fn check_running(app: &tauri::AppHandle) -> Result<(), String> {
         Ok(())
     }
 }
+fn is_fullscreen_active() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::{
+            SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
+            QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        if let Ok(state) = unsafe { SHQueryUserNotificationState() } {
+            return matches!(
+                state,
+                QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
+            );
+        }
+    }
+    false
+}
 pub fn start(app: &tauri::AppHandle) {
     app.manage(Dropzone {
         changes: Mutex::new(()),
         layout: Mutex::new(HashMap::new()),
         reflow_requested: AtomicBool::new(false),
+        fullscreen_hidden: AtomicBool::new(false),
         result_save: Mutex::new(()),
         last: Mutex::new(
             commands::open_db(app)
@@ -515,6 +533,7 @@ pub fn start(app: &tauri::AppHandle) {
             if check_running(&watcher).is_err() {
                 break;
             }
+            let d = watcher.state::<Dropzone>();
             let any_visible = ["dropzone", "dropzone-2", "dropzone-3", "dropzone-4"]
                 .iter()
                 .any(|l| {
@@ -523,32 +542,37 @@ pub fn start(app: &tauri::AppHandle) {
                         .and_then(|w| w.is_visible().ok())
                         .unwrap_or(false)
                 });
-            if !any_visible
-                && !watcher
-                    .state::<Dropzone>()
-                    .reflow_requested
-                    .load(Ordering::SeqCst)
-            {
+            let fs_hidden = d.fullscreen_hidden.load(Ordering::SeqCst);
+            if !any_visible && !fs_hidden && !d.reflow_requested.load(Ordering::SeqCst) {
+                continue;
+            }
+            if is_fullscreen_active() {
+                if any_visible && !fs_hidden {
+                    for l in ["dropzone", "dropzone-2", "dropzone-3", "dropzone-4"] {
+                        if let Some(w) = watcher.get_webview_window(l) {
+                            let _ = w.hide();
+                        }
+                    }
+                    d.fullscreen_hidden.store(true, Ordering::SeqCst);
+                }
+                continue;
+            } else if fs_hidden {
+                d.fullscreen_hidden.store(false, Ordering::SeqCst);
+                let _ = restore(&watcher);
                 continue;
             }
             let Ok(current) = screens(&watcher) else {
                 continue;
             };
             let fingerprint = format!("{current:?}");
-            let requested = watcher
-                .state::<Dropzone>()
-                .reflow_requested
-                .swap(false, Ordering::SeqCst);
+            let requested = d.reflow_requested.swap(false, Ordering::SeqCst);
             if previous != fingerprint || requested {
                 if let Err(e) = restore(&watcher) {
                     if last_error != e {
                         let _ = watcher.emit("fileflow:input-error", &e);
                         last_error = e;
                     }
-                    watcher
-                        .state::<Dropzone>()
-                        .reflow_requested
-                        .store(true, Ordering::SeqCst);
+                    d.reflow_requested.store(true, Ordering::SeqCst);
                 } else {
                     previous = fingerprint;
                     last_error.clear();
@@ -585,11 +609,12 @@ pub async fn set_visibility(app: tauri::AppHandle, visible: bool) -> Result<(), 
         let c = commands::open_db(&a)?;
         let mut p = preferences(&c)?;
         p.visible = visible;
-        if visible {
+        if visible && !p.bookmarks.iter().any(|b| b.visible) {
             for b in &mut p.bookmarks {
                 b.visible = true;
             }
         }
+        d.fullscreen_hidden.store(false, Ordering::SeqCst);
         apply(&a, &c, &mut p)
     })
     .await
@@ -789,6 +814,11 @@ pub async fn dropzone_expand(
             .ok_or("书签已移除")?;
         if p.visible && b.visible {
             let mut expansion = d.expanded.lock().map_err(|e| e.to_string())?.clone();
+            let previously_expanded: Vec<String> = expansion
+                .iter()
+                .filter(|(other_id, &val)| val && *other_id != &id)
+                .map(|(other_id, _)| other_id.clone())
+                .collect();
             // One active panel avoids overlapping menus and keeps the incoming drop target stable.
             if expanded {
                 expansion.clear();
@@ -796,7 +826,11 @@ pub async fn dropzone_expand(
             expansion.insert(id.clone(), expanded);
             reflow(&app, &p, &expansion)?;
             *d.expanded.lock().map_err(|e| e.to_string())? = expansion;
-            let _ = app.emit("fileflow:dropzone-changed", ());
+            if expanded {
+                for other_id in previously_expanded {
+                    let _ = app.emit_to(&label(&other_id), "fileflow:dropzone-changed", ());
+                }
+            }
         }
         status(&app, &id)
     })
@@ -833,6 +867,92 @@ pub async fn dropzone_hide(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     hide_bookmark(app, id_for(window.label())?).await
+}
+#[tauri::command]
+pub async fn dropzone_cancel(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<Status, String> {
+    let id = id_for(window.label())?;
+    let selected = id.clone();
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let d = a.state::<Dropzone>();
+        let _guard = d.changes.lock().map_err(|e| e.to_string())?;
+        check_running(&a)?;
+        let req_id = {
+            let mut last = d.last.lock().map_err(|e| e.to_string())?;
+            let Some(f) = last.get_mut(&selected) else {
+                return Ok(());
+            };
+            let req = f.id.take();
+            f.state = "idle".into();
+            f.message = "已取消上次投递，可重新拖入".into();
+            f.count = 0;
+            f.preview_ids.clear();
+            f.unread = false;
+            f.attention_count = 0;
+            req
+        };
+        if let Some(req) = req_id {
+            let _ = input::retire_request(&a, &req);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    save_results(&app);
+    let _ = app.emit("fileflow:dropzone-changed", ());
+    status(&app, &id)
+}
+#[tauri::command]
+pub async fn dropzone_switch_profile(
+    profile_id: String,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<Status, String> {
+    let id = id_for(window.label())?;
+    let selected = id.clone();
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let d = a.state::<Dropzone>();
+        let _guard = d.changes.lock().map_err(|e| e.to_string())?;
+        check_running(&a)?;
+        {
+            let last = d.last.lock().map_err(|e| e.to_string())?;
+            if last
+                .get(&selected)
+                .is_some_and(|f| matches!(f.state.as_str(), "authorization" | "processing"))
+            {
+                return Err("请先完成或取消当前投递，再切换方案".into());
+            }
+        }
+        let c = commands::open_db(&a)?;
+        let mut p = preferences(&c)?;
+        let profiles = organizer::profiles(&c)?;
+        if !profiles.iter().any(|pr| pr.id == profile_id && pr.enabled) {
+            return Err("只能切换至已启用的整理方案".into());
+        }
+        if p.bookmarks
+            .iter()
+            .any(|b| b.id != selected && b.profile_id.as_deref() == Some(profile_id.as_str()))
+        {
+            return Err("该方案已绑定到其他书签".into());
+        }
+        let b = p
+            .bookmarks
+            .iter_mut()
+            .find(|b| b.id == selected)
+            .ok_or("书签已移除")?;
+        b.profile_id = Some(profile_id);
+        validate(&p.bookmarks)?;
+        apply(&a, &c, &mut p)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let _ = app.emit("fileflow:dropzone-changed", ());
+    save_results(&app);
+    status(&app, &id)
 }
 #[tauri::command]
 pub async fn dropzone_submit(

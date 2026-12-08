@@ -111,7 +111,7 @@ fn update_request(app: &tauri::AppHandle, p: &DropProposal) -> Result<(), String
     let _ = app.emit("fileflow:queue-updated", ());
     stored
 }
-fn retire_request(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
+pub(crate) fn retire_request(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
     let s = app.state::<State>();
     s.db.lock()
         .map_err(|e| e.to_string())?

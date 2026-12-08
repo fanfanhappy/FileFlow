@@ -4,9 +4,7 @@ import {useEditSessions} from './EditSessions';
 import {FirstRunWelcome} from './FirstRunWelcome';
 import type {SetupStatus,SetupResult} from './SetupWizard';
 import {Select} from './Select';
-import {DropzoneSurface} from './DropzoneSurface';
 import React, {useCallback,useEffect,useMemo,useRef,useState,useLayoutEffect} from 'react';
-import {createRoot} from 'react-dom/client';
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {Folder,FolderOpen,ScanLine,ListFilter,Files,History,Settings,Play,RefreshCw,Plus,ChevronRight,ChevronDown,File,Music,Image,Film,FileText,Box,ShieldCheck,Search,ArrowRight} from 'lucide-react';
@@ -42,7 +40,7 @@ const colors:Record<string,string>={'音乐':'#e5ce5a','图片':'#79c8e9','视�
 const categoryIcons=[Music,Image,Film,FileText,Box];
 function bytes(n:number){if(!n)return '0 B';const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return `${(n/1024**i).toLocaleString('zh-CN',{maximumFractionDigits:i?2:0})} ${['B','KB','MB','GB','TB'][i]}`;}
 const SetupWizard=React.lazy(()=>import('./SetupWizard').then(module=>({default:module.SetupWizard})));
-function App(){
+export function App(){
  const editSessions=useEditSessions();const [editorExit,setEditorExit]=useState<boolean|null>(null);
  const [setupChecking,setSetupChecking]=useState(isTauri()),[welcomeOpen,setWelcomeOpen]=useState(false),[workspaceReady,setWorkspaceReady]=useState(false);
  const pendingSetupClose=useRef<boolean|null>(null);const [setupCloseRequest,setSetupCloseRequest]=useState(0),[setupWorking,setSetupWorking]=useState(false);
@@ -154,4 +152,4 @@ function App(){
  <Modal open={upgradeOpen} title={`FileFlow ${setupStatus?.version||navigationStatus.version} · 更新说明`} description="升级保留原有配置，不自动增加目录或开启监控" onClose={()=>setUpgradeOpen(false)} actions={<><button onClick={()=>setUpgradeOpen(false)}>稍后查看</button><button className="primary" onClick={()=>void dismissUpgrade()}>知道了</button></>}><section className="dialog-section"><h3>从安装到第一次预览</h3><p>安装只负责安装与启动；软件加载就绪后选择开始配置或稍后再说，设置中可以重新打开。</p></section><section className="dialog-section"><h3>从目标选择到重新预览</h3><p>预览可返回原页面并保留筛选；执行前查看完整已选清单，完成后自主选择返回来源或查看历史。</p></section><section className="dialog-section"><h3>投递与开源</h3><p>已授权书签在后台生成预览，外部请求进入待处理，不打断正在编辑的内容。设置按任务分组，保存范围明确。GPL-3.0-only开源。</p></section><p className="dialog-note">已有方案、授权与监控状态保持原样，升级不执行文件整理。</p></Modal>
  <footer><span className={busy?'status-dot busy':'status-dot'}/><span>{message}</span><span className="footer-right">{selected||'文件操作仅在明确授权后执行'}<span>Windows · FileFlow V{navigationStatus.version}</span></span></footer></main></div>;
 }
-createRoot(document.getElementById('root')!).render(<React.StrictMode>{(window as Window&{__FILEFLOW_SURFACE__?:string}).__FILEFLOW_SURFACE__==='dropzone'?<DropzoneSurface/>:<App/>}</React.StrictMode>);
+
