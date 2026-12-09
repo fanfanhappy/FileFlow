@@ -396,6 +396,78 @@ fn apply_window_pos_only(w: &tauri::WebviewWindow, x: i32, y: i32) {
     }
     let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
 }
+#[cfg(windows)]
+fn strip_window_frame_styles(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MAXIMIZEBOX,
+        WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    };
+    unsafe {
+        // tao keeps WS_CAPTION/WS_THICKFRAME/WS_SYSMENU on frameless windows; when SetWindowRgn
+        // is active, Windows falls back to Basic theme and paints a classic blue titlebar unless
+        // those frame styles are stripped down to pure WS_POPUP.
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let strip = WS_CAPTION.0
+            | WS_THICKFRAME.0
+            | WS_MINIMIZEBOX.0
+            | WS_MAXIMIZEBOX.0
+            | WS_SYSMENU.0
+            | WS_BORDER.0
+            | WS_DLGFRAME.0;
+        let clean = (style & !strip) | WS_POPUP.0;
+        if clean != style {
+            let _ = SetWindowLongW(hwnd, GWL_STYLE, clean as i32);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+}
+#[cfg(windows)]
+fn restore_dwm_transparency(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::Graphics::Dwm::{
+        DwmEnableBlurBehindWindow, DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWM_BB_BLURREGION, DWM_BB_ENABLE,
+        DWM_BLURBEHIND, DWM_WINDOW_CORNER_PREFERENCE,
+    };
+    use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
+    unsafe {
+        // Re-apply tao's empty-blur-region DWM transparency so SetWindowRgn never leaves
+        // a pale-blue Aero glass backdrop or 1px DWM border on the transparent shadow pad.
+        let region = CreateRectRgn(0, 0, -1, -1);
+        let bb = DWM_BLURBEHIND {
+            dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
+            fEnable: true.into(),
+            hRgnBlur: region,
+            fTransitionOnMaximized: false.into(),
+        };
+        let _ = DwmEnableBlurBehindWindow(hwnd, &bb);
+        if !region.is_invalid() {
+            let _ = DeleteObject(region.into());
+        }
+        let no_border = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&no_border as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let no_round: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&no_round as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
+            std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        );
+    }
+}
 fn show_window_noactivate(w: &tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(windows)]
     if let Ok(hwnd) = w.hwnd() {
@@ -403,6 +475,7 @@ fn show_window_noactivate(w: &tauri::WebviewWindow) -> Result<(), String> {
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
+        restore_dwm_transparency(hwnd);
         return Ok(());
     }
     w.show().map_err(|e| e.to_string())
@@ -411,10 +484,12 @@ fn apply_window_region(w: &tauri::WebviewWindow, clip: Option<ClipRect>) {
     #[cfg(windows)]
     if let Ok(hwnd) = w.hwnd() {
         use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+        strip_window_frame_styles(hwnd);
         unsafe {
             match clip {
                 None => {
                     let _ = SetWindowRgn(hwnd, None, true);
+                    restore_dwm_transparency(hwnd);
                 }
                 Some(c) => {
                     let rgn =
@@ -506,10 +581,10 @@ fn compute_canvas_layouts(
                 prev_card_end = Some(cx + pad_h_phys + card_w_phys);
 
                 let clip = ClipRect {
-                    left: ((pad_h - 2.0).max(0.0) * dpi).floor() as i32,
+                    left: (pad_h * dpi).round() as i32,
                     top: -radius,
-                    right: ((pad_h + card_w + 2.0) * dpi).ceil() as i32,
-                    bottom: ((handle_thin + 3.0) * dpi).ceil() as i32,
+                    right: ((pad_h + card_w) * dpi).round() as i32,
+                    bottom: (handle_thin * dpi).round() as i32,
                     radius,
                 };
                 let placement = Placement {
@@ -550,17 +625,17 @@ fn compute_canvas_layouts(
                 let clip = if edge == "left" {
                     ClipRect {
                         left: -radius,
-                        top: ((pad_v - 2.0).max(0.0) * dpi).floor() as i32,
-                        right: ((handle_thin + 3.0) * dpi).ceil() as i32,
-                        bottom: ((pad_v + card_h + 3.0) * dpi).ceil() as i32,
+                        top: (pad_v * dpi).round() as i32,
+                        right: (handle_thin * dpi).round() as i32,
+                        bottom: ((pad_v + card_h) * dpi).round() as i32,
                         radius,
                     }
                 } else {
                     ClipRect {
-                        left: ((canvas_w_log - handle_thin - 3.0).max(0.0) * dpi).floor() as i32,
-                        top: ((pad_v - 2.0).max(0.0) * dpi).floor() as i32,
+                        left: ((canvas_w_log - handle_thin).max(0.0) * dpi).round() as i32,
+                        top: (pad_v * dpi).round() as i32,
                         right: canvas_w as i32 + radius,
-                        bottom: ((pad_v + card_h + 3.0) * dpi).ceil() as i32,
+                        bottom: ((pad_v + card_h) * dpi).round() as i32,
                         radius,
                     }
                 };
@@ -736,6 +811,11 @@ fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
                 .build()
                 .map_err(|e| format!("无法打开投递书签：{e}"))?;
             if let Some(w) = app.get_webview_window(&label(id)) {
+                #[cfg(windows)]
+                if let Ok(hwnd) = w.hwnd() {
+                    strip_window_frame_styles(hwnd);
+                    restore_dwm_transparency(hwnd);
+                }
                 if !expansion.get(id).copied().unwrap_or(false) {
                     apply_window_region(&w, initial_clips.get(id).copied());
                 }
