@@ -6,6 +6,7 @@ import {Folder,History,ShieldCheck,Settings2,Pause,Play,Square,Trash2,Eye,Zap,Ch
 import {useRecordLease} from './RecordLease';
 import {Modal} from './Modal';
 import {RootWriteAccess,type AuthorizationChange} from './RootWriteAccess';
+import {cleanTextPath} from './Presentation';
 import type {Call,Root,Profile,Preview} from './domain';
 import type {SettingsValues} from './settings';
 import './folder-monitor.css';
@@ -103,7 +104,7 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
       <div className="monitor-card-header"><span className="monitor-folder-icon"><Folder size={19}/></span><div className="monitor-card-identity"><b>{root?.name||'授权目录已移除'}</b><p className="monitor-path" title={displayPath(root?.path)}>{displayPath(root?.path)||m.rootId}</p></div><StatusBadge status={globalPaused&&m.state==='running'?'paused':m.state}/></div>
       <div className="monitor-plan"><span>规则方案</span><strong title={profile?.name}>{profile?.name||'方案已删除'}</strong><span className={`monitor-mode ${m.automatic?'automatic':'preview'}`}>{m.automatic?<Zap size={12}/>:<Eye size={12}/>}{m.automatic?'已授权自动整理':'仅生成预览'}</span></div>
       <span className="monitor-card-check-time">{latest?`最近检查 ${runTime(latest.lastAt||latest.createdAt)}`:'等待首次检查'}</span>
-      <div className={`monitor-latest-box tone-${tone(important?.status||'observing')}`}><div className="monitor-latest-label"><Clock3 size={12}/><span>最近重要结果</span>{important&&<time dateTime={new Date(important.createdAt*1000).toISOString()}>{runTime(important.createdAt)}</time>}</div><p className="monitor-latest" title={important?.message}>{important?.message||'暂无处理事件，普通检查会持续更新。'}</p></div>
+      <div className={`monitor-latest-box tone-${tone(important?.status||'observing')}`}><div className="monitor-latest-label"><Clock3 size={12}/><span>最近重要结果</span>{important&&<time dateTime={new Date(important.createdAt*1000).toISOString()}>{runTime(important.createdAt)}</time>}</div><p className="monitor-latest" title={cleanTextPath(important?.message||'')}>{cleanTextPath(important?.message||'')||'暂无处理事件，普通检查会持续更新。'}</p></div>
       <span className="monitor-record-entry"><History size={14}/><strong>运行记录</strong><span>点击查看此目录</span><ChevronRight size={14}/></span>
       </button>
       <div className="monitor-card-actions"><label className="workflow-check"><input type="checkbox" aria-label={`选择监控：${root?.name||m.id}`} checked={chosen.has(m.id)} disabled={busy} onChange={e=>setChosen(current=>{const next=new Set(current);e.target.checked?next.add(m.id):next.delete(m.id);return next;})}/>选择</label>
@@ -128,7 +129,7 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
     <div className="monitor-record-table-wrap"><table className="monitor-record-table"><colgroup><col className="run-time-col"/><col className="run-state-col"/><col className="run-count-col"/><col/><col className="run-action-col"/></colgroup><thead><tr><th>检查时间</th><th>状态</th><th>稳定文件</th><th>处理结果</th><th>操作</th></tr></thead><tbody>{visibleRuns.map(r=><tr key={r.id} data-run-id={r.id} data-tone={tone(r.status)}>
      <td><time dateTime={new Date(r.createdAt*1000).toISOString()}><strong>{runTime(r.createdAt)}</strong><small>{runDate(r.createdAt)}</small></time></td>
      <td><StatusBadge status={r.status}/></td><td><span className={`run-file-count ${r.stableFiles?'has-files':''}`}>{r.stableFiles}<small> 个</small></span></td>
-     <td><p className="run-message">{r.message}</p>{r.rootPath&&displayPath(r.rootPath)!==selectedHistory.path&&<small className="run-record-profile">当时目录：{displayPath(r.rootPath)}</small>}{r.profileName&&<small className="run-record-profile">方案：{r.profileName}</small>}</td>
+     <td><p className="run-message">{cleanTextPath(r.message)}</p>{r.rootPath&&displayPath(r.rootPath)!==selectedHistory.path&&<small className="run-record-profile">当时目录：{displayPath(r.rootPath)}</small>}{r.profileName&&<small className="run-record-profile">方案：{r.profileName}</small>}</td>
      <td>{r.batchId?(['preview','review'].includes(r.status)?<button className="run-preview-action" disabled={busy} onClick={()=>void inspectRun(r)}>检查预览<ChevronRight size={12}/></button>:<button disabled={busy} onClick={()=>{setSelectedHistory(null);onHistory(r.batchId);}}>历史记录<ChevronRight size={12}/></button>):<span className="run-no-action">—</span>}</td>
     </tr>)}</tbody></table></div>
     <div className="workflow-pager"><label><input type="checkbox" checked={includeArchived} onChange={e=>{setIncludeArchived(e.target.checked);setRunOffset(0);}}/>含归档记录</label><span>{runTotal?runOffset+1:0}–{Math.min(runOffset+historyRows.length,runTotal)} / {runTotal}</span><button disabled={busy||historyLoading||!runOffset} onClick={()=>setRunOffset(Math.max(0,runOffset-50))}>上一页</button><button disabled={busy||historyLoading||runOffset+historyRows.length>=runTotal} onClick={()=>setRunOffset(runOffset+50)}>下一页</button></div>

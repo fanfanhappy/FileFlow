@@ -24,6 +24,33 @@ export function displayPath(path=''){
  if(path.startsWith('\\\\?\\UNC\\'))return '\\\\'+path.slice(8);
  return path.startsWith('\\\\?\\')?path.slice(4):path;
 }
+export function cleanTextPath(text=''){
+ return text.replace(/\\\\\?\\UNC\\/g,'\\\\').replace(/\\\\\?\\/g,'');
+}
+export function humanizeReason(raw=''){
+ const cleaned=cleanTextPath(raw).trim();
+ if(/os error 32|另一个程序正在使用此文件|进程无法访问/i.test(cleaned)){
+  return {summary:'文件正被其他程序占用，请关闭对应软件后重试',detail:cleaned};
+ }
+ if(/os error 5|拒绝访问|Access is denied/i.test(cleaned)){
+  return {summary:'系统拒绝访问该文件，请检查只读属性或权限',detail:cleaned};
+ }
+ if(/os error 2|找不到指定的文件|系统找不到/i.test(cleaned)){
+  return {summary:'文件已不存在、被移走或已重命名',detail:cleaned};
+ }
+ if(/os error 112|磁盘空间不足/i.test(cleaned)){
+  return {summary:'目标磁盘空间不足，请清理空间后重试',detail:cleaned};
+ }
+ if(/未获写入授权|目录处于只读|只读授权/.test(cleaned)){
+  return {summary:'目录当前为只读保护，请授予写入权限后再执行',detail:cleaned.length>48?cleaned:null};
+ }
+ if(cleaned.length>64){
+  const colonIdx=cleaned.indexOf('：');
+  if(colonIdx>4&&colonIdx<36)return {summary:cleaned.slice(0,colonIdx),detail:cleaned};
+  return {summary:`${cleaned.slice(0,56)}…`,detail:cleaned};
+ }
+ return {summary:cleaned,detail:null};
+}
 export function PathLine({value,label}:{value:string;label?:string}){
  if(value.length>100)return <details className="path-line path-disclosure"><summary title={value}>{label&&<small>{label}</small>}{value.slice(0,30)}…{value.slice(-45)}</summary><span>{value}</span></details>;
  return <div className="path-line" title={value}>{label&&<small>{label}</small>}<span>{value||'—'}</span></div>;

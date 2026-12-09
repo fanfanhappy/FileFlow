@@ -48,7 +48,7 @@ export function HelpCenter({
  async function exportDiagnostics(){
   setFeedbackBusy(true);setFeedbackError('');setFeedbackNotice('');
   try{
-   const saved=await call<boolean>('maintenance_diagnostics_export');
+   const saved=await call<boolean>('maintenance_export',{diagnostic:true});
    if(saved)setFeedbackNotice('已导出脱敏诊断报告（仅含版本、计数与状态，不含任何文件名或路径）。');
   }catch(e){
    setFeedbackError(String(e));

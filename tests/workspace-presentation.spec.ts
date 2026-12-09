@@ -153,7 +153,7 @@ test('history details, rule editor and profile manager fit compact dialogs with 
  await page.getByRole('button',{name:'查看详情',exact:true}).first().click();
  const details=page.getByRole('dialog',{name:'操作批次详情',exact:true});
  await expect(details.getByRole('button',{name:'撤销本批次…',exact:true})).toBeVisible();
- await expect(details.getByText('原位置',{exact:true}).first()).toBeVisible();
+ await expect(details.locator('.detail-file-name').first()).toBeVisible();
  await page.screenshot({path:'work/workspaces/history-detail-compact.png',fullPage:true});
  await details.getByRole('button',{name:'关闭',exact:true}).click();
  await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();
