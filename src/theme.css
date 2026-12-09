@@ -1629,6 +1629,54 @@ aside.app-sidebar .side-bottom button:focus-visible {
   outline-offset: -2px;
 }
 
+/* Keep Settings card flush with the full-width top tab bar */
 .settings-page .settings-controller:not(.is-directory-group) .settings-group-content {
-  max-width: 860px;
+  max-width: none;
+}
+
+/* Ruler-straight 3-column alignment for DirectoryCenter rows */
+.auth-directory-scroll .auth-root-card {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) 156px 268px !important;
+  align-items: center !important;
+  gap: 14px !important;
+}
+.auth-directory-scroll .auth-root-heading {
+  display: flex !important;
+  align-items: center !important;
+  gap: 12px !important;
+  min-width: 0 !important;
+}
+.auth-directory-scroll .auth-root-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+.auth-directory-scroll .auth-root-heading .auth-access {
+  flex-shrink: 0;
+  align-self: center !important;
+  white-space: nowrap;
+}
+.auth-directory-scroll .auth-root-summary {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  flex-wrap: nowrap !important;
+  white-space: nowrap;
+  min-width: 0;
+  margin: 0 !important;
+}
+.auth-directory-scroll .auth-root-actions {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 6px !important;
+  flex-wrap: nowrap !important;
+  margin: 0 !important;
+}
+.auth-directory-scroll .auth-root-actions > span {
+  display: none !important;
+}
+.auth-directory-scroll .auth-root-actions > button {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
