@@ -315,10 +315,10 @@ AND 超过 30 天未修改
 
 | 项目 | 状态或限制 |
 | --- | --- |
-| Windows 分发 | 提供 x64 ZIP；主程序未签名，没有签名安装器或在线自动更新 |
+| Windows 分发 | 提供中文 NSIS 安装程序（`FileFlow-4.1.4-x64-setup.exe`，卸载自动清理系统入口）；主程序暂未数字签名；支持 Gitee / GitHub 双源只读检查更新（默认关闭启动联网） |
 | Win11 现代一级菜单 | 扩展和未签名准备包已提供，待受信任签名后部署；不作为已可用入口 |
 | 扫描与执行规模 | 扫描最多 100,000 项／128 层；单批最多 10,000 步，达到上限需核对完整性 |
-| 文件属性 | 复制／跨盘移动不承诺保留全部 ACL 和属性；附加数据流文件不进行不支持的复制／跨盘移动 |
+| 文件属性 | 复制／跨盘移动不承诺保留全部 ACL 和属性；放行浏览器下载文件 `:Zone.Identifier:$DATA` 来源标记，拒绝含未知附加数据流的复制／跨盘移动 |
 | 记录维护规模 | 单类最多检查 200,000 条，单次最多列出 5,000 个候选；截断统计时自动维护跳过 |
 | 尚未开放 | macOS／Linux、压缩解压、内容关键词规则、EXIF 分类、永久删除、命令行执行 |
 | 尚待专项 | 干净 Windows 普通账户首次运行、长时压力、真实断电／空间不足、网络盘、多屏热拔插和其他缩放的真实拖放 |
@@ -369,7 +369,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_local.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_installer.ps1
 ```
 
-产物为 `releases\3.1.0\FileFlow.exe`，同目录提供 `FileFlow.zip` 对应源码及 `SHA256SUMS.txt`。包含主程序、系统入口辅助文件和使用说明；现代菜单仍待签名，构建不会安装系统入口或修改证书信任。旧免安装ZIP构建流程仍可通过 `tools/build_release.ps1` 使用，3.1.0以安装程序为主要交付。
+产物为 `releases\4.1.4\FileFlow-4.1.4-x64-setup.exe` 及 `SHA256SUMS.txt`，包含主程序、系统入口辅助文件与使用说明；卸载时自动清理经典右键菜单、发送到、MSIX 稀疏包与开机启动项；现代菜单仍待签名，构建不会安装系统入口或修改证书信任。旧免安装 ZIP 构建流程仍可通过 `tools/build_release.ps1` 使用，4.x 以中文安装程序为主要交付。
 
 ### 回归检查
 
@@ -381,14 +381,14 @@ npm run build
 npx playwright test --workers=1
 ```
 
-| 3.1.0 已记录的验证 | 结果 |
+| 4.1.4 已记录的验证 | 结果 |
 | --- | --- |
-| Rust 常规后台测试 | 138 项通过 |
+| Rust 常规后台测试 | 143 项通过（112 lib + 20 bin + 7 freshness + 4 target_location） |
 | 独立菜单扩展测试 | 2 项通过 |
-| 界面回归 | 109 项通过，使用模拟接口 |
-| 原生桌面集成 | 全模块、后台投递／重启恢复、书签及Windows入口专项通过，使用隔离数据与样本 |
-| 安装程序 | 中文／空格目录安装、重新安装、快捷方式、卸载与保留自建文件通过；运行中升级／卸载安全拦截通过 |
-| 静态检查与构建 | Clippy、优化窗口程序、NSIS构建、版本与内容校验通过 |
+| 界面回归（Playwright） | 109 项通过，使用模拟接口 |
+| 静态检查与许可门禁 | `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`npm run licenses:check`（296 条依赖）零警告通过 |
+| 自动化 CI | GitHub Actions（`.github/workflows/ci.yml`）覆盖构建、Clippy、Rust 与 Playwright 回归 |
+| 打包与安装产物 | 60fps `SetWindowRgn` 书签、Release 优化程序及 `FileFlow-4.1.4-x64-setup.exe` NSIS 安装包构建校验通过 |
 
 跨卷与性能专项默认忽略，不计入上述常规通过数。原生验证使用 `tools/native_smoke.mjs` 与隔离调试构建；安装程序通过 `tools/test_installer.ps1` 在自建目录验证，检测到既有安装／快捷方式时停止，避免覆盖用户环境。安装测试不启动正式应用，不代替干净Windows机器上的首次运行验收。完整结果与未验证范围见[STATUS.md](STATUS.md)，不代表持续集成覆盖率声明。
 
@@ -464,7 +464,7 @@ node tools/capture_readme.mjs --write-docs
 | [记录保留与维护](docs/1.12.0-界面减负与记录维护.md) | 分类策略、保护依赖、确认与空间维护 |
 | [GitHub Issues](https://github.com/fanfanhappy/FileFlow/issues) | 问题反馈与功能建议 |
 
-提交问题时，请附 FileFlow 版本、Windows 版本、显示缩放、重现步骤、预期／实际结果，以及脱敏错误或截图。设置 → 数据与维护可导出脱敏诊断；不要上传私人文件、完整数据库、凭据或未经处理的敏感路径。
+提交问题时，可在软件左下角点击 `?` 进入 **「帮助与恢复」→「一键复制环境摘要」**（已自动脱敏，不含用户名与本地路径）或点击「导出脱敏诊断报告」，再前往 GitHub Issues 按模板提交；请勿上传私人文件、完整数据库、凭据或未经处理的敏感路径。
 
 欢迎先通过 Issue 讨论改进，再提交范围清晰的 Pull Request。涉及文件操作的变更应保留授权、预览、确认、日志与恢复边界，并提供与改动相称的验证结果。
 
@@ -477,6 +477,6 @@ node tools/capture_readme.mjs --write-docs
 
 普通扫描读取元数据；查重、校验和文件操作可能读取内容。应用没有上传或遥测功能，诊断由用户主动导出；安装器及WebView2可能连接微软服务，不能保证整个系统完全离线。同名商业产品已存在，名称尚未完成正式商标清查。
 
-3.1.0发布页同时提供安装程序FileFlow.exe、对应源码FileFlow.zip及SHA256SUMS.txt；源码包包含锁定依赖和构建材料，详情见[源码构建与分发](docs/源码构建与分发.md)。旧标签／附件不替换，名称正式清查仍未完成。
+4.1.4 发布页提供规范命名的中文安装程序 `FileFlow-4.1.4-x64-setup.exe`、对应源码归档及 `SHA256SUMS.txt`；完整源码与锁定依赖可按标签 `v4.1.4` 获取，构建步骤见[源码构建与分发](docs/源码构建与分发.md)。旧标签／附件不替换，名称正式清查仍未完成。
 
-当前安装说明见[3.1.0安装与升级](docs/3.1.0-安装与升级说明.md)。发行核查状态与复现命令见[开源发布核查](docs/开源发布核查.md)；目录选择的源码改进见[目标位置与权限闭环](docs/目标位置与权限闭环.md)。
+最新变更见[更新记录](RELEASE_NOTES.md)与[验收记录](STATUS.md)；安装与升级参考见[安装与升级说明](docs/3.1.0-安装与升级说明.md)；目录选择的源码改进见[目标位置与权限闭环](docs/目标位置与权限闭环.md)。
