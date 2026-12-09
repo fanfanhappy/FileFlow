@@ -41,7 +41,7 @@ test.beforeEach(async({page})=>{
    throw Error('Unexpected directory command '+cmd);
   }}});
  });
- await page.goto('/');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
+ await page.goto('/');await page.getByRole('button',{name:'设置与授权',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
  await expect(page.locator('.auth-root-card')).toHaveCount(5);
  await expect(page.locator('.auth-root-card[data-root-id="downloads"]').getByRole('button',{name:'改为只读',exact:true})).toBeEnabled();
 });
@@ -88,7 +88,7 @@ test('directory center and impact dialogs remain readable and bounded at desktop
 });
 
 test('directory tools remain visible while only the card list scrolls, including expanded compact controls',async({page})=>{
- await page.goto('/?many-roots=1');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
+ await page.goto('/?many-roots=1');await page.getByRole('button',{name:'设置与授权',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
  await expect(page.locator('.auth-root-card')).toHaveCount(25);
  for(const [width,height] of [[1440,1000],[1000,650],[1100,700]]){
   await page.setViewportSize({width,height});

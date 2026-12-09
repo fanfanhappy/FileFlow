@@ -1,0 +1,19 @@
+name: 功能建议 (Feature Request)
+description: 提出新规则条件、常用模板或体验优化建议
+title: "[建议]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 你的真实使用场景
+      description: 希望解决哪类文件整理痛点？例如微信归档、摄影素材整理、工作文档命名等
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的交互或功能形态
+      description: 你希望 FileFlow 怎么帮你完成这件事？
+    validations:
+      required: true

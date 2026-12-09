@@ -1,0 +1,10 @@
+{
+  "version": "4.1.4",
+  "publishedAt": "2026-12-09",
+  "notes": "60fps SetWindowRgn 弹性书签、8 步聚光灯引导、帮助与恢复闭环、开机自启到托盘、浏览器下载文件兼容与流式哈希提速",
+  "sha256": "B91F49298420565DC4FA93EF65D8EF1C9563DE2F7697DCE4A16256ED739A5901",
+  "downloads": {
+    "gitee": "https://gitee.com/iwhat-does-jiaran-eat-today/file-flow/releases",
+    "github": "https://github.com/fanfanhappy/FileFlow/releases/tag/v4.1.4"
+  }
+}

@@ -72,7 +72,7 @@ test('write access requires confirmation; compound rule and monitored profile sa
    throw Error('unexpected command '+cmd);
   }}});
  });
- await page.goto('/');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
+ await page.goto('/');await page.getByRole('button',{name:'设置与授权',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
  await page.getByRole('button',{name:'授予写入权限…',exact:true}).click();
  const permissions=page.getByRole('dialog',{name:'确认目录权限变更',exact:true});
  await expect(permissions.getByRole('button',{name:'确认变更'})).toBeDisabled();

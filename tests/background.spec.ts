@@ -19,7 +19,7 @@ test.beforeEach(async({page})=>{
    if(cmd==='desktop_close'){if(!args.exit&&config.values.closeBehavior==='tray'){hidden=true;return'hidden';}if(!args.confirmed)return'confirmExit';exited=true;return'quitting';}
    throw Error('Unexpected background command '+cmd);
   }}});
- },settingsFixture);await page.goto('/');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+ },settingsFixture);await page.goto('/');await page.getByRole('button',{name:'设置与授权',exact:true}).click();
 });
 test('closing with drafts allows staying and then saves before hiding in tray',async({page})=>{
  await page.getByRole('button',{name:'设置分组：基础与启动',exact:true}).click();await page.getByRole('combobox',{name:'启动页面',exact:true}).selectOption('history');

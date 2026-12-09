@@ -18,7 +18,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $stage 'FileFlow-CLI.cmd'),$cli,[Text.Encoding]::ASCII)
     $guideDirectory = Join-Path $stage 'docs'
     New-Item -ItemType Directory -Path $guideDirectory | Out-Null
-    foreach ($file in @('3.1.0-安装与升级说明.md','交互链路与上下文恢复.md','设置任务分组与保存流程.md','3.0.0-安装与升级说明.md','源码构建与分发.md','目标位置与权限闭环.md','投递书签屏幕适配.md','开源发布核查.md','2.1.1-目录刷新与升级说明.md','目录变化与结果新鲜度审查.md','安装与首次进入流程审查.md','2.1.0-安装与首次使用.md','全模块优化与验收-20261205.md','2.0.0-安装与使用.md','1.0.0-正式版使用说明.md','侧栏分组与异常提示.md','下拉菜单与窗口边界.md','滚动布局与固定工具区.md')) {
+    foreach ($file in @('3.1.0-安装与升级说明.md','源码构建与分发.md','目标位置与权限闭环.md','投递书签屏幕适配.md','2.1.0-安装与首次使用.md')) {
         Copy-Item -LiteralPath (Join-Path $projectPath "docs\$file") -Destination $guideDirectory
     }
     Copy-Item -LiteralPath (Join-Path $projectPath 'docs\images') -Destination $guideDirectory -Recurse
@@ -37,7 +37,7 @@ try {
     if (-not $OutputDirectory) { $OutputDirectory = Join-Path $projectPath "releases\$version" }
     $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-    $installer = Join-Path $OutputDirectory 'FileFlow.exe'
+    $installer = Join-Path $OutputDirectory "FileFlow-$version-x64-setup.exe"
     if (Test-Path -LiteralPath $installer) { throw 'Installer output already exists; use a new output directory to preserve it.' }
     Copy-Item -LiteralPath $built -Destination $installer -Force
     $exe = Join-Path $projectPath 'src-tauri\target\release\fileflow.exe'
@@ -50,4 +50,8 @@ try {
     Write-Output "Installer: $installer"
     Write-Output "SHA256: $hash"
     Write-Output 'Unsigned installer; no installation, system entry registration, signing trust or GitHub publication was performed.'
-} finally { Set-Location -LiteralPath $previousPath }
+} finally {
+    if ($stage -and (Test-Path -LiteralPath $stage)) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($config -and (Test-Path -LiteralPath $config)) { Remove-Item -LiteralPath $config -Force -ErrorAction SilentlyContinue }
+    Set-Location -LiteralPath $previousPath
+}

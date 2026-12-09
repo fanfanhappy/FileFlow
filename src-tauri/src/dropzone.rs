@@ -104,9 +104,18 @@ struct DragContext {
     screen: Screen,
     edge: String,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ClipRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    radius: i32,
+}
 pub struct Dropzone {
     changes: Mutex<()>,
     layout: Mutex<HashMap<String, Placement>>,
+    clip_rects: Mutex<HashMap<String, ClipRect>>,
     drag_ctx: Mutex<HashMap<String, DragContext>>,
     cached_screens: Mutex<Vec<Screen>>,
     cached_prefs: Mutex<Option<Preferences>>,
@@ -387,6 +396,225 @@ fn apply_window_pos_only(w: &tauri::WebviewWindow, x: i32, y: i32) {
     }
     let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
 }
+fn show_window_noactivate(w: &tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        return Ok(());
+    }
+    w.show().map_err(|e| e.to_string())
+}
+fn apply_window_region(w: &tauri::WebviewWindow, clip: Option<ClipRect>) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+        unsafe {
+            match clip {
+                None => {
+                    let _ = SetWindowRgn(hwnd, None, true);
+                }
+                Some(c) => {
+                    let rgn =
+                        CreateRoundRectRgn(c.left, c.top, c.right, c.bottom, c.radius, c.radius);
+                    if !rgn.is_invalid() {
+                        // Windows takes ownership of the region when SetWindowRgn succeeds (nonzero).
+                        if SetWindowRgn(hwnd, Some(rgn), true) == 0 {
+                            let _ = DeleteObject(rgn.into());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (w, clip);
+}
+type CanvasLayoutPlan = (HashMap<String, Placement>, HashMap<String, ClipRect>);
+type EdgeGroupItem = (String, Placement, f64, Screen);
+
+fn compute_canvas_layouts(
+    active: &[Bookmark],
+    screen_list: &[Screen],
+) -> Result<CanvasLayoutPlan, String> {
+    if screen_list.is_empty() || !active.iter().any(|b| b.visible) {
+        return Ok((HashMap::new(), HashMap::new()));
+    }
+    let base = bookmark_layout::plan(active, screen_list, &HashMap::new())?;
+    let mut canvas_map: HashMap<String, Placement> = HashMap::new();
+    let mut clip_map: HashMap<String, ClipRect> = HashMap::new();
+
+    // Group visible bookmarks by (monitor, edge) so stacked cards keep a clean gap.
+    let mut groups: HashMap<(String, String), Vec<EdgeGroupItem>> = HashMap::new();
+    for (id, r) in base {
+        let Some(b) = active.iter().find(|item| item.id == id) else {
+            continue;
+        };
+        let Some(screen) = screen_list.iter().find(|s| s.id == r.monitor) else {
+            continue;
+        };
+        let scale_factor = if r.compact {
+            0.85
+        } else {
+            bookmark_layout::parse_size_scale(&b.size).unwrap_or(1.0)
+        };
+        groups
+            .entry((r.monitor.clone(), b.edge.clone()))
+            .or_default()
+            .push((id, r, scale_factor, screen.clone()));
+    }
+
+    for ((_monitor, edge), mut items) in groups {
+        if edge == "top" {
+            items.sort_by_key(|(id, r, _, _)| (r.x, id.clone()));
+        } else {
+            items.sort_by_key(|(id, r, _, _)| (r.y, id.clone()));
+        }
+
+        let mut prev_card_end: Option<i32> = None;
+        let mut placed: Vec<(String, Placement, ClipRect, i32, i32)> = Vec::new();
+        for (id, r, s, screen) in items {
+            let dpi = screen.scale.max(1.0);
+            let card_w = (236.0 * s).round();
+            let card_h = (126.0 * s).round();
+            let handle_thin = (34.0 * s).round();
+            let gap_phys = (8.0 * dpi).round() as i32;
+            let radius = (14.0 * dpi).round() as i32;
+
+            if edge == "top" {
+                let pad_h = 14.0;
+                let pad_bottom = 16.0;
+                let canvas_w_log = card_w + pad_h * 2.0;
+                let canvas_h_log = card_h + pad_bottom;
+                let canvas_w = (canvas_w_log * dpi).round() as u32;
+                let canvas_h = (canvas_h_log * dpi).round() as u32;
+                let card_w_phys = (card_w * dpi).round() as i32;
+                let pad_h_phys = (pad_h * dpi).round() as i32;
+
+                let anchor_center_x = r.x + r.width as i32 / 2;
+                let mut cx = anchor_center_x - canvas_w as i32 / 2;
+                if let Some(prev_end) = prev_card_end {
+                    let min_cx = prev_end + gap_phys - pad_h_phys;
+                    if cx < min_cx {
+                        cx = min_cx;
+                    }
+                }
+                let max_x = screen.x + (screen.width as i32 - canvas_w as i32).max(0);
+                cx = cx.clamp(screen.x, max_x);
+                prev_card_end = Some(cx + pad_h_phys + card_w_phys);
+
+                let clip = ClipRect {
+                    left: ((pad_h - 2.0).max(0.0) * dpi).floor() as i32,
+                    top: -radius,
+                    right: ((pad_h + card_w + 2.0) * dpi).ceil() as i32,
+                    bottom: ((handle_thin + 3.0) * dpi).ceil() as i32,
+                    radius,
+                };
+                let placement = Placement {
+                    x: cx,
+                    y: screen.y,
+                    width: canvas_w,
+                    height: canvas_h,
+                    ..r
+                };
+                placed.push((id, placement, clip, pad_h_phys, card_w_phys));
+            } else {
+                let pad_inner = 16.0;
+                let pad_v = 12.0;
+                let canvas_w_log = card_w + pad_inner;
+                let canvas_h_log = card_h + pad_v * 2.0;
+                let canvas_w = (canvas_w_log * dpi).round() as u32;
+                let canvas_h = (canvas_h_log * dpi).round() as u32;
+                let card_h_phys = (card_h * dpi).round() as i32;
+                let pad_v_phys = (pad_v * dpi).round() as i32;
+
+                let anchor_center_y = r.y + r.height as i32 / 2;
+                let mut cy = anchor_center_y - canvas_h as i32 / 2;
+                if let Some(prev_end) = prev_card_end {
+                    let min_cy = prev_end + gap_phys - pad_v_phys;
+                    if cy < min_cy {
+                        cy = min_cy;
+                    }
+                }
+                let max_y = screen.y + (screen.height as i32 - canvas_h as i32).max(0);
+                cy = cy.clamp(screen.y, max_y);
+                prev_card_end = Some(cy + pad_v_phys + card_h_phys);
+
+                let cx = if edge == "left" {
+                    screen.x
+                } else {
+                    screen.x + (screen.width as i32 - canvas_w as i32).max(0)
+                };
+                let clip = if edge == "left" {
+                    ClipRect {
+                        left: -radius,
+                        top: ((pad_v - 2.0).max(0.0) * dpi).floor() as i32,
+                        right: ((handle_thin + 3.0) * dpi).ceil() as i32,
+                        bottom: ((pad_v + card_h + 3.0) * dpi).ceil() as i32,
+                        radius,
+                    }
+                } else {
+                    ClipRect {
+                        left: ((canvas_w_log - handle_thin - 3.0).max(0.0) * dpi).floor() as i32,
+                        top: ((pad_v - 2.0).max(0.0) * dpi).floor() as i32,
+                        right: canvas_w as i32 + radius,
+                        bottom: ((pad_v + card_h + 3.0) * dpi).ceil() as i32,
+                        radius,
+                    }
+                };
+                let placement = Placement {
+                    x: cx,
+                    y: cy,
+                    width: canvas_w,
+                    height: canvas_h,
+                    ..r
+                };
+                placed.push((id, placement, clip, pad_v_phys, card_h_phys));
+            }
+        }
+
+        // Backward pass: if lower bookmarks hit the bottom/right edge, gently push upper ones back so cards stay separated.
+        if placed.len() > 1 {
+            for i in (0..placed.len() - 1).rev() {
+                let next_start = if edge == "top" {
+                    placed[i + 1].1.x + placed[i + 1].3
+                } else {
+                    placed[i + 1].1.y + placed[i + 1].3
+                };
+                let dpi = screen_list
+                    .iter()
+                    .find(|s| s.id == placed[i].1.monitor)
+                    .map(|s| s.scale.max(1.0))
+                    .unwrap_or(1.0);
+                let gap_phys = (8.0 * dpi).round() as i32;
+                let curr_end = if edge == "top" {
+                    placed[i].1.x + placed[i].3 + placed[i].4
+                } else {
+                    placed[i].1.y + placed[i].3 + placed[i].4
+                };
+                if curr_end + gap_phys > next_start {
+                    let shift = curr_end + gap_phys - next_start;
+                    if let Some(screen) = screen_list.iter().find(|s| s.id == placed[i].1.monitor) {
+                        if edge == "top" {
+                            placed[i].1.x = (placed[i].1.x - shift).max(screen.x);
+                        } else {
+                            placed[i].1.y = (placed[i].1.y - shift).max(screen.y);
+                        }
+                    }
+                }
+            }
+        }
+
+        for (id, placement, clip, _, _) in placed {
+            canvas_map.insert(id.clone(), placement);
+            clip_map.insert(id, clip);
+        }
+    }
+
+    Ok((canvas_map, clip_map))
+}
 fn reflow_with_screens(
     app: &tauri::AppHandle,
     p: &Preferences,
@@ -398,11 +626,7 @@ fn reflow_with_screens(
     } else {
         vec![]
     };
-    let layout = if !screen_list.is_empty() && active.iter().any(|b| b.visible) {
-        bookmark_layout::plan(&active, screen_list, expansion)?
-    } else {
-        HashMap::new()
-    };
+    let (layout, clips) = compute_canvas_layouts(&active, screen_list)?;
     let mut new_drag_ctx = HashMap::new();
     for (id, r) in &layout {
         if let Some(b) = active.iter().find(|b| &b.id == id) {
@@ -416,12 +640,22 @@ fn reflow_with_screens(
                 );
                 if let Some(w) = app.get_webview_window(&label(id)) {
                     apply_window_bounds(&w, r)?;
+                    let is_expanded = expansion.get(id).copied().unwrap_or(false);
+                    apply_window_region(
+                        &w,
+                        if is_expanded {
+                            None
+                        } else {
+                            clips.get(id).copied()
+                        },
+                    );
                 }
             }
         }
     }
     let d = app.state::<Dropzone>();
     *d.layout.lock().map_err(|e| e.to_string())? = layout;
+    *d.clip_rects.lock().map_err(|e| e.to_string())? = clips;
     *d.drag_ctx.lock().map_err(|e| e.to_string())? = new_drag_ctx;
     Ok(())
 }
@@ -451,10 +685,10 @@ fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
     } else {
         vec![]
     };
-    let initial_layout = if !initial_screens.is_empty() {
-        bookmark_layout::plan(&p.bookmarks, &initial_screens, &expansion).unwrap_or_default()
+    let (initial_layout, initial_clips) = if !initial_screens.is_empty() {
+        compute_canvas_layouts(&p.bookmarks, &initial_screens).unwrap_or_default()
     } else {
-        HashMap::new()
+        (HashMap::new(), HashMap::new())
     };
     // Compute and apply the entire layout only after creating all required windows.
     for id in ["1", "2", "3", "4"] {
@@ -476,7 +710,7 @@ fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
             )
             .title(format!("FileFlow · 投递书签 {id}"))
             .initialization_script(
-                "Object.defineProperty(window,'__FILEFLOW_SURFACE__',{value:'dropzone'});",
+                "Object.defineProperty(window,'__FILEFLOW_SURFACE__',{value:'dropzone'});Object.defineProperty(window,'__FILEFLOW_DROPZONE_CANVAS__',{value:'fixed'});",
             )
             .resizable(false)
             .decorations(false)
@@ -496,11 +730,16 @@ fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
                     .position(f64::from(r.x) / scale, f64::from(r.y) / scale)
                     .inner_size(f64::from(r.width) / scale, f64::from(r.height) / scale);
             } else {
-                builder = builder.inner_size(34., 84.);
+                builder = builder.inner_size(252., 150.);
             }
             builder
                 .build()
                 .map_err(|e| format!("无法打开投递书签：{e}"))?;
+            if let Some(w) = app.get_webview_window(&label(id)) {
+                if !expansion.get(id).copied().unwrap_or(false) {
+                    apply_window_region(&w, initial_clips.get(id).copied());
+                }
+            }
             let handle = app.clone();
             let bm_id = id.to_string();
             app.get_webview_window(&label(id))
@@ -516,17 +755,28 @@ fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
                         tauri::DragDropEvent::Enter { .. } | tauri::DragDropEvent::Over { .. } => {
                             let h = handle.clone();
                             let bid = bm_id.clone();
-                            let already = h
+                            let should_expand = h
                                 .state::<Dropzone>()
                                 .expanded
                                 .lock()
                                 .ok()
-                                .and_then(|g| g.get(&bid).copied())
+                                .map(|mut g| {
+                                    let already = g.get(&bid).copied().unwrap_or(false);
+                                    if !already {
+                                        g.insert(bid.clone(), true);
+                                    }
+                                    !already
+                                })
                                 .unwrap_or(false);
-                            if !already {
+                            if should_expand {
+                                if let Some(w) = h.get_webview_window(&label(&bid)) {
+                                    apply_window_region(&w, None);
+                                }
                                 tauri::async_runtime::spawn(async move {
                                     if let Some(w) = h.get_webview_window(&label(&bid)) {
-                                        let _ = dropzone_expand(true, w, h).await;
+                                        let _ = dropzone_expand(true, w, h.clone()).await;
+                                        let _ =
+                                            h.emit_to(label(&bid), "fileflow:dropzone-changed", ());
                                     }
                                 });
                             }
@@ -568,7 +818,7 @@ fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
     }
     for b in p.bookmarks.iter().filter(|b| p.visible && b.visible) {
         if let Some(w) = app.get_webview_window(&label(&b.id)) {
-            w.show().map_err(|e| e.to_string())?;
+            show_window_noactivate(&w)?;
         }
     }
     Ok(())
@@ -651,6 +901,7 @@ pub fn start(app: &tauri::AppHandle) {
     app.manage(Dropzone {
         changes: Mutex::new(()),
         layout: Mutex::new(HashMap::new()),
+        clip_rects: Mutex::new(HashMap::new()),
         drag_ctx: Mutex::new(HashMap::new()),
         cached_screens: Mutex::new(vec![]),
         cached_prefs: Mutex::new(None),
@@ -963,7 +1214,7 @@ pub async fn dropzone_expand(
     if d.dragging.load(Ordering::SeqCst) {
         return status_for(&app, &id, true);
     }
-    let (exp_map, previously_expanded) = {
+    let previously_expanded = {
         let mut exp = d.expanded.lock().map_err(|e| e.to_string())?;
         let prev: Vec<String> = exp
             .iter()
@@ -974,41 +1225,22 @@ pub async fn dropzone_expand(
             exp.clear();
         }
         exp.insert(id.clone(), expanded);
-        (exp.clone(), prev)
+        prev
     };
-    let screen_list = {
-        let cached = d.cached_screens.lock().map_err(|e| e.to_string())?.clone();
-        if cached.is_empty() {
-            screens(&app)?
-        } else {
-            cached
-        }
-    };
-    let mut prefs = {
-        let cached = d.cached_prefs.lock().map_err(|e| e.to_string())?.clone();
-        match cached {
-            Some(p) => p,
-            None => {
-                let c = commands::open_db(&app)?;
-                preferences(&c)?
-            }
-        }
-    };
-    if let Ok(pv) = d.preview.lock() {
-        if let Some(items) = pv.as_ref() {
-            prefs.bookmarks = items.clone();
-        }
-    }
-    if let Err(err) = reflow_with_screens(&app, &prefs, &exp_map, &screen_list) {
+    let clips = d.clip_rects.lock().map_err(|e| e.to_string())?.clone();
+    apply_window_region(
+        &window,
         if expanded {
-            let mut exp = d.expanded.lock().map_err(|e| e.to_string())?;
-            exp.insert(id.clone(), false);
-            let _ = reflow_with_screens(&app, &prefs, &exp, &screen_list);
-        }
-        return Err(err);
-    }
+            None
+        } else {
+            clips.get(&id).copied()
+        },
+    );
     if expanded {
         for other_id in previously_expanded {
+            if let Some(other_win) = app.get_webview_window(&label(&other_id)) {
+                apply_window_region(&other_win, clips.get(&other_id).copied());
+            }
             let _ = app.emit_to(label(&other_id), "fileflow:dropzone-changed", ());
         }
     }
@@ -1059,6 +1291,18 @@ pub fn dropzone_start_drag(
     let app_handle = app.clone();
     let drag_win = window.clone();
     std::thread::spawn(move || {
+        struct DragResetGuard(tauri::AppHandle);
+        impl Drop for DragResetGuard {
+            fn drop(&mut self) {
+                self.0
+                    .state::<Dropzone>()
+                    .dragging
+                    .store(false, Ordering::SeqCst);
+            }
+        }
+        let _drag_guard = DragResetGuard(app_handle.clone());
+        let max_x = (screen.x + screen.width as i32 - cw).max(screen.x);
+        let max_y = (screen.y + screen.height as i32 - ch).max(screen.y);
         let mut last_x = win_pos.x;
         let mut last_y = win_pos.y;
         while left_mouse_down()
@@ -1070,15 +1314,11 @@ pub fn dropzone_start_drag(
         {
             if let Some((px, py)) = cursor_position() {
                 let (nx, ny) = if edge == "top" {
-                    let nx = (px - grab_x).clamp(screen.x, screen.x + screen.width as i32 - cw);
+                    let nx = (px - grab_x).clamp(screen.x, max_x);
                     (nx, screen.y)
                 } else {
-                    let ny = (py - grab_y).clamp(screen.y, screen.y + screen.height as i32 - ch);
-                    let nx = if edge == "left" {
-                        screen.x
-                    } else {
-                        screen.x + screen.width as i32 - cw
-                    };
+                    let ny = (py - grab_y).clamp(screen.y, max_y);
+                    let nx = if edge == "left" { screen.x } else { max_x };
                     (nx, ny)
                 };
                 if nx != last_x || ny != last_y {
@@ -1095,10 +1335,7 @@ pub fn dropzone_start_drag(
             f64::from(last_y + ch / 2 - screen.y) / f64::from(screen.height.max(1))
         };
         let clamped = (ratio * 100.0).round().clamp(8.0, 92.0) as u8;
-        app_handle
-            .state::<Dropzone>()
-            .dragging
-            .store(false, Ordering::SeqCst);
+        drop(_drag_guard);
         let save_res = (|| -> Result<(), String> {
             let d = app_handle.state::<Dropzone>();
             let _guard = d.changes.lock().map_err(|e| e.to_string())?;
@@ -1701,5 +1938,49 @@ mod tests {
         )
         .unwrap();
         assert!(preferences(&c).is_err());
+    }
+    #[test]
+    fn fixed_canvas_layouts_separate_stacked_bookmarks_and_compute_edge_clips() {
+        let screen = Screen {
+            id: "primary".into(),
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+            scale: 1.25,
+            primary: true,
+        };
+        let b1 = Bookmark {
+            id: "1".into(),
+            short_name: "默认".into(),
+            size: "standard".into(),
+            monitor: None,
+            profile_id: Some("p1".into()),
+            edge: "right".into(),
+            color: "blue".into(),
+            position: 24,
+            visible: true,
+        };
+        let b2 = Bookmark {
+            id: "2".into(),
+            short_name: "演示".into(),
+            size: "standard".into(),
+            monitor: None,
+            profile_id: Some("p2".into()),
+            edge: "right".into(),
+            color: "mint".into(),
+            position: 24,
+            visible: true,
+        };
+        let (layouts, clips) = compute_canvas_layouts(&[b1, b2], &[screen]).unwrap();
+        let l1 = &layouts["1"];
+        let l2 = &layouts["2"];
+        let c1 = clips["1"];
+        assert!(l1.width > 250 && l1.height > 150);
+        // Visible cards (inside 12px logical vertical padding) must not overlap.
+        let pad_v = (12.0 * 1.25_f64).round() as i32;
+        let card_h = (126.0 * 1.25_f64).round() as i32;
+        assert!(l1.y + pad_v + card_h < l2.y + pad_v);
+        assert!(c1.left > 0 && c1.right > l1.width as i32 && c1.bottom > c1.top);
     }
 }

@@ -38,7 +38,7 @@ test.beforeEach(async({page})=>{
    throw Error('Unexpected settings command '+cmd);
   }}});
  },settingsFixture);
- await page.goto('/');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+ await page.goto('/');await page.getByRole('button',{name:'设置与授权',exact:true}).click();
 });
 
 test('search locates settings, drafts survive groups and navigation requires a decision',async({page})=>{
@@ -50,7 +50,7 @@ test('search locates settings, drafts survive groups and navigation requires a d
  expect((await page.evaluate(()=>(window as any).readSavedSettings())).revision).toBe(0);
  await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();await leave.getByRole('button',{name:'保存并离开',exact:true}).click();await expect(leave).not.toBeVisible();
  const saved=await page.evaluate(()=>(window as any).readSavedSettings());expect(saved.values.includeSpecial).toBe(true);expect(saved.values.monitorStableSeconds).toBe(75);
- await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'恢复本组默认',exact:true}).click();await expect(page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）',exact:true})).toHaveValue('30');
+ await page.getByRole('button',{name:'设置与授权',exact:true}).click();await page.getByRole('button',{name:'恢复本组默认',exact:true}).click();await expect(page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）',exact:true})).toHaveValue('30');
  expect((await page.evaluate(()=>(window as any).readSavedSettings())).values.monitorStableSeconds).toBe(75);await page.getByRole('button',{name:'放弃修改',exact:true}).click();await expect(page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）',exact:true})).toHaveValue('75');
 });
 
@@ -96,11 +96,11 @@ test('global forms, search, save bar and maintenance fit wide and compact settin
 
 test('configuration backup pages load metadata first and validate only the chosen restore',async({page})=>{
  await page.evaluate(()=>{const api=(window as any).__TAURI_INTERNALS__,old=api.invoke;const entries=Array.from({length:25},(_,i)=>({id:'backup-'+i,createdAt:Date.now()/1000-i*60,bytes:1000,profiles:0,rules:0,validated:false}));api.invoke=async(cmd:string,args:any)=>{if(cmd==='maintenance_overview')return{...await old(cmd,args),backups:entries.slice(0,20),backupTotal:25};if(cmd==='maintenance_backups')return{items:entries.slice(args.offset,args.offset+20),total:25,offset:args.offset,limited:false};if(cmd==='maintenance_prepare_restore')(window as any).chosenRestore=args.id;return old(cmd,args);};});
- await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：备份与维护',exact:true}).click();await page.locator('.backup-history>summary').click();await expect(page.locator('.configuration-backup-list>article')).toHaveCount(20);expect(await page.evaluate(()=>(window as any).chosenRestore)).toBeUndefined();await page.getByRole('button',{name:'下一页备份',exact:true}).click();await expect(page.locator('.configuration-backup-list>article')).toHaveCount(5);await page.locator('.configuration-backup-list>article').first().getByRole('button',{name:'检查并恢复',exact:true}).click();await expect(page.getByRole('dialog',{name:'确认恢复配置副本',exact:true})).toBeVisible();expect(await page.evaluate(()=>(window as any).chosenRestore)).toBe('backup-20');
+ await page.getByRole('button',{name:'设置与授权',exact:true}).click();await page.getByRole('button',{name:'设置分组：备份与维护',exact:true}).click();await page.locator('.backup-history>summary').click();await expect(page.locator('.configuration-backup-list>article')).toHaveCount(20);expect(await page.evaluate(()=>(window as any).chosenRestore)).toBeUndefined();await page.getByRole('button',{name:'下一页备份',exact:true}).click();await expect(page.locator('.configuration-backup-list>article')).toHaveCount(5);await page.locator('.configuration-backup-list>article').first().getByRole('button',{name:'检查并恢复',exact:true}).click();await expect(page.getByRole('dialog',{name:'确认恢复配置副本',exact:true})).toBeVisible();expect(await page.evaluate(()=>(window as any).chosenRestore)).toBe('backup-20');
 });
 
 test('settings landing pages prioritize tasks, expose six honest destinations and keep advanced controls closed',async({page})=>{
- const nav=page.getByRole('navigation',{name:'设置分组',exact:true});await expect(nav.getByRole('button')).toHaveText(['基础与启动','扫描与整理','目录与权限','投递与系统入口','备份与维护','关于']);
+ const nav=page.getByRole('navigation',{name:'设置分组',exact:true});await expect(nav.getByRole('button')).toHaveText(['基础与启动','扫描与整理','目录与权限','投递与系统入口','备份与维护','帮助与恢复','关于']);
  await expect(page.locator('.settings-main-head').getByRole('button',{name:/添加目录|重新加载/})).toHaveCount(0);
  for(const [size,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){
   await page.setViewportSize({width,height});await page.getByRole('button',{name:'设置分组：基础与启动',exact:true}).click();await expect(page.locator('.global-setting-row:visible')).toHaveCount(3);await page.screenshot({path:`work/settings-center/general-home-${size}.png`});

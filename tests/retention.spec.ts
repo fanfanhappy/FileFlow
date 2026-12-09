@@ -25,7 +25,7 @@ test.beforeEach(async({page})=>{
    throw Error('Unexpected retention command '+cmd);
   }}});
  },{settings:settingsFixture,entry:entryFixture});
- await page.goto('/');await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：备份与维护',exact:true}).click();await openMaintenance(page);
+ await page.goto('/');await page.getByRole('button',{name:'设置与授权',exact:true}).click();await page.getByRole('button',{name:'设置分组：备份与维护',exact:true}).click();await openMaintenance(page);
 });
 test('maintenance previews protection and stale rejection before a confirmed retry',async({page})=>{
  await expect(page.locator('.settings-maintenance-summary')).toBeVisible();

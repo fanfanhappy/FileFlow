@@ -27,6 +27,7 @@ mod sendto;
 mod settings_commands;
 mod shell_menu;
 mod target_commands;
+mod update;
 struct State {
     db: Mutex<Connection>,
     target_picks: Mutex<fileflow::target_location::Picks>,
@@ -173,30 +174,27 @@ async fn scan_start(
                 })?;
             let storage_started = std::time::Instant::now();
             let payload = serde_json::to_string(&scan).map_err(|e| e.to_string())?;
-            let mut c = s.db.lock().map_err(|e| e.to_string())?;
-            let tx = c.transaction().map_err(|e| e.to_string())?;
-            tx.execute(
-                "INSERT INTO scans VALUES(?1,?2,?3,?4)",
-                params![scan.id, scan.root_id, payload, scan.timestamp],
-            )
-            .map_err(|e| e.to_string())?;
-            fileflow::retention::tag_scan(
-                &tx,
-                &scan.id,
-                "full",
-                if include_special {
-                    "include-special"
-                } else {
-                    "regular"
-                },
-            )?;
+            {
+                let mut c = s.db.lock().map_err(|e| e.to_string())?;
+                let tx = c.transaction().map_err(|e| e.to_string())?;
+                tx.execute(
+                    "INSERT INTO scans VALUES(?1,?2,?3,?4)",
+                    params![scan.id, scan.root_id, payload, scan.timestamp],
+                )
+                .map_err(|e| e.to_string())?;
+                fileflow::retention::tag_scan(
+                    &tx,
+                    &scan.id,
+                    "full",
+                    if include_special {
+                        "include-special"
+                    } else {
+                        "regular"
+                    },
+                )?;
+                tx.commit().map_err(|e| e.to_string())?;
+            }
             scan.storage_ms = storage_started.elapsed().as_millis() as u64;
-            tx.execute(
-                "UPDATE scans SET payload=json_set(payload,'$.storageMs',?2) WHERE id=?1",
-                params![scan.id, scan.storage_ms],
-            )
-            .map_err(|e| e.to_string())?;
-            tx.commit().map_err(|e| e.to_string())?;
             Ok(scan)
         })();
         s.busy.store(false, Ordering::SeqCst);
@@ -333,6 +331,129 @@ fn initialize_database(dir: &std::path::Path) -> Result<Connection, Box<dyn std:
     db_init(&c).map_err(std::io::Error::other)?;
     Ok(c)
 }
+fn sanitize_crash_text(raw: &str) -> String {
+    let re_win = regex::Regex::new(r"(?i)([a-z]:\\[^\s'\x22,;]+|\\\\[^\s'\x22,;]+)").ok();
+    let cleaned = match re_win {
+        Some(re) => re.replace_all(raw, "<path>").into_owned(),
+        None => raw.to_string(),
+    };
+    cleaned
+        .replace(['\r', '\n'], " ")
+        .chars()
+        .take(360)
+        .collect()
+}
+fn install_panic_hook(dir: &std::path::Path) {
+    let log_dir = dir.join("logs");
+    let log_path = log_dir.join("crash.log");
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = std::fs::create_dir_all(&log_dir);
+        if let Ok(meta) = std::fs::metadata(&log_path) {
+            if meta.len() > 256 * 1024 {
+                let _ = std::fs::write(&log_path, b"");
+            }
+        }
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_else(|| "unknown".into());
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("panic");
+        let line = format!(
+            "[{}] v{} | {} | {}\n",
+            core::now(),
+            env!("CARGO_PKG_VERSION"),
+            sanitize_crash_text(&loc),
+            sanitize_crash_text(payload)
+        );
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+        {
+            use std::io::Write;
+            let _ = f.write_all(line.as_bytes());
+        }
+        prev(info);
+    }));
+}
+#[tauri::command]
+fn support_summary(
+    window: tauri::WebviewWindow,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可生成环境摘要".into());
+    }
+    let (roots_count, rules_count, profiles_count) = {
+        let c = s.db.lock().map_err(|e| e.to_string())?;
+        let roots: u32 = c
+            .query_row("SELECT COUNT(*) FROM roots", [], |r| r.get(0))
+            .unwrap_or(0);
+        let rules: u32 = c
+            .query_row("SELECT COUNT(*) FROM rules", [], |r| r.get(0))
+            .unwrap_or(0);
+        let profiles: u32 = c
+            .query_row("SELECT COUNT(*) FROM profiles", [], |r| r.get(0))
+            .unwrap_or(0);
+        (roots, rules, profiles)
+    };
+    let crash_path = app
+        .path()
+        .app_data_dir()
+        .map(|d| d.join("logs").join("crash.log"))
+        .ok();
+    let crash_lines: Vec<String> = crash_path
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|text| {
+            text.lines()
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| l.to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let recent_crash = crash_lines
+        .last()
+        .cloned()
+        .unwrap_or_else(|| "无崩溃记录".into());
+    Ok(format!(
+        "### FileFlow 脱敏环境摘要\n- 版本：v{}（构建 {}）\n- 系统：{} / {}\n- 配置概览：{} 个授权目录 · {} 个方案 · {} 条规则\n- 本地崩溃记录：共 {} 条（最近：{}）",
+        env!("CARGO_PKG_VERSION"),
+        option_env!("FILEFLOW_BUILD_TIMESTAMP").unwrap_or("0"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        roots_count,
+        profiles_count,
+        rules_count,
+        crash_lines.len(),
+        recent_crash
+    ))
+}
+#[tauri::command]
+fn support_open_feedback(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可打开反馈页面".into());
+    }
+    const FEEDBACK_URL: &str = "https://github.com/fanfanhappy/FileFlow/issues/new/choose";
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer.exe")
+            .arg(FEEDBACK_URL)
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| format!("无法打开浏览器：{e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("请手动访问 https://github.com/fanfanhappy/FileFlow/issues".into())
+}
 fn main() {
     let launch = match entrypoints::launch() {
         Ok(Some(launch)) => launch,
@@ -342,8 +463,14 @@ fn main() {
             std::process::exit(code);
         }
     };
+    install_panic_hook(&launch.directory);
     tauri::Builder::default()
         .setup(move |app| {
+            if launch.background {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             app.manage(launch.lock);
             let c = initialize_database(&launch.directory)
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -397,6 +524,8 @@ fn main() {
                     desktop::desktop_status,
                     desktop::desktop_action,
                     desktop::desktop_close,
+                    desktop::autostart_status,
+                    desktop::autostart_set,
                     settings_commands::settings_get,
                     settings_commands::onboarding_status,
                     settings_commands::onboarding_dismiss,
@@ -510,7 +639,11 @@ fn main() {
                     input::queue_list,
                     input::queue_dismiss,
                     input::queue_preview,
-                    input::monitor_status
+                    input::monitor_status,
+                    support_summary,
+                    support_open_feedback,
+                    update::update_check,
+                    update::update_open_download
                 ]);
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
                 if dropzone::is_bookmark(invoke.message.webview_ref().label())

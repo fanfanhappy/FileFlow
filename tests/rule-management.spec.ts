@@ -97,7 +97,7 @@ test('shell and dialogs share a consistent corner scale and fit a compact deskto
  await page.setViewportSize({width:1000,height:650});
  await expect(editor.getByRole('button',{name:'验证并保存',exact:true})).toBeInViewport();
  await editor.getByRole('button',{name:'关闭编辑',exact:true}).click();
- await expect(page.getByRole('button',{name:'设置与授权目录',exact:true})).toBeInViewport();
+ await expect(page.getByRole('button',{name:'设置与授权',exact:true})).toBeInViewport();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
  await card.getByRole('button',{name:/^删除规则：/}).click();
  const confirm=page.getByRole('dialog',{name:'删除规则',exact:true});

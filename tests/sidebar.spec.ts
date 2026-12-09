@@ -30,7 +30,7 @@ test('navigation retains order with three subtle dividers and bounded badges at 
  await expect(page.locator('footer')).toContainText('V9.8.7');await expect(page.getByTestId('exception-count')).toHaveClass(/tone-red/);
  for(const [width,height] of [[1440,1000],[1000,650]]){
   await page.setViewportSize({width,height});for(const button of await nav.getByRole('button').all())await expect(button).toBeInViewport();
-  await expect(sidebar.getByRole('button',{name:'设置与授权目录',exact:true})).toBeInViewport();
+  await expect(sidebar.getByRole('button',{name:'设置与授权',exact:true})).toBeInViewport();
   expect(await sidebar.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await page.screenshot({path:`work/sidebar/navigation-${width}.png`});
  }
 });

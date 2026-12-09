@@ -478,7 +478,7 @@ pub fn process(c: &mut Connection, m: &Monitor, cancel: &AtomicBool) -> Result<(
                     if let Some(bid) = prev_batch {
                         let active: bool = sql(c
                             .query_row(
-                                "SELECT 1 FROM batches WHERE id=?1 AND status='preview' AND expires_at>?2",
+                                "SELECT 1 FROM batches WHERE id=?1 AND status='preview' AND COALESCE(json_extract(payload,'$.expiresAt'),0)>?2",
                                 params![bid, core::now()],
                                 |_| Ok(true),
                             )

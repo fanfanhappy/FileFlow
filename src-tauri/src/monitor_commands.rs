@@ -157,8 +157,23 @@ struct Runtime {
 pub fn start(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut states: HashMap<String, Runtime> = HashMap::new();
+        let mut last_tick_wall = std::time::SystemTime::now();
+        let mut last_tick_mono = std::time::Instant::now();
         loop {
             std::thread::sleep(Duration::from_secs(2));
+            let now_wall = std::time::SystemTime::now();
+            let now_mono = std::time::Instant::now();
+            let mono_secs = now_mono.duration_since(last_tick_mono).as_secs();
+            let wall_secs = now_wall
+                .duration_since(last_tick_wall)
+                .map(|d| d.as_secs())
+                .unwrap_or(mono_secs);
+            last_tick_wall = now_wall;
+            last_tick_mono = now_mono;
+            // Detect OS sleep/hibernate resume or large clock jump: rebuild watchers & clear backoff.
+            if wall_secs > mono_secs.saturating_add(15) {
+                states.clear();
+            }
             if app
                 .state::<super::desktop::Desktop>()
                 .quitting

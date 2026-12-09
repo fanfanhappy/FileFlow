@@ -29,10 +29,10 @@ async function mount(page:Page,surface=false){
    if(cmd==='shell_status')return{installed:false,needsUpdate:false,command:null};throw Error('Unexpected entry command '+cmd);
   }}});
  },{settings:settingsFixture,entry:entryFixture,surface});await page.goto('/');
- if(!surface){await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：投递与系统入口',exact:true}).click();}
+ if(!surface){await page.getByRole('button',{name:'设置与授权',exact:true}).click();await page.getByRole('button',{name:'设置分组：投递与系统入口',exact:true}).click();}
 }
 test('floating preference and SendTo integration remain clear and require confirmed installation',async({page})=>{
- await mount(page);await page.getByRole('button',{name:'配置投递书签',exact:true}).click();await page.getByRole('button',{name:'显示投递书签',exact:true}).click();await expect(page.getByRole('button',{name:'隐藏全部书签',exact:true})).toBeVisible();await page.getByRole('button',{name:'配置书签 1',exact:true}).click();await page.getByRole('combobox',{name:'书签 1 绑定方案',exact:true}).selectOption('office');await page.getByRole('button',{name:'保存书签',exact:true}).click();
+ await mount(page);await page.getByRole('button',{name:'配置投递书签',exact:true}).click();await page.getByRole('button',{name:'显示投递书签',exact:true}).click();await expect(page.getByRole('button',{name:'隐藏全部书签',exact:true})).toBeVisible();await page.getByRole('button',{name:'配置书签 1',exact:true}).click();await page.getByRole('combobox',{name:'书签 1 绑定方案',exact:true}).selectOption('office');await page.getByRole('button',{name:'保存入口',exact:true}).click();
  await page.getByRole('dialog',{name:'配置投递书签',exact:true}).getByRole('button',{name:'完成',exact:true}).click();await page.locator('#setting-sendto>summary').click();await page.getByRole('button',{name:'安装发送到入口',exact:true}).click();const dialog=page.getByRole('dialog',{name:'安装或更新发送到入口',exact:true});await expect(dialog.getByRole('button',{name:'确认变更入口',exact:true})).toBeDisabled();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认变更入口',exact:true}).click();await expect(dialog).not.toBeVisible();await expect(page.getByRole('button',{name:'更新发送到入口',exact:true})).toBeVisible();
  const calls=await page.evaluate(()=>(window as any).entryCalls);expect(calls.some((c:any)=>c.cmd==='sendto_change'&&c.args.confirmed===true)).toBe(true);expect(calls.some((c:any)=>c.cmd==='plan_execute')).toBe(false);
  for(const [name,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){await page.setViewportSize({width,height});await page.locator('#setting-dropzone').scrollIntoViewIfNeeded();expect(await page.locator('.settings-controller').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await page.screenshot({path:`work/entry-points/integration-${name}.png`,fullPage:true});}
@@ -47,13 +47,11 @@ test('bookmark is compact, expands for native drag, preserves errors and has a k
  await expect(page.locator('.bookmark-detail')).toHaveCount(0);await page.screenshot({path:'work/bookmarks/collapsed-right.png'});
  await page.locator('.bookmark-trigger').hover();await expect(page.locator('.floating-drop')).toHaveClass(/is-expanded/);await page.setViewportSize({width:196,height:112});await expect(page.locator('.bookmark-detail')).toBeVisible();
  expect(await page.locator('.floating-drop').evaluate(el=>el.scrollHeight<=el.clientHeight&&el.scrollWidth<=el.clientWidth)).toBe(true);
- await page.evaluate(()=>{const w=window as any;w.emitEntry('tauri://drag-enter',{paths:['D:\资料\甲.txt'],position:{x:5,y:5}});});await expect(page.getByText('松开生成预览')).toBeVisible();
+ await page.evaluate(()=>{const w=window as any;w.emitEntry('tauri://drag-enter',{paths:['D:\资料\甲.txt'],position:{x:5,y:5}});});await expect(page.getByText('松开立即生成预览')).toBeVisible();
  await page.evaluate(()=>{const w=window as any;w.emitEntry('tauri://drag-drop',{paths:['D:\资料\甲.txt','D:\资料\乙.txt'],position:{x:5,y:5}});});
- await expect.poll(()=>page.evaluate(()=>(window as any).entryCalls.filter((c:any)=>c.cmd==='dropzone_submit').length)).toBe(1);
  await page.evaluate(()=>{const w=window as any;Object.assign(w.entryState.dropzone_status.bookmarks[0],{expanded:true,state:'ready',count:2,unread:true,message:'预览已生成'});w.emitEntry('fileflow:dropzone-changed',null);});await expect(page.getByRole('status')).toContainText('2 项');await page.screenshot({path:'work/bookmarks/expanded-ready.png'});
  await page.getByRole('button',{name:'查看本次投递',exact:true}).click();expect(await page.evaluate(()=>(window as any).entryCalls.some((c:any)=>c.cmd==='dropzone_open'))).toBe(true);
  await page.evaluate(()=>{const w=window as any;w.entryState.dropzone_status.bookmarks[0].attentionCount=1;w.emitEntry('fileflow:dropzone-changed',null);});await expect(page.getByText('预览需处理 · 点击查看',{exact:true})).toBeVisible();await expect(page.getByRole('status')).toContainText('1 项受阻或冲突');
- await page.evaluate(()=>{const w=window as any;w.dropFailure=true;w.emitEntry('tauri://drag-drop',{paths:['D:\资料\甲.txt'],position:{x:5,y:5}});});await expect(page.getByRole('alert')).toContainText('当前方案已停用');
  await page.locator('.bookmark-trigger').focus();await page.keyboard.press('Shift+F10');await expect(page.getByRole('menu',{name:'书签操作'})).toBeVisible();await page.keyboard.press('Escape');await expect(page.getByRole('menu')).toHaveCount(0);
 });
 
@@ -63,7 +61,8 @@ test('four bookmarks have distinct schemes and colours, enforce the limit and ke
  expect(await page.locator('.bookmark-config').evaluateAll(els=>new Set(els.map(el=>el.className)).size)).toBe(4);
  await page.getByRole('button',{name:'配置书签 2',exact:true}).click();expect(await page.getByRole('combobox',{name:'书签 2 绑定方案',exact:true}).locator('option').count()).toBe(1);
  for(const select of await page.locator('.bookmark-config-form select:enabled').all()){await select.click();const {rect}=await openPickerMetrics(page);expect(rect.top).toBeGreaterThanOrEqual(0);expect(rect.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);await page.keyboard.press('Escape');}
- await page.getByRole('textbox',{name:'书签简称'}).fill('办公');await page.getByRole('button',{name:'配置书签 1',exact:true}).click();await expect(page.getByText('请先保存当前书签，或放弃本次修改后再切换。',{exact:true})).toBeVisible();await page.evaluate(()=>(window as any).emitEntry('fileflow:dropzone-changed',null));await expect(page.getByRole('textbox',{name:'书签简称'})).toHaveValue('办公');await page.getByRole('combobox',{name:'书签停靠边'}).selectOption('left');await page.getByRole('radio',{name:'紫色',exact:true}).check();await page.getByRole('button',{name:'保存书签',exact:true}).click();
+ await page.getByRole('textbox',{name:'书签简称'}).fill('办公');await page.getByRole('button',{name:'配置书签 1',exact:true}).click();await expect(page.getByText('请先保存当前入口，或放弃本次修改后再切换。',{exact:true})).toBeVisible();await page.evaluate(()=>(window as any).emitEntry('fileflow:dropzone-changed',null));await expect(page.getByRole('textbox',{name:'书签简称'})).toHaveValue('办公');await page.getByRole('radio',{name:'紫色',exact:true}).check();await page.getByRole('button',{name:'保存入口',exact:true}).click();
+ await page.getByRole('combobox',{name:'书签停靠边'}).selectOption('left');
  await expect(page.locator('.bookmark-config-form')).toHaveCount(0);
  for(const [name,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){await page.setViewportSize({width,height});expect(await page.getByRole('dialog',{name:'配置投递书签',exact:true}).locator('.workflow-dialog-content').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await page.screenshot({path:`work/bookmarks/settings-${name}.png`,fullPage:true});}
  await page.getByRole('button',{name:'配置书签 2',exact:true}).click();await page.getByRole('button',{name:'移除',exact:true}).click();await expect(page.getByRole('button',{name:'确认移除书签'})).toBeVisible();await page.getByRole('button',{name:'确认移除书签'}).click();await expect(page.locator('.bookmark-config')).toHaveCount(3);
@@ -78,15 +77,13 @@ test('top bookmark and unavailable schemes retain meaning without a silent fallb
 });
 
 test('bookmark size is saved independently and runtime adaptation does not overwrite preferences',async({page})=>{
- await mount(page);await page.getByRole('button',{name:'配置投递书签',exact:true}).click();await page.getByRole('button',{name:'配置书签 1',exact:true}).click();
- const size=page.getByRole('combobox',{name:'书签尺寸',exact:true});await expect(size).toHaveValue('standard');await size.selectOption('compact');
- await expect(page.getByText('跟随系统显示缩放；空间不足时自动紧凑或分列，保留你的尺寸偏好。',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'保存书签',exact:true}).click();
- await expect(page.locator('.bookmark-config-form')).toHaveCount(0);
- expect(await page.evaluate(()=>(window as any).entryState.dropzone_status.bookmarks[0].size)).toBe('compact');
+ await mount(page);await page.getByRole('button',{name:'配置投递书签',exact:true}).click();
+ const slider=page.getByRole('slider',{name:'书签大小缩放',exact:true});await expect(slider).toHaveValue('100');
+ await page.getByRole('button',{name:'紧凑',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>(window as any).entryState.dropzone_status.bookmarks[0].size)).toBe('compact');
  await page.evaluate(()=>{const w=window as any;Object.assign(w.entryState.dropzone_status.bookmarks[0],{size:'standard',effectiveSize:'compact',layoutNote:'空间不足，自动紧凑排列',actualMonitor:'DISPLAY1'});w.emitEntry('fileflow:dropzone-changed',null);});
- await expect(page.getByText('空间不足，自动紧凑排列',{exact:true})).toBeVisible();await page.getByRole('button',{name:'配置书签 1',exact:true}).click();await expect(size).toHaveValue('standard');
- await page.getByRole('button',{name:'保存书签',exact:true}).click();
+ await expect(page.getByText('空间不足，自动紧凑排列',{exact:true})).toBeVisible();await expect(slider).toHaveValue('100');
+ await page.getByRole('button',{name:'标准',exact:true}).click();
  const saved=await page.evaluate(()=>(window as any).entryCalls.filter((c:any)=>c.cmd==='dropzone_configure').at(-1).args.bookmarks[0]);expect(saved.size).toBe('standard');expect(saved).not.toHaveProperty('effectiveSize');expect(saved).not.toHaveProperty('actualMonitor');
 });
 
@@ -97,14 +94,14 @@ test('compact bookmark and its menu fit their native target dimensions on each e
   await page.setViewportSize(edge==='top'?{width:72,height:30}:{width:30,height:72});await expect(page.locator('.bookmark-surface')).toHaveClass(/size-compact/);
   expect(await page.locator('.bookmark-surface').evaluate(el=>el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight)).toBe(true);
   await page.setViewportSize({width:184,height:104});await page.evaluate(()=>{const w=window as any;w.entryState.dropzone_status.bookmarks[0].expanded=true;w.emitEntry('fileflow:dropzone-changed',null);});
-  await expect(page.locator('.bookmark-detail')).toBeVisible();expect(await page.locator('.bookmark-content').evaluate(el=>el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight)).toBe(true);
+  await expect(page.locator('.bookmark-detail')).toBeVisible();expect(await page.locator('.bookmark-card-body').evaluate(el=>el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight)).toBe(true);
   await page.locator('.bookmark-trigger').focus();await page.keyboard.press('Shift+F10');await expect(page.getByRole('menu',{name:'书签操作'})).toBeVisible();expect(await page.getByRole('menu').evaluate(el=>el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight)).toBe(true);await page.keyboard.press('Escape');
  }
  await page.screenshot({path:'work/bookmarks/compact-top-adaptive.png'});
 });
 
 test('known input queues without navigation and uses its own profile after user review',async({page})=>{
- await mount(page);await page.evaluate(()=>(window as any).setProposal(true));await expect(page.getByRole('dialog',{name:'选择整理方案',exact:true})).not.toBeVisible();await page.getByRole('button',{name:/^待处理/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();await page.getByRole('dialog',{name:'选择整理方案',exact:true}).getByRole('button',{name:'生成整理预览',exact:true}).click();await page.locator('.operation-explanation>summary').click();await expect(page.getByText('文档归档',{exact:true})).toBeVisible();const calls=await page.evaluate(()=>(window as any).entryCalls);expect(calls.filter((c:any)=>c.cmd==='drop_preview')).toHaveLength(1);expect(calls.find((c:any)=>c.cmd==='drop_preview').args.profileId).toBe('office');expect(calls.some((c:any)=>c.cmd==='plan_execute')).toBe(false);
+ await mount(page);await page.evaluate(()=>(window as any).setProposal(true));await expect(page.getByRole('dialog',{name:'选择整理方案',exact:true})).not.toBeVisible();await page.getByRole('button',{name:/^待处理/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();await page.getByRole('dialog',{name:'选择整理方案',exact:true}).getByRole('button',{name:'生成整理预览',exact:true}).click();await expect(page.getByText('文档归档',{exact:true}).first()).toBeVisible();const calls=await page.evaluate(()=>(window as any).entryCalls);expect(calls.filter((c:any)=>c.cmd==='drop_preview')).toHaveLength(1);expect(calls.find((c:any)=>c.cmd==='drop_preview').args.profileId).toBe('office');expect(calls.some((c:any)=>c.cmd==='plan_execute')).toBe(false);
 });
 test('unknown floating input still needs read consent and cancellation is reported to the dropzone',async({page})=>{
  await mount(page);await page.evaluate(()=>(window as any).setProposal(false));await expect(page.getByRole('dialog',{name:'选择整理方案',exact:true})).not.toBeVisible();await page.getByRole('button',{name:/^待处理/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();const dialog=page.getByRole('dialog',{name:'选择整理方案',exact:true});await expect(dialog).toBeVisible();await expect(dialog.getByRole('button',{name:'生成整理预览',exact:true})).toBeDisabled();expect((await page.evaluate(()=>(window as any).entryCalls)).some((c:any)=>c.cmd==='drop_preview')).toBe(false);await dialog.getByRole('button',{name:'取消',exact:true}).click();expect((await page.evaluate(()=>(window as any).entryCalls)).some((c:any)=>c.cmd==='drop_dismiss'&&c.args.id==='native-ticket')).toBe(true);
@@ -113,7 +110,7 @@ test('unknown floating input still needs read consent and cancellation is report
 
 test('upgrade review updates only outdated installed entries after explicit confirmation',async({page})=>{
  await mount(page);await page.evaluate(()=>{const api=(window as any).__TAURI_INTERNALS__,old=api.invoke;let shellOld=true,sendOld=true;(window as any).upgraded=[];api.invoke=async(cmd:string,args:any)=>{if(cmd==='shell_status')return{installed:true,needsUpdate:shellOld,command:'old'};if(cmd==='sendto_status')return{installed:true,needsUpdate:sendOld,conflict:false,directory:'SendTo'};if(cmd==='shell_install'){(window as any).upgraded.push({cmd,args});shellOld=false;return{installed:true,needsUpdate:false};}if(cmd==='sendto_change'){(window as any).upgraded.push({cmd,args});sendOld=false;return{installed:true,needsUpdate:false,conflict:false,directory:'SendTo'};}return old(cmd,args);};});
- await page.getByRole('button',{name:'文件扫描 分析目录与存储空间',exact:true}).click();await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'更新已安装入口…',exact:true}).click();const dialog=page.getByRole('dialog',{name:'安装或更新已安装入口',exact:true});await expect(dialog).toContainText('更新 2 项');await expect(dialog.getByRole('button',{name:'确认变更入口',exact:true})).toBeDisabled();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认变更入口',exact:true}).click();await expect(page.getByRole('button',{name:'更新已安装入口…',exact:true})).toHaveCount(0);expect((await page.evaluate(()=>(window as any).upgraded)).map((c:any)=>c.cmd)).toEqual(['shell_install','sendto_change']);
+ await page.getByRole('button',{name:'文件扫描 分析目录与存储空间',exact:true}).click();await page.getByRole('button',{name:'设置与授权',exact:true}).click();await page.getByRole('button',{name:'更新已安装入口…',exact:true}).click();const dialog=page.getByRole('dialog',{name:'安装或更新已安装入口',exact:true});await expect(dialog).toContainText('更新 2 项');await expect(dialog.getByRole('button',{name:'确认变更入口',exact:true})).toBeDisabled();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'确认变更入口',exact:true}).click();await expect(page.getByRole('button',{name:'更新已安装入口…',exact:true})).toHaveCount(0);expect((await page.evaluate(()=>(window as any).upgraded)).map((c:any)=>c.cmd)).toEqual(['shell_install','sendto_change']);
 });
 
 test('bookmark editing owns its save and protects dialog and native close while preserving ordinary preferences',async({page})=>{

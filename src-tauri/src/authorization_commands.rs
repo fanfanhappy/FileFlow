@@ -207,30 +207,40 @@ pub async fn reveal_in_explorer(
         let target = resolve_safe_reveal_target(root_path, &relative_path)?;
         #[cfg(windows)]
         {
-            use std::os::windows::process::CommandExt;
-            let explorer = std::path::PathBuf::from(
-                std::env::var_os("SystemRoot").ok_or("无法定位资源管理器")?,
-            )
-            .join("explorer.exe");
-            if !explorer.is_absolute() {
-                return Err("无法定位资源管理器".into());
-            }
+            use std::os::windows::ffi::OsStrExt;
+            use windows::core::PCWSTR;
+            use windows::Win32::System::Com::{
+                CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+            };
+            use windows::Win32::UI::Shell::{
+                ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems,
+            };
             let raw = target.to_string_lossy();
             let clean = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
                 format!(r"\\{unc}")
             } else {
                 raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
             };
-            let mut cmd = std::process::Command::new(explorer);
-            if relative_path.trim().is_empty() {
-                cmd.arg(&clean);
-            } else {
-                cmd.arg(format!("/select,{clean}"));
+            let wide: Vec<u16> = std::ffi::OsStr::new(&clean)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            unsafe {
+                let hr_com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                let pidl = ILCreateFromPathW(PCWSTR(wide.as_ptr()));
+                let res = if pidl.is_null() {
+                    Err("无法解析目标路径以定位资源管理器".into())
+                } else {
+                    let select = SHOpenFolderAndSelectItems(pidl, None, 0)
+                        .map_err(|e| format!("无法打开资源管理器：{e}"));
+                    ILFree(Some(pidl));
+                    select
+                };
+                if hr_com.is_ok() {
+                    CoUninitialize();
+                }
+                res
             }
-            cmd.creation_flags(0x08000000)
-                .spawn()
-                .map_err(|e| format!("无法打开资源管理器：{e}"))?;
-            Ok(())
         }
         #[cfg(not(windows))]
         {

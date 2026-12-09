@@ -44,6 +44,17 @@ Var FileFlowGuardSession
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro FileFlowRequireClosed
 !macroend
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; Clean up optional per-user Windows integrations created by FileFlow so uninstall leaves no dead entries.
+  DeleteRegKey HKCU "Software\Classes\*\shell\FileFlow.Organize"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\FileFlow.Organize"
+  DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\FileFlow.Organize"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "FileFlow"
+  Delete "$APPDATA\Microsoft\Windows\SendTo\使用 FileFlow 整理.lnk"
+  nsExec::ExecToStack 'powershell.exe -NoProfile -WindowStyle Hidden -Command "Get-AppxPackage -Name FileFlow.ContextMenu -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue"'
+  Pop $0
+  Pop $1
+!macroend
 !macro NSIS_HOOK_PREFINISHPAGE
   !define MUI_FINISHPAGE_TITLE "安装完成，准备开始"
   !define MUI_FINISHPAGE_TEXT "FileFlow 已安装就绪。$\r$\n$\r$\n点击「完成」即可启动，升级用户的原有方案、权限和历史均已完整保留。"

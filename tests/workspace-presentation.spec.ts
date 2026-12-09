@@ -73,7 +73,7 @@ const modules=[
  ['scanner','文件扫描 分析目录与存储空间'],['rules','规则管理 自定义文件整理规则'],
  ['organizer','文件整理 检查整理前后的变化'],['monitor','文件夹监控 稳定检测与自动整理'],
  ['tasks',/^待处理/],['duplicates','重复文件 内容校验与安全隔离'],
- ['exceptions','异常中心 冲突、失败与暂停任务'],['history','历史记录 扫描记录与操作日志'],['settings','设置与授权目录']
+ ['exceptions','异常中心 冲突、失败与暂停任务'],['history','历史记录 扫描记录与操作日志'],['settings','设置与授权']
 ] as const;
 
 test('history keeps the last requested batch and shows retry failures inside its dialog',async({page})=>{
@@ -117,7 +117,7 @@ test('module filters, authorization tools, monitor records and input proposals o
   await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();
   await page.getByRole('button',{name:'查看下载资料的运行记录',exact:true}).click();
   let dialog=page.getByRole('dialog',{name:'目录运行记录',exact:true});await inspect(dialog);await dialog.getByRole('button',{name:'关闭',exact:true}).click();
-  await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
+  await page.getByRole('button',{name:'设置与授权',exact:true}).click();await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
   await page.locator('.auth-advanced-filters>summary').click();await inspect(page.locator('.settings-page'));
   await page.getByRole('button',{name:'授权日志',exact:true}).click();dialog=page.getByRole('dialog',{name:'目录授权日志',exact:true});
   await inspect(dialog);await dialog.getByRole('button',{name:'关闭',exact:true}).click();
@@ -197,7 +197,7 @@ test('configuration, record and confirmation dialogs preserve hierarchy and fixe
   await page.getByRole('button',{name:'已移除监控',exact:true}).click();
   dialog=await inspect('已移除的监控','monitor-archives');await dialog.locator('.monitor-archive-list button').click();
   dialog=await inspect('目录运行记录','monitor-records');await dialog.getByRole('button',{name:'关闭',exact:true}).click();
-  await page.getByRole('button',{name:'设置与授权目录',exact:true}).click();
+  await page.getByRole('button',{name:'设置与授权',exact:true}).click();
   await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
   await page.getByRole('button',{name:'授予写入权限…',exact:true}).click();
   dialog=await inspect('确认目录权限变更','permissions');await expect(dialog.getByRole('button',{name:'确认变更',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();

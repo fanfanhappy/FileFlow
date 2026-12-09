@@ -20,6 +20,7 @@ pub struct Launch {
     pub lock: InstanceLock,
     pub directory: PathBuf,
     pub request: Option<Request>,
+    pub background: bool,
 }
 #[derive(Serialize, Deserialize)]
 struct Response {
@@ -62,8 +63,20 @@ pub fn launch() -> Result<Option<Launch>, (i32, String)> {
             windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS,
         );
     }
+    let mut background = false;
+    let raw_args: Vec<std::ffi::OsString> = std::env::args_os()
+        .skip(1)
+        .filter(|arg| {
+            if arg.to_str() == Some("--background") {
+                background = true;
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
     let invocation = external::parse(
-        std::env::args_os().skip(1).collect(),
+        raw_args,
         &std::env::current_dir().map_err(|e| (2, e.to_string()))?,
     )
     .map_err(|e| (2, e))?;
@@ -137,6 +150,7 @@ pub fn launch() -> Result<Option<Launch>, (i32, String)> {
                 drop(lock);
                 return Ok(None);
             }
+            let bg = background && request.paths.is_empty();
             Ok(Some(Launch {
                 lock,
                 directory: dir,
@@ -145,6 +159,7 @@ pub fn launch() -> Result<Option<Launch>, (i32, String)> {
                 } else {
                     Some(request)
                 },
+                background: bg,
             }))
         }
         Err(e) if e.raw_os_error() == Some(32) => forward(&dir, &request, output.as_deref()),
@@ -270,6 +285,7 @@ fn forward(
                 } else {
                     Some(request.clone())
                 },
+                background: false,
             }));
         }
         if start.elapsed().as_secs() >= timeout {

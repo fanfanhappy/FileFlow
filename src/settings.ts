@@ -1,7 +1,7 @@
 export type SettingsValues={startupPage:string;closeBehavior:"tray"|"exit";defaultProfileId:string;includeSpecial:boolean;scanPageSize:number;previewPageSize:number;previewTtlMinutes:number;restoreSnapshot:boolean;defaultConflict:'skip'|'autoRename'|'backupReplace';monitorIntervalSeconds:number;monitorStableSeconds:number;monitorRecursive:boolean;monitorExcluded:string[]};
 export type SettingsSnapshot={schemaVersion:number;revision:number;values:SettingsValues;defaults:SettingsValues};
 export type SettingsActions={save:()=>Promise<boolean>;discard:()=>void};
-export const settingsGroups=[['general','基础与启动'],['behavior','扫描与整理'],['directories','目录与权限'],['integration','投递与系统入口'],['maintenance','备份与维护'],['about','关于']] as const;
+export const settingsGroups=[['general','基础与启动'],['behavior','扫描与整理'],['directories','目录与权限'],['integration','投递与系统入口'],['maintenance','备份与维护'],['help','帮助与恢复'],['about','关于']] as const;
 export const settingsCatalog=[
  {key:'startupPage',group:'general',title:'启动页面',aliases:'启动 首页 打开软件'},
  {key:'closeBehavior',group:'general',title:'关闭主窗口',aliases:'托盘 后台 常驻 退出 关闭窗口'},
@@ -28,6 +28,7 @@ export const settingsCatalog=[
  {key:'sendto',group:'integration',title:'Windows 发送到',aliases:'SendTo 多选 发送到 快捷方式'},
  {key:'modernMenu',group:'integration',title:'Windows 11 现代菜单',aliases:'一级菜单 现代 右键 签名 身份包'},
  {key:'integration',group:'integration',title:'资源管理器右键菜单与命令行',aliases:'右键 shell SendTo CLI 菜单'},
+ {key:'help',group:'help',title:'帮助与恢复指南',aliases:'帮助 指南 教程 撤销 恢复 常见 问题 FAQ 快速开始 暂存 备份'},
  {key:'runtimeInfo',group:'about',title:'版本与运行信息',aliases:'构建 程序 exe 数据目录 升级方式'},
  {key:'about',group:'about',title:'版本与软件信息',aliases:'关于 版本 隐私 许可 首次 使用 引导 入门 配置 向导 教程'}
 ];

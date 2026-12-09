@@ -113,8 +113,8 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
       </div>
      </article>;
     })}</div>
-    {!items.length&&<div className="monitor-empty"><Folder size={26}/><b>添加第一个监控目录</b><p>为目录绑定规则方案，先通过预览检查整理结果。</p><button disabled={busy||!roots.length||!defaults} onClick={()=>edit()}>创建第一个监控</button></div>}
-   {onlyAttention&&!items.some(m=>attentionIds.includes(m.id))&&<p className="monitor-empty">当前没有需要关注的目录，可取消筛选查看全部监控。</p>}</section>
+    {!items.length&&<div className="monitor-empty"><Folder size={26}/><b>添加第一个监控目录</b><p>{roots.length?'为目录绑定规则方案，先通过预览检查整理结果。':'请先添加一个授权目录，再为其开启文件夹监控。'}</p>{roots.length?<button disabled={busy||!defaults} onClick={()=>edit()}>创建第一个监控</button>:<button className="button-accent" disabled={busy} onClick={()=>void onPick()}>先添加授权目录</button>}</div>}
+    {items.length>0&&onlyAttention&&!items.some(m=>attentionIds.includes(m.id))&&<p className="monitor-empty">当前没有需要关注的目录，可取消筛选查看全部监控。</p>}</section>
    <details className="monitor-help"><summary><Info size={14}/>监控说明与注意事项</summary><ul><li>Windows事件监听配合定期扫描补漏，文件连续稳定后才加入处理。</li><li>方案中的旧版监听仅生成待办。相同目录启用独立监控后，建议关闭旧版监听，避免重复提示。</li><li>下载临时文件默认跳过。大小与修改时间稳定不代表下载已完成，建议使用临时扩展名，下载完成后再改为最终名称。</li></ul></details>
   </div>
  </section>

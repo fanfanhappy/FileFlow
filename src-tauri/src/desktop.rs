@@ -23,7 +23,119 @@ pub struct Status {
     pub stopped: u64,
     pub legacy: u64,
     pub pending: u64,
+    pub attention: u64,
     pub error: String,
+}
+#[cfg(windows)]
+fn run_key_wide(s: &str) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    std::ffi::OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+#[tauri::command]
+pub fn autostart_status() -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        };
+        let subkey = run_key_wide(r"Software\Microsoft\Windows\CurrentVersion\Run");
+        let name = run_key_wide("FileFlow");
+        let mut hkey: HKEY = std::ptr::null_mut();
+        let status =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+        if status != 0 {
+            return Ok(false);
+        }
+        let mut size: u32 = 0;
+        let query = unsafe {
+            RegQueryValueExW(
+                hkey,
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut size,
+            )
+        };
+        unsafe {
+            RegCloseKey(hkey);
+        }
+        Ok(query == 0 && size > 0)
+    }
+    #[cfg(not(windows))]
+    Ok(false)
+}
+#[tauri::command]
+pub fn autostart_set(enabled: bool, window: tauri::WebviewWindow) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("请在主窗口修改开机启动设置".into());
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+            KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+        };
+        let subkey = run_key_wide(r"Software\Microsoft\Windows\CurrentVersion\Run");
+        let name = run_key_wide("FileFlow");
+        let mut hkey: HKEY = std::ptr::null_mut();
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                std::ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                std::ptr::null(),
+                &mut hkey,
+                std::ptr::null_mut(),
+            )
+        };
+        if status != 0 {
+            return Err(format!("无法打开当前用户启动项注册表（错误码 {status}）"));
+        }
+        let res = if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let cmd = format!("\"{}\" --background", exe.display());
+            let data = run_key_wide(&cmd);
+            let set = unsafe {
+                RegSetValueExW(
+                    hkey,
+                    name.as_ptr(),
+                    0,
+                    REG_SZ,
+                    data.as_ptr().cast::<u8>(),
+                    (data.len() * 2) as u32,
+                )
+            };
+            if set == 0 {
+                Ok(true)
+            } else {
+                Err(format!("写入开机启动项失败（错误码 {set}）"))
+            }
+        } else {
+            let del = unsafe { RegDeleteValueW(hkey, name.as_ptr()) };
+            // ERROR_FILE_NOT_FOUND (2) means already removed.
+            if del == 0 || del == 2 {
+                Ok(false)
+            } else {
+                Err(format!("移除开机启动项失败（错误码 {del}）"))
+            }
+        };
+        unsafe {
+            RegCloseKey(hkey);
+        }
+        res
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        Err("开机自动启动仅支持 Windows".into())
+    }
 }
 pub struct Desktop {
     pub paused: AtomicBool,
@@ -174,19 +286,32 @@ pub fn start(app: &tauri::AppHandle) {
             ..Status::default()
         }),
     });
-    let build = (|| -> tauri::Result<(MenuItem<tauri::Wry>, MenuItem<tauri::Wry>)> {
+    let build = (|| -> tauri::Result<(
+        MenuItem<tauri::Wry>,
+        MenuItem<tauri::Wry>,
+        MenuItem<tauri::Wry>,
+    )> {
         let open = MenuItem::with_id(app, "show", "显示 FileFlow", true, None::<&str>)?;
+        let attention_item =
+            MenuItem::with_id(app, "attention", "暂无异常与需关注项", false, None::<&str>)?;
         let summary = MenuItem::with_id(app, "summary", "正在读取监控状态…", false, None::<&str>)?;
         let toggle = MenuItem::with_id(app, "toggle", "暂停全部监控", true, None::<&str>)?;
         let exit = MenuItem::with_id(app, "exit", "退出 FileFlow…", true, None::<&str>)?;
         let dropzone = MenuItem::with_id(app, "dropzone", "显示投递书签", true, None::<&str>)?;
-        let menu = Menu::with_items(app, &[&open, &dropzone, &summary, &toggle, &exit])?;
+        let menu = Menu::with_items(
+            app,
+            &[&open, &attention_item, &dropzone, &summary, &toggle, &exit],
+        )?;
         let mut tray = TrayIconBuilder::with_id("fileflow-background")
             .menu(&menu)
             .tooltip("FileFlow · 后台监控")
             .show_menu_on_left_click(false)
             .on_menu_event(|app, event| match event.id.as_ref() {
                 "show" => show(app),
+                "attention" => {
+                    show(app);
+                    let _ = app.emit("fileflow:open-attention", ());
+                }
                 "dropzone" => {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
@@ -233,7 +358,7 @@ pub fn start(app: &tauri::AppHandle) {
             tray = tray.icon(icon.clone());
         }
         tray.build(app)?;
-        Ok((summary, toggle))
+        Ok((summary, toggle, attention_item))
     })();
     let controls = match build {
         Ok(c) => {
@@ -263,15 +388,18 @@ pub fn start(app: &tauri::AppHandle) {
                     .filter(|p| p.enabled && p.monitor_enabled)
                     .count() as u64;
                 value.pending=c.query_row("SELECT (SELECT COUNT(*) FROM batches WHERE status='preview')+(SELECT COUNT(*) FROM queue WHERE state='pending')",[],|r|r.get(0)).or_else(|_|c.query_row("SELECT COUNT(*) FROM batches WHERE status='preview'",[],|r|r.get(0))).map_err(|e|e.to_string())?;
+                value.attention = fileflow::attention::summary(&c)
+                    .map(|a| a.total)
+                    .unwrap_or(0);
                 value.monitoring_paused = d.paused.load(Ordering::SeqCst);
                 value.quitting = d.quitting.load(Ordering::SeqCst);
                 Ok(value)
             })();
             match update {
                 Ok(value) => {
-                    if let Some((summary, toggle)) = &controls {
+                    if let Some((summary, toggle, attention_item)) = &controls {
                         let _ = summary.set_text(format!(
-                            "{} · 运行 {} / 暂停 {} / 待确认 {}",
+                            "{} · 运行 {} / 暂停 {} / 待确认 {} / 需关注 {}",
                             if value.monitoring_paused {
                                 "全部暂停"
                             } else {
@@ -279,8 +407,15 @@ pub fn start(app: &tauri::AppHandle) {
                             },
                             value.running,
                             value.paused,
-                            value.pending
+                            value.pending,
+                            value.attention
                         ));
+                        let _ = attention_item.set_text(if value.attention > 0 {
+                            format!("需关注 {} 项 · 点击查看", value.attention)
+                        } else {
+                            "暂无异常与需关注项".into()
+                        });
+                        let _ = attention_item.set_enabled(value.attention > 0);
                         let _ = toggle.set_text(if value.monitoring_paused {
                             "恢复全部监控"
                         } else {
@@ -289,14 +424,19 @@ pub fn start(app: &tauri::AppHandle) {
                     }
                     if let Some(tray) = app.tray_by_id("fileflow-background") {
                         let _ = tray.set_tooltip(Some(format!(
-                            "FileFlow · {} · {}个监控 · {}项待确认",
+                            "FileFlow · {} · {}个监控 · {}项待确认{}",
                             if value.monitoring_paused {
                                 "全部监控已暂停"
                             } else {
                                 "后台运行"
                             },
                             value.running,
-                            value.pending
+                            value.pending,
+                            if value.attention > 0 {
+                                format!(" · 需关注 {}", value.attention)
+                            } else {
+                                String::new()
+                            }
                         )));
                     }
                     if let Ok(mut status) = app.state::<Desktop>().status.lock() {

@@ -57,7 +57,7 @@ test('test source is selectable without a scan and does not change global source
  await dialog.getByRole('button',{name:'关闭编辑',exact:true}).click();await page.getByRole('button',{name:'文件扫描'}).click();await expect(page.getByRole('combobox',{name:'扫描目录',exact:true})).toHaveValue('source');
 });
 test('permission repair rebuilds original scoped preview and execution still requires a new confirmation',async({page})=>{
- await page.getByRole('button',{name:/^文件整理 /}).click();await page.getByRole('button',{name:'生成预览',exact:true}).click();await page.getByRole('button',{name:'处理目标写入权限…',exact:true}).click();
+ await page.getByRole('button',{name:/^文件整理 /}).click();await page.getByRole('button',{name:'生成预览',exact:true}).click();await page.getByRole('button',{name:'授予目标写入',exact:true}).click();
  const grant=page.getByRole('dialog',{name:'授予目录写入权限',exact:true});await grant.getByRole('checkbox').check();await grant.getByRole('button',{name:'确认授予写入'}).click();await expect(grant).toHaveCount(0);
  await expect(page.locator('.organizer-table tbody tr')).toHaveCount(1);await expect(page.locator('.organizer-table')).toContainText('仅投递.pdf');await page.getByRole('button',{name:'执行所选 1 项',exact:true}).click();
  await expect(page.getByRole('dialog',{name:'确认执行整理',exact:true}).getByRole('button',{name:'确认执行',exact:true})).toBeDisabled();
@@ -65,7 +65,7 @@ test('permission repair rebuilds original scoped preview and execution still req
 });
 test('editing a rule from a preview returns to that original task after saving',async({page})=>{
  const dialog=await editor(page);await dialog.getByLabel('规则名称',{exact:true}).fill('PDF归档');await dialog.getByRole('button',{name:'验证并保存',exact:true}).click();
- await page.getByRole('button',{name:/^文件整理 /}).click();await page.getByRole('button',{name:'生成预览',exact:true}).click();await page.getByRole('button',{name:'修改规则／目标',exact:true}).click();
+ await page.getByRole('button',{name:/^文件整理 /}).click();await page.getByRole('button',{name:'生成预览',exact:true}).click();await page.getByRole('button',{name:'改规则',exact:true}).click();
  // Legacy/unknown rule IDs deliberately filter the list instead of guessing a card.
  await page.getByRole('button',{name:'编辑规则：PDF归档',exact:true}).click();const edit=page.getByRole('dialog',{name:'编辑规则',exact:true});await edit.getByLabel('目标文件夹',{exact:true}).fill('新的归档');await edit.getByRole('button',{name:'验证并保存',exact:true}).click();
  await page.getByRole('button',{name:'返回原任务重新预览',exact:true}).click();await expect(page.locator('.organizer-table')).toContainText('仅投递.pdf');

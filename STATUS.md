@@ -1,5 +1,11 @@
 # 本次交付与验收记录
 
+## FileFlow 4.1.4 · 60fps 弹性书签、聚光灯引导、后台可靠性与 P0 清零（2026-12-09）
+
+- 完成侧边书签 `SetWindowRgn` 固定透明画布 + 60fps 弹性抽屉重构；新增 8 步三幕式聚光灯气泡指引、「帮助与恢复」中心（FAQ / 恢复指南 / 一键复制脱敏摘要 / 脱敏崩溃日志）、开机自启到托盘（`--background`）、托盘「需关注 N」直达、休眠唤醒监控自愈、Gitee/GitHub 双源可控检查更新（默认零静默联网 + 域名白名单）。
+- 清零全部上线前 P0 缺陷：放行浏览器下载文件 `:Zone.Identifier:$DATA` 流、修复监控去重 SQL、修复整理页批量授权与单目录解锁横幅、改用 Win32 `SHOpenFolderAndSelectItems`、规则导入导出安全加固、单遍流式哈希复制与消除扫描 JSON 双写、默认窗口适配 `1180×740`、补齐 `NSIS_HOOK_POSTUNINSTALL` 清理钩子、规范安装包命名为 `FileFlow-4.1.4-x64-setup.exe` 并新增 GitHub Actions CI 与 Issue 模板。
+- 主程序、原生 Shell 扩展、前端锁文件、安装注册与许可清单全部同步至 **4.1.4**，核心数据库 schema 保持 10；已全绿通过 `cargo fmt -- --check`、`cargo clippy --all-targets -- -D warnings`、全部 Rust 单元与集成测试、`npm run build`、`npm run licenses:check` 与 **109/109 项 Playwright UI 端到端测试**。
+
 ## FileFlow 4.1.3 · 质量门禁清零、书签全局统一缩放与预览／监控／安全打磨（2026-12-09）
 
 - 书签配置重构为「整体外观与位置（`80%～140%` 实时无级缩放 + 统一停靠边/起点）」+「单条投递入口身份」，修复同侧多书签拖动第 2 个弹回与滑块遮挡；整理预览默认「待处理」筛选与表格严格一致且行高压至 ~58px；监控记录切目录重置计数并增加非自动监控未过期预览去重；`reveal_in_explorer` 逐级父目录符号链接与重解析点校验；统一侧栏与设置页标题为「设置与授权」、区分 `:focus-visible` 焦点环与选中态。

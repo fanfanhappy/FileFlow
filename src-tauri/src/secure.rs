@@ -85,7 +85,12 @@ pub fn ensure_primary_stream_only(file: &File) -> Result<(), String> {
                         length / 2,
                     )
                 };
-                if String::from_utf16_lossy(name) != "::$DATA" {
+                let stream_name = String::from_utf16_lossy(name);
+                // Allow the primary data stream and Windows Mark-of-the-Web (Zone.Identifier)
+                // attached to browser-downloaded files; reject unknown ADS to prevent silent loss.
+                if !stream_name.eq_ignore_ascii_case("::$DATA")
+                    && !stream_name.eq_ignore_ascii_case(":Zone.Identifier:$DATA")
+                {
                     return Err(
                         "文件包含附加数据流，当前版本不复制或跨盘移动此文件，以免丢失数据".into(),
                     );
@@ -342,6 +347,20 @@ pub struct Transfer<'a> {
     pub expected: &'a Fingerprint,
     pub copy: bool,
 }
+fn copy_and_hash(source: &mut File, output: &mut File) -> Result<String, String> {
+    source.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = source.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        output.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
 pub fn transfer(
     request: Transfer<'_>,
     mut journal: impl FnMut(&Receipt) -> Result<(), String>,
@@ -375,7 +394,6 @@ pub fn transfer(
     if target_path.try_exists().map_err(|e| e.to_string())? {
         return Err("目标已存在，禁止覆盖".into());
     }
-    let hash = hash_file(&mut source_file.file)?;
     let mut receipt = Receipt {
         source: source.into(),
         target: target.into(),
@@ -383,12 +401,13 @@ pub fn transfer(
         target_root: target_root.path.to_string_lossy().into(),
         source_root_identity: source_root.fingerprint.id.clone(),
         target_root_identity: target_root.fingerprint.id.clone(),
-        hash,
+        hash: String::new(),
         target_fingerprint: source_file.fingerprint.clone(),
         stage: "renaming".into(),
         temporary: None,
     };
     if !copy && same_volume {
+        receipt.hash = hash_file(&mut source_file.file)?;
         journal(&receipt)?;
         rename_handle(&source_file.file, &target_path)?;
         receipt.stage = "done".into();
@@ -419,7 +438,8 @@ pub fn transfer(
         .open(&temporary)
         .map_err(|e| e.to_string())?;
     let preparation = (|| {
-        std::io::copy(&mut source_file.file, &mut output).map_err(|e| e.to_string())?;
+        // Single-pass streaming copy + SHA-256 hash avoids reading large files twice.
+        receipt.hash = copy_and_hash(&mut source_file.file, &mut output)?;
         output.flush().map_err(|e| e.to_string())?;
         output.sync_all().map_err(|e| e.to_string())?;
         if hash_file(&mut output)? != receipt.hash {
@@ -671,5 +691,25 @@ mod tests {
             b"preserve ADS"
         );
         assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 0);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn zone_identifier_ads_is_allowed_while_custom_ads_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let downloaded = dir.path().join("download.pdf");
+        fs::write(&downloaded, b"pdf-bytes").unwrap();
+        fs::write(
+            dir.path().join("download.pdf:Zone.Identifier"),
+            b"[ZoneTransfer]\r\nZoneId=3\r\n",
+        )
+        .unwrap();
+        let f_ok = File::open(&downloaded).unwrap();
+        assert!(ensure_primary_stream_only(&f_ok).is_ok());
+
+        let custom = dir.path().join("secret.txt");
+        fs::write(&custom, b"main").unwrap();
+        fs::write(dir.path().join("secret.txt:custom"), b"hidden").unwrap();
+        let f_err = File::open(&custom).unwrap();
+        assert!(ensure_primary_stream_only(&f_err).is_err());
     }
 }

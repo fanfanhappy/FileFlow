@@ -31,25 +31,26 @@ export function DropzoneSurface(){
  const timer=useRef<ReturnType<typeof setTimeout>|null>(null),collapseTimer=useRef<ReturnType<typeof setTimeout>|null>(null),alive=useRef(true),wanted=useRef(false),queue=useRef(Promise.resolve()),drag=useRef(false),justDraggedUntil=useRef(0),hold=useRef(0),inside=useRef(false),edgeRef=useRef<'left'|'right'|'top'>('right');
  const dragStart=useRef<{x:number;y:number;moved:boolean}|null>(null);
  function clearTimer(){if(timer.current)clearTimeout(timer.current);timer.current=null;if(collapseTimer.current)clearTimeout(collapseTimer.current);collapseTimer.current=null;}
- function applyStatus(s:DropzoneStatus){setStatus(s);const bookmark=bookmarkItems(s).find(b=>b.id===(s.bookmarkId||'1'));if(bookmark){edgeRef.current=bookmark.edge;if(bookmark.expanded)setCollapsing(false);setExpanded(bookmark.expanded);wanted.current=bookmark.expanded;}}
+ function applyStatus(s:DropzoneStatus){setStatus(s);const bookmark=bookmarkItems(s).find(b=>b.id===(s.bookmarkId||'1'));if(bookmark){edgeRef.current=bookmark.edge;if(bookmark.expanded){setCollapsing(false);setExpanded(true);wanted.current=true;}else if(Date.now()>=hold.current&&!drag.current){setExpanded(false);wanted.current=false;}}}
  function expand(value:boolean){
   clearTimer();
   if(value)setCollapsing(false);
   if(fixedCanvas){
-   setExpanded(value);
-   if(wanted.current===value)return;
+   if(wanted.current===value){setExpanded(value);return;}
    wanted.current=value;
    const requested=value;
+   if(!value)setExpanded(false);
    queue.current=queue.current.catch(()=>{}).then(async()=>{
     if(!alive.current)return;
     await invoke<DropzoneStatus|undefined>('dropzone_expand',{expanded:requested});
    }).catch(e=>{if(alive.current)setError(readable(e));});
+   if(value)requestAnimationFrame(()=>{if(alive.current&&wanted.current)setExpanded(true);});
    return;
   }
   if(wanted.current===value)return;wanted.current=value;const requested=value;
   queue.current=queue.current.catch(()=>{}).then(async()=>{if(!alive.current)return;const next=await invoke<DropzoneStatus|undefined>('dropzone_expand',{expanded:requested});if(alive.current){if(next)applyStatus(next);else{if(!requested)setCollapsing(false);setExpanded(requested);}}}).catch(e=>{if(alive.current){setCollapsing(false);setError(readable(e));void invoke<DropzoneStatus>('dropzone_status').then(s=>{if(alive.current)applyStatus(s);}).catch(()=>{});}});
  }
- function laterCollapse(delay=fixedCanvas?340:480){
+ function laterCollapse(delay=fixedCanvas?320:480){
   clearTimer();
   timer.current=setTimeout(()=>{
    if(Date.now()<hold.current){laterCollapse(hold.current-Date.now());return;}
@@ -57,7 +58,7 @@ export function DropzoneSurface(){
     setMenu(false);setMenuMode('main');
     if(fixedCanvas){
      setExpanded(false);
-     collapseTimer.current=setTimeout(()=>{if(!inside.current&&!drag.current)expand(false);},260);
+     collapseTimer.current=setTimeout(()=>{if(!inside.current&&!drag.current)expand(false);},250);
     }else if(wanted.current){
      setCollapsing(true);
      collapseTimer.current=setTimeout(()=>{if(!inside.current&&!drag.current)expand(false);else setCollapsing(false);},140);
@@ -65,7 +66,7 @@ export function DropzoneSurface(){
    }
   },delay);
  }
- function enter(){inside.current=true;clearTimer();setCollapsing(false);if(!expanded)timer.current=setTimeout(()=>expand(true),fixedCanvas?45:110);}
+ function enter(){inside.current=true;clearTimer();setCollapsing(false);if(!expanded)timer.current=setTimeout(()=>expand(true),fixedCanvas?35:110);}
  function leave(){inside.current=false;laterCollapse();}
  useEffect(()=>{let live=true;alive.current=true;document.documentElement.dataset.surface='dropzone';if(fixedCanvas)document.documentElement.dataset.canvas='fixed';const stops:(()=>void)[]=[];
   if(!fixedCanvas){
@@ -92,6 +93,7 @@ export function DropzoneSurface(){
    const dist=Math.hypot(ev.screenX-st.x,ev.screenY-st.y);
    if(dist>3){
     st.moved=true;
+    dragStart.current=null;
     justDraggedUntil.current=Date.now()+600;
     clearTimer();
     window.removeEventListener('pointermove',onMove);

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 隐私与安全漏洞报告
+    url: https://github.com/fanfanhappy/FileFlow/blob/master/SECURITY.md
+    about: 如发现安全漏洞或权限边界问题，请先查看安全响应说明
+  - name: 使用说明与安装指南
+    url: https://github.com/fanfanhappy/FileFlow/blob/master/README.md
+    about: 常见安装、升级与规则模板说明

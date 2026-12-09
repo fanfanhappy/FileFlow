@@ -451,7 +451,7 @@ pub async fn rules_export(profile_id: String, app: tauri::AppHandle) -> Result<b
         else {
             return Ok(false);
         };
-        std::fs::write(path, bytes).map_err(|e| e.to_string())?;
+        fileflow::maintenance::write_new(&path, &bytes)?;
         Ok(true)
     })
     .await
@@ -460,19 +460,16 @@ pub async fn rules_export(profile_id: String, app: tauri::AppHandle) -> Result<b
 #[tauri::command]
 pub async fn rules_import(app: tauri::AppHandle) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        use std::io::Read;
         let Some(path) = rfd::FileDialog::new()
             .add_filter("规则方案", &["json"])
             .pick_file()
         else {
             return Ok(None);
         };
-        let mut bytes = vec![];
-        std::fs::File::open(path)
-            .map_err(|e| e.to_string())?
-            .take(2 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
+        let bytes = fileflow::maintenance::read_selected(&path)?;
+        if bytes.len() > 2 * 1024 * 1024 {
+            return Err("规则方案文件不能超过 2MB".into());
+        }
         let id = fileflow::rule_package::import(&mut open_db(&app)?, &bytes)?;
         configuration_changed(&app);
         Ok(Some(id))

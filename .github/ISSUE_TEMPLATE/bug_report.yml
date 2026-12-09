@@ -1,0 +1,39 @@
+name: 问题反馈 (Bug Report)
+description: 反馈闪退、报错、预览异常或界面问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！建议先在软件内「设置与授权 → 帮助与恢复」点击 **一键复制环境摘要**，直接粘贴到下方（已自动脱敏，不含用户名和本地文件路径）。
+  - type: textarea
+    id: summary
+    attributes:
+      label: 脱敏环境摘要
+      description: 可在软件内「帮助与恢复 → 一键复制环境摘要」获取
+      placeholder: |
+        ### FileFlow 脱敏环境摘要
+        - 版本：v4.1.x
+        - 系统：windows / x86_64
+        - 本地崩溃记录：...
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      description: 请尽量写清：你在哪个页面、点击了什么按钮、预期结果与实际表现是什么
+      placeholder: |
+        1. 打开「文件整理」
+        2. 点击「生成预览」
+        3. 实际出现了……
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 补充截图或脱敏诊断（可选）
+      description: 可直接拖拽截图，或附上通过「导出脱敏诊断报告」生成的 JSON 文件（请勿上传包含个人敏感文件名的截图）。
+    validations:
+      required: false
