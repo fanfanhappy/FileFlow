@@ -44,15 +44,24 @@ impl Rect {
     }
 }
 fn dimensions(b: &Bookmark, expanded: bool, compact: bool) -> (f64, f64) {
-    let compact = compact || b.size == "compact";
+    let is_compact = compact || b.size == "compact";
+    let is_large = !compact && b.size == "large";
     if expanded {
-        if compact {
-            (184., 104.)
+        if is_compact {
+            (206., 108.)
+        } else if is_large {
+            (272., 146.)
         } else {
-            (196., 112.)
+            (236., 126.)
         }
     } else {
-        let (thin, long) = if compact { (30., 72.) } else { (34., 84.) };
+        let (thin, long) = if is_compact {
+            (30., 72.)
+        } else if is_large {
+            (40., 100.)
+        } else {
+            (34., 84.)
+        };
         if b.edge == "top" {
             (long, thin)
         } else {

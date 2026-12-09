@@ -99,25 +99,19 @@ pub struct Status {
     bookmark_id: String,
     bookmarks: Vec<BookmarkStatus>,
 }
-#[derive(Clone, Copy, Debug)]
-struct HitRect {
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-}
-impl HitRect {
-    fn contains_with_margin(self, px: i32, py: i32, margin: i32) -> bool {
-        px >= self.x - margin
-            && px <= self.x + self.width + margin
-            && py >= self.y - margin
-            && py <= self.y + self.height + margin
-    }
+#[derive(Clone, Debug)]
+struct DragContext {
+    screen: Screen,
+    edge: String,
 }
 pub struct Dropzone {
     changes: Mutex<()>,
     layout: Mutex<HashMap<String, Placement>>,
-    handles: Mutex<HashMap<String, HitRect>>,
+    drag_ctx: Mutex<HashMap<String, DragContext>>,
+    cached_screens: Mutex<Vec<Screen>>,
+    cached_prefs: Mutex<Option<Preferences>>,
+    preview: Mutex<Option<Vec<Bookmark>>>,
+    dragging: AtomicBool,
     reflow_requested: AtomicBool,
     fullscreen_hidden: AtomicBool,
     result_save: Mutex<()>,
@@ -185,7 +179,7 @@ fn validate(items: &[Bookmark]) -> Result<(), String> {
             || !seen.insert(&b.id)
             || !matches!(b.edge.as_str(), "left" | "right" | "top")
             || !matches!(b.color.as_str(), "blue" | "mint" | "amber" | "violet")
-            || !matches!(b.size.as_str(), "standard" | "compact")
+            || !matches!(b.size.as_str(), "standard" | "compact" | "large")
             || !(8..=92).contains(&b.position)
         {
             return Err("书签编号、尺寸、停靠边、颜色或位置无效".into());
@@ -233,7 +227,7 @@ fn preferences(c: &rusqlite::Connection) -> Result<Preferences, String> {
         if sizes.len() > 4
             || sizes.iter().any(|(id, size)| {
                 !matches!(id.as_str(), "1" | "2" | "3" | "4")
-                    || !matches!(size.as_str(), "standard" | "compact")
+                    || !matches!(size.as_str(), "standard" | "compact" | "large")
             })
         {
             return Err("书签尺寸设置无效".into());
@@ -374,112 +368,96 @@ fn apply_window_bounds(w: &tauri::WebviewWindow, r: &Placement) -> Result<(), St
         .map_err(|e| e.to_string())?;
     Ok(())
 }
-fn canvas_bounds_for(b: &Bookmark, handle: &Placement, screen: &Screen) -> (Placement, HitRect) {
-    let scale = screen.scale.max(1.0);
-    // Fixed outer transparent canvas roomy enough for the 240x128 floating card + 14px soft drop shadow.
-    let (cw_log, ch_log) = if b.edge == "top" {
-        (276.0, 162.0)
-    } else {
-        (272.0, 158.0)
-    };
-    let cw = (cw_log * scale).round().min(f64::from(screen.width)) as u32;
-    let ch = (ch_log * scale).round().min(f64::from(screen.height)) as u32;
-    let (cx, cy) = match b.edge.as_str() {
-        "left" => {
-            let cy = (handle.y + handle.height as i32 / 2 - ch as i32 / 2)
-                .clamp(screen.y, screen.y + screen.height as i32 - ch as i32);
-            (screen.x, cy)
-        }
-        "top" => {
-            let cx = (handle.x + handle.width as i32 / 2 - cw as i32 / 2)
-                .clamp(screen.x, screen.x + screen.width as i32 - cw as i32);
-            (cx, screen.y)
-        }
-        _ => {
-            let cy = (handle.y + handle.height as i32 / 2 - ch as i32 / 2)
-                .clamp(screen.y, screen.y + screen.height as i32 - ch as i32);
-            (screen.x + screen.width as i32 - cw as i32, cy)
-        }
-    };
-    // Exact physical hit-rect for the collapsed edge pill centered inside the canvas.
-    let (hw, hh) = if b.edge == "top" {
-        ((96.0 * scale).round() as i32, (36.0 * scale).round() as i32)
-    } else {
-        ((38.0 * scale).round() as i32, (92.0 * scale).round() as i32)
-    };
-    let hit = match b.edge.as_str() {
-        "left" => HitRect {
-            x: cx,
-            y: cy + (ch as i32 - hh) / 2,
-            width: hw,
-            height: hh,
-        },
-        "top" => HitRect {
-            x: cx + (cw as i32 - hw) / 2,
-            y: cy,
-            width: hw,
-            height: hh,
-        },
-        _ => HitRect {
-            x: cx + cw as i32 - hw,
-            y: cy + (ch as i32 - hh) / 2,
-            width: hw,
-            height: hh,
-        },
-    };
-    (
-        Placement {
-            x: cx,
-            y: cy,
-            width: cw,
-            height: ch,
-            compact: handle.compact,
-            note: handle.note.clone(),
-            monitor: handle.monitor.clone(),
-        },
-        hit,
-    )
+fn apply_window_pos_only(w: &tauri::WebviewWindow, x: i32, y: i32) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+        };
+        let _ = unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+        return;
+    }
+    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
 }
-fn reflow(
+fn reflow_with_screens(
     app: &tauri::AppHandle,
     p: &Preferences,
-    _expansion: &HashMap<String, bool>,
+    expansion: &HashMap<String, bool>,
+    screen_list: &[Screen],
 ) -> Result<(), String> {
     let active = if p.visible {
         p.bookmarks.clone()
     } else {
         vec![]
     };
-    let screen_list = if active.iter().any(|b| b.visible) {
-        screens(app)?
-    } else {
-        vec![]
-    };
-    let layout = if !screen_list.is_empty() {
-        bookmark_layout::plan(&active, &screen_list, &HashMap::new())?
+    let layout = if !screen_list.is_empty() && active.iter().any(|b| b.visible) {
+        bookmark_layout::plan(&active, screen_list, expansion)?
     } else {
         HashMap::new()
     };
-    let mut new_handles = HashMap::new();
+    let mut new_drag_ctx = HashMap::new();
     for (id, r) in &layout {
         if let Some(b) = active.iter().find(|b| &b.id == id) {
             if let Some(screen) = screen_list.iter().find(|s| s.id == r.monitor) {
-                let (canvas, hit) = canvas_bounds_for(b, r, screen);
-                new_handles.insert(id.clone(), hit);
+                new_drag_ctx.insert(
+                    id.clone(),
+                    DragContext {
+                        screen: screen.clone(),
+                        edge: b.edge.clone(),
+                    },
+                );
                 if let Some(w) = app.get_webview_window(&label(id)) {
-                    apply_window_bounds(&w, &canvas)?;
+                    apply_window_bounds(&w, r)?;
                 }
             }
         }
     }
     let d = app.state::<Dropzone>();
     *d.layout.lock().map_err(|e| e.to_string())? = layout;
-    *d.handles.lock().map_err(|e| e.to_string())? = new_handles;
+    *d.drag_ctx.lock().map_err(|e| e.to_string())? = new_drag_ctx;
+    Ok(())
+}
+fn reflow(
+    app: &tauri::AppHandle,
+    p: &Preferences,
+    expansion: &HashMap<String, bool>,
+) -> Result<(), String> {
+    let screen_list = if p.visible && p.bookmarks.iter().any(|b| b.visible) {
+        screens(app)?
+    } else {
+        vec![]
+    };
+    reflow_with_screens(app, p, expansion, &screen_list)?;
+    let d = app.state::<Dropzone>();
+    if !screen_list.is_empty() {
+        *d.cached_screens.lock().map_err(|e| e.to_string())? = screen_list;
+    }
+    *d.cached_prefs.lock().map_err(|e| e.to_string())? = Some(p.clone());
     Ok(())
 }
 fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
     let d = app.state::<Dropzone>();
     let expansion = d.expanded.lock().map_err(|e| e.to_string())?.clone();
+    let initial_screens = if p.visible && p.bookmarks.iter().any(|b| b.visible) {
+        screens(app).unwrap_or_default()
+    } else {
+        vec![]
+    };
+    let initial_layout = if !initial_screens.is_empty() {
+        bookmark_layout::plan(&p.bookmarks, &initial_screens, &expansion).unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
     // Compute and apply the entire layout only after creating all required windows.
     for id in ["1", "2", "3", "4"] {
         let item = p.bookmarks.iter().find(|b| b.id == id);
@@ -493,16 +471,15 @@ fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
             continue;
         }
         if show && app.get_webview_window(&label(id)).is_none() {
-            tauri::WebviewWindowBuilder::new(
+            let mut builder = tauri::WebviewWindowBuilder::new(
                 app,
                 label(id),
                 tauri::WebviewUrl::App("index.html".into()),
             )
             .title(format!("FileFlow · 投递书签 {id}"))
             .initialization_script(
-                "Object.defineProperty(window,'__FILEFLOW_SURFACE__',{value:'dropzone'});Object.defineProperty(window,'__FILEFLOW_DROPZONE_CANVAS__',{value:'fixed'});",
+                "Object.defineProperty(window,'__FILEFLOW_SURFACE__',{value:'dropzone'});",
             )
-            .inner_size(272., 158.)
             .resizable(false)
             .decorations(false)
             .focused(false)
@@ -510,19 +487,67 @@ fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
             .skip_taskbar(true)
             .shadow(false)
             .transparent(true)
-            .visible(false)
-            .build()
-            .map_err(|e| format!("无法打开投递书签：{e}"))?;
+            .visible(true);
+            if let Some(r) = initial_layout.get(id) {
+                let scale = initial_screens
+                    .iter()
+                    .find(|s| s.id == r.monitor)
+                    .map(|s| s.scale.max(1.0))
+                    .unwrap_or(1.0);
+                builder = builder
+                    .position(f64::from(r.x) / scale, f64::from(r.y) / scale)
+                    .inner_size(f64::from(r.width) / scale, f64::from(r.height) / scale);
+            } else {
+                builder = builder.inner_size(34., 84.);
+            }
+            builder
+                .build()
+                .map_err(|e| format!("无法打开投递书签：{e}"))?;
             let handle = app.clone();
+            let bm_id = id.to_string();
             app.get_webview_window(&label(id))
                 .unwrap()
-                .on_window_event(move |event| {
-                    if matches!(event, tauri::WindowEvent::ScaleFactorChanged { .. }) {
+                .on_window_event(move |event| match event {
+                    tauri::WindowEvent::ScaleFactorChanged { .. } => {
                         handle
                             .state::<Dropzone>()
                             .reflow_requested
                             .store(true, Ordering::SeqCst);
                     }
+                    tauri::WindowEvent::DragDrop(ev) => match ev {
+                        tauri::DragDropEvent::Enter { .. } | tauri::DragDropEvent::Over { .. } => {
+                            let h = handle.clone();
+                            let bid = bm_id.clone();
+                            let already = h
+                                .state::<Dropzone>()
+                                .expanded
+                                .lock()
+                                .ok()
+                                .and_then(|g| g.get(&bid).copied())
+                                .unwrap_or(false);
+                            if !already {
+                                tauri::async_runtime::spawn(async move {
+                                    if let Some(w) = h.get_webview_window(&label(&bid)) {
+                                        let _ = dropzone_expand(true, w, h).await;
+                                    }
+                                });
+                            }
+                        }
+                        tauri::DragDropEvent::Drop { paths, .. } => {
+                            if !paths.is_empty() {
+                                let h = handle.clone();
+                                let bid = bm_id.clone();
+                                let dropped = paths.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    if let Some(w) = h.get_webview_window(&label(&bid)) {
+                                        let _ = dropzone_submit(dropped, w, h).await;
+                                    }
+                                });
+                            }
+                        }
+                        _ => {}
+                    },
+                    _ => {}
                 });
         }
         if let Some(w) = app.get_webview_window(&label(id)) {
@@ -617,11 +642,24 @@ fn cursor_position() -> Option<(i32, i32)> {
 fn cursor_position() -> Option<(i32, i32)> {
     None
 }
+#[cfg(windows)]
+fn left_mouse_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0 }
+}
+#[cfg(not(windows))]
+fn left_mouse_down() -> bool {
+    false
+}
 pub fn start(app: &tauri::AppHandle) {
     app.manage(Dropzone {
         changes: Mutex::new(()),
         layout: Mutex::new(HashMap::new()),
-        handles: Mutex::new(HashMap::new()),
+        drag_ctx: Mutex::new(HashMap::new()),
+        cached_screens: Mutex::new(vec![]),
+        cached_prefs: Mutex::new(None),
+        preview: Mutex::new(None),
+        dragging: AtomicBool::new(false),
         reflow_requested: AtomicBool::new(false),
         fullscreen_hidden: AtomicBool::new(false),
         result_save: Mutex::new(()),
@@ -631,47 +669,6 @@ pub fn start(app: &tauri::AppHandle) {
                 .unwrap_or_default(),
         ),
         expanded: Mutex::new(HashMap::new()),
-    });
-    // Lightweight Win32 cursor hit-test thread: keeps transparent canvas 100% click-through
-    // when collapsed, and enables mouse + OLE drag-drop the instant cursor reaches the edge pill.
-    let hit_app = app.clone();
-    std::thread::spawn(move || {
-        let mut last_ignore: HashMap<String, bool> = HashMap::new();
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(35));
-            if check_running(&hit_app).is_err() {
-                break;
-            }
-            let d = hit_app.state::<Dropzone>();
-            if d.fullscreen_hidden.load(Ordering::SeqCst) {
-                continue;
-            }
-            let handles = match d.handles.lock() {
-                Ok(g) if !g.is_empty() => g.clone(),
-                _ => {
-                    std::thread::sleep(std::time::Duration::from_millis(200));
-                    continue;
-                }
-            };
-            let Some((px, py)) = cursor_position() else {
-                continue;
-            };
-            let expanded = d.expanded.lock().map(|g| g.clone()).unwrap_or_default();
-            for (id, rect) in handles {
-                let Some(w) = hit_app.get_webview_window(&label(&id)) else {
-                    continue;
-                };
-                if !w.is_visible().unwrap_or(false) {
-                    continue;
-                }
-                let is_open = expanded.get(&id) == Some(&true);
-                let should_ignore = !is_open && !rect.contains_with_margin(px, py, 8);
-                if last_ignore.get(&id).copied() != Some(should_ignore) {
-                    let _ = w.set_ignore_cursor_events(should_ignore);
-                    last_ignore.insert(id, should_ignore);
-                }
-            }
-        }
     });
     let watcher = app.clone();
     std::thread::spawn(move || {
@@ -772,8 +769,19 @@ pub async fn set_visibility(app: tauri::AppHandle, visible: bool) -> Result<(), 
     Ok(())
 }
 fn status(app: &tauri::AppHandle, id: &str) -> Result<Status, String> {
+    status_for(app, id, false)
+}
+fn status_for(app: &tauri::AppHandle, id: &str, use_preview: bool) -> Result<Status, String> {
     let c = commands::open_db(app)?;
-    let p = preferences(&c)?;
+    let mut p = preferences(&c)?;
+    let d = app.state::<Dropzone>();
+    if use_preview {
+        if let Ok(guard) = d.preview.lock() {
+            if let Some(items) = guard.as_ref() {
+                p.bookmarks = items.clone();
+            }
+        }
+    }
     let profiles = organizer::profiles(&c)?
         .into_iter()
         .map(|p| ProfileChoice {
@@ -782,7 +790,6 @@ fn status(app: &tauri::AppHandle, id: &str) -> Result<Status, String> {
             enabled: p.enabled,
         })
         .collect();
-    let d = app.state::<Dropzone>();
     let last = d.last.lock().map_err(|e| e.to_string())?.clone();
     let expanded = d.expanded.lock().map_err(|e| e.to_string())?.clone();
     let layout = d.layout.lock().map_err(|e| e.to_string())?.clone();
@@ -866,12 +873,13 @@ pub fn dropzone_status(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
 ) -> Result<Status, String> {
-    let id = if is_bookmark(window.label()) {
+    let is_bm = is_bookmark(window.label());
+    let id = if is_bm {
         id_for(window.label())?
     } else {
         "1".into()
     };
-    status(&app, &id)
+    status_for(&app, &id, is_bm)
 }
 #[tauri::command]
 pub async fn dropzone_configure(
@@ -936,6 +944,9 @@ pub async fn dropzone_configure(
                 }
             }
         }
+        if let Ok(mut pv) = d.preview.lock() {
+            *pv = None;
+        }
         apply(&a, &c, &mut p)
     })
     .await
@@ -953,7 +964,10 @@ pub async fn dropzone_expand(
     let id = id_for(window.label())?;
     check_running(&app)?;
     let d = app.state::<Dropzone>();
-    let previously_expanded: Vec<String> = {
+    if d.dragging.load(Ordering::SeqCst) {
+        return status_for(&app, &id, true);
+    }
+    let (exp_map, previously_expanded) = {
         let mut exp = d.expanded.lock().map_err(|e| e.to_string())?;
         let prev: Vec<String> = exp
             .iter()
@@ -964,15 +978,220 @@ pub async fn dropzone_expand(
             exp.clear();
         }
         exp.insert(id.clone(), expanded);
-        prev
+        (exp.clone(), prev)
     };
+    let screen_list = {
+        let cached = d.cached_screens.lock().map_err(|e| e.to_string())?.clone();
+        if cached.is_empty() {
+            screens(&app)?
+        } else {
+            cached
+        }
+    };
+    let mut prefs = {
+        let cached = d.cached_prefs.lock().map_err(|e| e.to_string())?.clone();
+        match cached {
+            Some(p) => p,
+            None => {
+                let c = commands::open_db(&app)?;
+                preferences(&c)?
+            }
+        }
+    };
+    if let Ok(pv) = d.preview.lock() {
+        if let Some(items) = pv.as_ref() {
+            prefs.bookmarks = items.clone();
+        }
+    }
+    if let Err(err) = reflow_with_screens(&app, &prefs, &exp_map, &screen_list) {
+        if expanded {
+            let mut exp = d.expanded.lock().map_err(|e| e.to_string())?;
+            exp.insert(id.clone(), false);
+            let _ = reflow_with_screens(&app, &prefs, &exp, &screen_list);
+        }
+        return Err(err);
+    }
     if expanded {
-        let _ = window.set_ignore_cursor_events(false);
         for other_id in previously_expanded {
             let _ = app.emit_to(&label(&other_id), "fileflow:dropzone-changed", ());
         }
     }
-    status(&app, &id)
+    status_for(&app, &id, true)
+}
+#[tauri::command]
+pub fn dropzone_start_drag(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let id = id_for(window.label())?;
+    check_running(&app)?;
+    let d = app.state::<Dropzone>();
+    if d.dragging
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(());
+    }
+    let ctx = d
+        .drag_ctx
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(&id)
+        .cloned();
+    let Some(ctx) = ctx else {
+        d.dragging.store(false, Ordering::SeqCst);
+        return Ok(());
+    };
+    let Some((start_px, start_py)) = cursor_position() else {
+        d.dragging.store(false, Ordering::SeqCst);
+        return Ok(());
+    };
+    let Ok(win_pos) = window.outer_position() else {
+        d.dragging.store(false, Ordering::SeqCst);
+        return Ok(());
+    };
+    let Ok(win_size) = window.outer_size() else {
+        d.dragging.store(false, Ordering::SeqCst);
+        return Ok(());
+    };
+    let grab_x = start_px - win_pos.x;
+    let grab_y = start_py - win_pos.y;
+    let cw = win_size.width as i32;
+    let ch = win_size.height as i32;
+    let screen = ctx.screen;
+    let edge = ctx.edge;
+    let app_handle = app.clone();
+    let drag_win = window.clone();
+    std::thread::spawn(move || {
+        let mut last_x = win_pos.x;
+        let mut last_y = win_pos.y;
+        while left_mouse_down()
+            && app_handle.state::<Dropzone>().dragging.load(Ordering::SeqCst)
+            && check_running(&app_handle).is_ok()
+        {
+            if let Some((px, py)) = cursor_position() {
+                let (nx, ny) = if edge == "top" {
+                    let nx = (px - grab_x).clamp(screen.x, screen.x + screen.width as i32 - cw);
+                    (nx, screen.y)
+                } else {
+                    let ny = (py - grab_y).clamp(screen.y, screen.y + screen.height as i32 - ch);
+                    let nx = if edge == "left" {
+                        screen.x
+                    } else {
+                        screen.x + screen.width as i32 - cw
+                    };
+                    (nx, ny)
+                };
+                if nx != last_x || ny != last_y {
+                    apply_window_pos_only(&drag_win, nx, ny);
+                    last_x = nx;
+                    last_y = ny;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        let ratio = if edge == "top" {
+            f64::from(last_x + cw / 2 - screen.x) / f64::from(screen.width.max(1))
+        } else {
+            f64::from(last_y + ch / 2 - screen.y) / f64::from(screen.height.max(1))
+        };
+        let clamped = (ratio * 100.0).round().clamp(8.0, 92.0) as u8;
+        app_handle
+            .state::<Dropzone>()
+            .dragging
+            .store(false, Ordering::SeqCst);
+        let save_res = (|| -> Result<(), String> {
+            let d = app_handle.state::<Dropzone>();
+            let _guard = d.changes.lock().map_err(|e| e.to_string())?;
+            check_running(&app_handle)?;
+            let c = commands::open_db(&app_handle)?;
+            let mut p = preferences(&c)?;
+            let Some(b) = p.bookmarks.iter_mut().find(|b| b.id == id) else {
+                return Ok(());
+            };
+            b.position = clamped;
+            validate(&p.bookmarks)?;
+            if let Ok(mut pv) = d.preview.lock() {
+                *pv = None;
+            }
+            let exp = d.expanded.lock().map_err(|e| e.to_string())?.clone();
+            store(&c, &mut p)?;
+            reflow(&app_handle, &p, &exp)
+        })();
+        if save_res.is_ok() {
+            let _ = app_handle.emit("fileflow:dropzone-changed", ());
+        }
+    });
+    Ok(())
+}
+#[tauri::command]
+pub fn dropzone_preview(
+    bookmarks: Option<Vec<Bookmark>>,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("请在主窗口预览投递书签".into());
+    }
+    check_running(&app)?;
+    let d = app.state::<Dropzone>();
+    let Some(items) = bookmarks else {
+        *d.preview.lock().map_err(|e| e.to_string())? = None;
+        let _ = restore(&app);
+        for l in ["dropzone", "dropzone-2", "dropzone-3", "dropzone-4"] {
+            let _ = app.emit_to(l, "fileflow:dropzone-changed", ());
+        }
+        return Ok(());
+    };
+    validate(&items)?;
+    let prev_items = d.preview.lock().map_err(|e| e.to_string())?.clone();
+    let visual_changed = match &prev_items {
+        None => true,
+        Some(old) => {
+            old.len() != items.len()
+                || old.iter().zip(items.iter()).any(|(a, b)| {
+                    a.id != b.id
+                        || a.size != b.size
+                        || a.color != b.color
+                        || a.edge != b.edge
+                        || a.short_name != b.short_name
+                        || a.profile_id != b.profile_id
+                        || a.visible != b.visible
+                        || a.monitor != b.monitor
+                })
+        }
+    };
+    *d.preview.lock().map_err(|e| e.to_string())? = Some(items.clone());
+    let mut prefs = {
+        let cached = d.cached_prefs.lock().map_err(|e| e.to_string())?.clone();
+        match cached {
+            Some(p) => p,
+            None => {
+                let c = commands::open_db(&app)?;
+                preferences(&c)?
+            }
+        }
+    };
+    if !prefs.visible {
+        return Ok(());
+    }
+    prefs.bookmarks = items;
+    let screen_list = {
+        let cached = d.cached_screens.lock().map_err(|e| e.to_string())?.clone();
+        if cached.is_empty() {
+            screens(&app)?
+        } else {
+            cached
+        }
+    };
+    let exp = d.expanded.lock().map_err(|e| e.to_string())?.clone();
+    let _ = reflow_with_screens(&app, &prefs, &exp, &screen_list);
+    if visual_changed {
+        for l in ["dropzone", "dropzone-2", "dropzone-3", "dropzone-4"] {
+            let _ = app.emit_to(l, "fileflow:dropzone-changed", ());
+        }
+    }
+    Ok(())
 }
 #[tauri::command]
 pub async fn dropzone_move(
@@ -984,6 +1203,9 @@ pub async fn dropzone_move(
     let clamped = position.clamp(8, 92);
     let selected = id.clone();
     let a = app.clone();
+    app.state::<Dropzone>()
+        .dragging
+        .store(false, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         let d = a.state::<Dropzone>();
         let _guard = d.changes.lock().map_err(|e| e.to_string())?;
@@ -996,10 +1218,14 @@ pub async fn dropzone_move(
             .find(|b| b.id == selected)
             .ok_or("书签已移除")?;
         if b.position == clamped {
+            let _ = reflow(&a, &p, &HashMap::new());
             return Ok(());
         }
         b.position = clamped;
         validate(&p.bookmarks)?;
+        if let Ok(mut pv) = d.preview.lock() {
+            *pv = None;
+        }
         apply(&a, &c, &mut p)
     })
     .await

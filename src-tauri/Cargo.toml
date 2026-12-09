@@ -1,6 +1,6 @@
 [package]
 name = "fileflow"
-version = "4.1.1"
+version = "4.1.2"
 edition = "2021"
 license = "GPL-3.0-only"
 repository = "https://github.com/fanfanhappy/FileFlow"
@@ -23,7 +23,7 @@ url = "2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Console", "Win32_System_Registry", "Win32_Security"] }
 
-windows = { version = "0.62.2", features = ["Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_UI_WindowsAndMessaging", "Management_Deployment", "Foundation", "ApplicationModel"] }
+windows = { version = "0.62.2", features = ["Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Management_Deployment", "Foundation", "ApplicationModel"] }
 
 [dev-dependencies]
 tempfile = "3"
