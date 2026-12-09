@@ -154,6 +154,40 @@ pub(super) fn open_directory(directory: &std::path::Path) -> Result<(), String> 
         Err("当前仅支持Windows资源管理器".into())
     }
 }
+fn resolve_safe_reveal_target(
+    root_path: &std::path::Path,
+    relative_path: &str,
+) -> Result<std::path::PathBuf, String> {
+    let guard = fileflow::secure::pin_root(root_path)?;
+    if relative_path.trim().is_empty() {
+        return Ok(guard.path.clone());
+    }
+    let rel = fileflow::secure::normalize_relative(relative_path)?;
+    let mut current = guard.path.clone();
+    for component in rel.components() {
+        let std::path::Component::Normal(part) = component else {
+            return Err("目标路径无效，出于安全策略拒绝定位".into());
+        };
+        current.push(part);
+        let meta = std::fs::symlink_metadata(&current)
+            .map_err(|_| "文件或目录已不存在，无法在资源管理器中定位")?;
+        let is_reparse = {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                (meta.file_attributes() & 0x0400) != 0
+            }
+            #[cfg(not(windows))]
+            {
+                false
+            }
+        };
+        if meta.file_type().is_symlink() || is_reparse {
+            return Err("路径包含符号链接或重解析点，出于安全策略拒绝定位".into());
+        }
+    }
+    Ok(current)
+}
 #[tauri::command]
 pub async fn reveal_in_explorer(
     root_id: String,
@@ -170,22 +204,10 @@ pub async fn reveal_in_explorer(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let root_path = std::path::Path::new(&root.path);
-        let guard = fileflow::secure::pin_root(root_path)?;
-        let target = if relative_path.trim().is_empty() {
-            guard.path.clone()
-        } else {
-            let rel = fileflow::secure::normalize_relative(&relative_path)?;
-            guard.path.join(&rel)
-        };
-        let meta = std::fs::symlink_metadata(&target)
-            .map_err(|_| "文件或目录已不存在，无法在资源管理器中定位")?;
+        let target = resolve_safe_reveal_target(root_path, &relative_path)?;
         #[cfg(windows)]
         {
-            use std::os::windows::fs::MetadataExt;
             use std::os::windows::process::CommandExt;
-            if meta.file_type().is_symlink() || (meta.file_attributes() & 0x0400) != 0 {
-                return Err("目标为符号链接或重解析点，出于安全策略拒绝定位".into());
-            }
             let explorer = std::path::PathBuf::from(
                 std::env::var_os("SystemRoot").ok_or("无法定位资源管理器")?,
             )
@@ -212,10 +234,26 @@ pub async fn reveal_in_explorer(
         }
         #[cfg(not(windows))]
         {
-            let _ = meta;
+            let _ = target;
             Err("当前仅支持Windows资源管理器".into())
         }
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reveal_rejects_traversal_and_accepts_nested_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("docs");
+        std::fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("report.pdf");
+        std::fs::write(&file, b"ok").unwrap();
+        assert!(resolve_safe_reveal_target(dir.path(), "docs/report.pdf").is_ok());
+        assert!(resolve_safe_reveal_target(dir.path(), "../outside.txt").is_err());
+        assert!(resolve_safe_reveal_target(dir.path(), "docs/missing.pdf").is_err());
+    }
 }

@@ -55,7 +55,7 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
  const [archiveOpen,setArchiveOpen]=useState(false),[archived,setArchived]=useState<Run[]>([]),[archiveLoading,setArchiveLoading]=useState(false),[archiveError,setArchiveError]=useState('');
  const [runFilter,setRunFilter]=useState<RunFilter>('all'),[runOffset,setRunOffset]=useState(0),[runTotal,setRunTotal]=useState(0),[runCounts,setRunCounts]=useState<Record<string,number>>({}),[includeArchived,setIncludeArchived]=useState(false);
  useRecordLease(call,'monitor',selectedHistory?.id,active);
- const aliveRef=useRef(true),pollingRef=useRef(false);
+ const aliveRef=useRef(true),pollingRef=useRef(false),historyGenRef=useRef(0),prevHistoryIdRef=useRef<string|null>(null);
  useEffect(()=>{aliveRef.current=true;return()=>{aliveRef.current=false;};},[]);
  async function refresh(){if(pollingRef.current)return;pollingRef.current=true;try{const ids=await call<string[]>('folder_monitor_attention').catch(()=>null);const [m,r]=await Promise.all([call<Monitor[]>('folder_monitor_list'),call<Run[]>('folder_monitor_latest_runs')]);if(!aliveRef.current)return;if(ids)setAttentionIds(ids);setItems(m);setRuns(r);setError('');setChosen(current=>new Set([...current].filter(id=>m.some(item=>item.id===id))));}catch(e){if(aliveRef.current)setError(String(e));}finally{pollingRef.current=false;}}
  useEffect(()=>{if(!active)return;void refresh();const timer=setInterval(()=>void refresh(),5000);return()=>clearInterval(timer);},[active]);
@@ -63,8 +63,8 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
  useEffect(()=>{if(!active){setArchiveOpen(false);}},[active]);
  useEffect(()=>{
   if(!active||!selectedHistory)return;
-  let live=true,pending=false;const id=selectedHistory.id;setHistoryLoading(true);setHistoryError('');
-  async function load(){if(pending)return;pending=true;try{const value=await call<Run[]|{items:Run[];total:number;counts:Record<string,number>}>('folder_monitor_runs',{monitorId:id,query:{filter:runFilter,archive:includeArchived?'all':'',offset:runOffset,limit:50}});if(live){const rows=Array.isArray(value)?value:value.items;setHistoryRows(rows.filter(r=>r.monitorId===id));setRunTotal(Array.isArray(value)?rows.length:value.total);setRunCounts(Array.isArray(value)?{}:value.counts);}}catch(e){if(live)setHistoryError(String(e));}finally{pending=false;if(live)setHistoryLoading(false);}}
+  let live=true,pending=false;const id=selectedHistory.id;const gen=++historyGenRef.current;if(prevHistoryIdRef.current!==id){prevHistoryIdRef.current=id;setHistoryRows([]);setRunTotal(0);setRunCounts({});}setHistoryLoading(true);setHistoryError('');
+  async function load(){if(pending)return;pending=true;try{const value=await call<Run[]|{items:Run[];total:number;counts:Record<string,number>}>('folder_monitor_runs',{monitorId:id,query:{filter:runFilter,archive:includeArchived?'all':'',offset:runOffset,limit:50}});if(live&&gen===historyGenRef.current){const rows=Array.isArray(value)?value:value.items;const scoped=rows.filter(r=>r.monitorId===id);setHistoryRows(scoped);setRunTotal(Array.isArray(value)?scoped.length:value.total);setRunCounts(Array.isArray(value)?{}:value.counts);}}catch(e){if(live&&gen===historyGenRef.current)setHistoryError(String(e));}finally{pending=false;if(live&&gen===historyGenRef.current)setHistoryLoading(false);}}
   void load();const timer=setInterval(()=>void load(),5000);return()=>{live=false;clearInterval(timer);};
  },[active,selectedHistory?.id,historyRevision,runFilter,runOffset,includeArchived]);
  useEffect(()=>{
@@ -78,7 +78,7 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
  async function save(){if(!draft)return;await action(async()=>{await call('folder_monitor_save',{monitor:{...draft,excluded:excluded.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)},confirmed});setDraft(null);});}
  const selectedRoot=roots.find(r=>r.id===draft?.rootId);
  const visibleRuns=runFilter==='all'?historyRows:historyRows.filter(r=>runGroup(r.status)===runFilter);
- const countFor=(filter:RunFilter)=>Object.keys(runCounts).length?Object.entries(runCounts).filter(([s])=>filter==='all'||runGroup(s)===filter).reduce((n,[,c])=>n+c,0):filter==='all'?historyRows.length:historyRows.filter(r=>runGroup(r.status)===filter).length;
+ const countFor=(filter:RunFilter)=>{const sum=Object.entries(runCounts).filter(([s])=>filter==='all'||runGroup(s)===filter).reduce((n,[,c])=>n+c,0);if(filter==='all')return Math.max(sum,runFilter==='all'?runTotal:0,historyRows.length);return Object.keys(runCounts).length?sum:historyRows.filter(r=>runGroup(r.status)===filter).length;};
  return <><section className="workflow-page folder-monitor-page" hidden={!active}>
   <div className="panel-head"><b>文件夹监控</b><div className="workflow-toolbar">
    <button disabled={busy||!globalReady} onClick={()=>void action(async()=>{await call('desktop_action',{action:globalPaused?'resume':'pause'});const value=await call<{monitoringPaused:boolean}>('desktop_status');setGlobalPaused(value.monitoringPaused);})}>{globalPaused?'恢复全部监控':'暂停全部监控'}</button>

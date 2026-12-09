@@ -1302,11 +1302,14 @@ pub fn undo(
             }
             if op.action == Action::Copy || state == "copied" {
                 if state == "copied" && op.action != Action::Copy {
-                    let (_src_parent, mut src_file) =
-                        secure::lock_file(&source, &op.source, false)
-                            .map_err(|_| "跨卷中断记录的源文件已不存在或不可访问，拒绝删除目标副本以防数据丢失")?;
+                    let (_src_parent, mut src_file) = secure::lock_file(&source, &op.source, false)
+                        .map_err(|_| {
+                            "跨卷中断记录的源文件已不存在或不可访问，拒绝删除目标副本以防数据丢失"
+                        })?;
                     if secure::hash_file(&mut src_file.file)? != receipt.hash {
-                        return Err("跨卷中断记录的源文件内容已变化，拒绝删除目标副本以防数据丢失".into());
+                        return Err(
+                            "跨卷中断记录的源文件内容已变化，拒绝删除目标副本以防数据丢失".into(),
+                        );
                     }
                 }
                 sql(c.execute("UPDATE operations SET state='undoing' WHERE id=?1", [op_id]))?;

@@ -1526,3 +1526,109 @@ button.button-accent:not(:disabled):active {
     transform: none;
   }
 }
+
+
+/* 4.1.3: Compact OrganizerPreview rows (~56-62px), Sidebar focus ring & Settings max-width */
+.organizer-table td {
+  padding: 6px 10px;
+}
+.organizer-status-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.organizer-rule-inline {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ff-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+.organizer-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.organizer-inline-actions button {
+  min-height: 22px;
+  padding: 1px 7px;
+  font-size: 11px;
+  border-radius: 5px;
+}
+.organizer-row-btn {
+  opacity: 0.72;
+  transition: opacity 140ms ease;
+}
+.organizer-table tr:hover .organizer-row-btn,
+.organizer-table tr:focus-within .organizer-row-btn {
+  opacity: 1;
+}
+.organizer-fix-btn {
+  border-color: rgba(217, 119, 6, 0.45);
+  background: #fffbeb;
+  color: #b45309;
+  font-weight: 600;
+}
+.organizer-reason-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 3px;
+  min-width: 0;
+}
+.organizer-table .operation-reason-summary {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ff-ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.organizer-table .operation-explanation {
+  margin: 0;
+  flex-shrink: 0;
+  font-size: 11px;
+}
+.organizer-table .operation-explanation > summary {
+  color: var(--ff-accent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.organizer-table .operation-explanation[open] {
+  flex-basis: 100%;
+  margin-top: 3px;
+}
+.organizer-table .operation-explanation-body {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--ff-surface-subtle);
+  border: 1px solid var(--ff-line);
+  white-space: normal;
+}
+
+aside.app-sidebar nav button:focus:not(.active):not(:focus-visible),
+aside.app-sidebar .side-bottom button:focus:not(.active):not(:focus-visible) {
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+aside.app-sidebar nav button:focus-visible,
+aside.app-sidebar .side-bottom button:focus-visible {
+  outline: 2px solid var(--ff-accent);
+  outline-offset: -2px;
+}
+
+.settings-page .settings-controller:not(.is-directory-group) .settings-group-content {
+  max-width: 860px;
+}

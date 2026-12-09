@@ -1,13 +1,27 @@
-import {useEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from 'react';
+import {useEffect,useRef,useState,type CSSProperties,type PointerEvent as ReactPointerEvent} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {ArrowDownToLine,Bookmark as BookmarkIcon,Check,AlertCircle,LoaderCircle,Settings2,EyeOff,FolderOpen,ArrowLeftRight,X,ChevronLeft} from 'lucide-react';
 import './dropzone.css';
-export type BookmarkConfig={id:string;profileId:string|null;shortName:string;monitor:string|null;edge:'left'|'right'|'top';color:'blue'|'mint'|'amber'|'violet';position:number;visible:boolean;size?:'compact'|'standard'|'large'};
-export type BookmarkStatus=BookmarkConfig&{expanded:boolean;state:string;message:string;count:number;requestId:string|null;unread:boolean;attentionCount?:number;effectiveSize?:'compact'|'standard'|'large';layoutNote?:string;actualMonitor?:string};
+export type BookmarkConfig={id:string;profileId:string|null;shortName:string;monitor:string|null;edge:'left'|'right'|'top';color:'blue'|'mint'|'amber'|'violet';position:number;visible:boolean;size?:string};
+export type BookmarkStatus=BookmarkConfig&{expanded:boolean;state:string;message:string;count:number;requestId:string|null;unread:boolean;attentionCount?:number;effectiveSize?:string;layoutNote?:string;actualMonitor?:string};
 export type DropzoneStatus={visible:boolean;profileId:string|null;profiles:{id:string;name:string;enabled:boolean}[];state:string;message:string;count:number;requestId:string|null;bookmarkId?:string;bookmarks?:BookmarkStatus[];monitors?:string[]};
 export const bookmarkColors=[['blue','蓝色'],['mint','青绿'],['amber','琥珀'],['violet','紫色']] as const;
+export function bookmarkScalePercent(size?:string):number{
+ if(!size||size==='standard')return 100;
+ if(size==='compact')return 85;
+ if(size==='large')return 125;
+ if(size.startsWith('scale:')){const n=Number(size.slice(6));if(Number.isFinite(n))return Math.max(80,Math.min(140,Math.round(n)));}
+ return 100;
+}
+export function bookmarkSizeToken(pct:number):string{
+ const clamped=Math.max(80,Math.min(140,Math.round(pct)));
+ if(clamped===85)return 'compact';
+ if(clamped===100)return 'standard';
+ if(clamped===125)return 'large';
+ return `scale:${clamped}`;
+}
 export function bookmarkItems(s:DropzoneStatus):BookmarkStatus[]{return s.bookmarks||[{id:'1',profileId:s.profileId,shortName:'',monitor:null,edge:'right',color:'blue',position:24,visible:true,expanded:false,state:s.state,message:s.message,count:s.count,requestId:s.requestId,unread:false}];}
 export function bookmarkConfig(b:BookmarkConfig):BookmarkConfig {const {id,profileId,shortName,monitor,edge,color,position,visible}=b;return{id,profileId,shortName,monitor,edge,color,position,visible,size:b.size||'standard'};}
 function readable(e:unknown){return String(e).replace(/^Error:\s*/,'');}
@@ -98,10 +112,12 @@ export function DropzoneSurface(){
   window.addEventListener('pointercancel',onUp);
  }
  const effectiveSize=b?.effectiveSize||b?.size||'standard';
+ const scalePct=bookmarkScalePercent(effectiveSize);
+ const scaleFactor=scalePct/100;
  const sizeClass=effectiveSize==='compact'?'size-compact':effectiveSize==='large'?'size-large':'';
- const card=<div className={`floating-drop bookmark-surface ${fixedCanvas?'is-fixed-canvas':''} edge-${b?.edge||'right'} tone-${b?.color||'blue'} ${sizeClass} ${expanded?'is-expanded':''} ${collapsing?'is-collapsing':''} ${dragging?'is-dragging':''} ${working?'is-working':''} ${unavailable||error?'has-error':''} ${b?.attentionCount?'needs-attention':''}`}
+ const card=<div style={{'--bm-scale':scaleFactor} as CSSProperties} className={`floating-drop bookmark-surface ${fixedCanvas?'is-fixed-canvas':''} edge-${b?.edge||'right'} tone-${b?.color||'blue'} ${sizeClass} ${expanded?'is-expanded':''} ${collapsing?'is-collapsing':''} ${dragging?'is-dragging':''} ${working?'is-working':''} ${unavailable||error?'has-error':''} ${b?.attentionCount?'needs-attention':''}`}
   onPointerEnter={enter} onPointerLeave={leave} onFocus={()=>{inside.current=true;clearTimer();setCollapsing(false);expand(true);}} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null)){inside.current=false;laterCollapse();}}} onContextMenu={e=>{e.preventDefault();context();}} onKeyDown={e=>{if(e.key==='Escape'){setMenu(false);setMenuMode('main');setCollapsing(false);inside.current=false;expand(false);}if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();context();}}}>
-  <button className="bookmark-trigger" aria-label={`投递书签：${p?.name||'方案不可用'}`} title={[p?.name||unavailable,b?.layoutNote,'按住拖动可实时调位置'].filter(Boolean).join(' · ')} onPointerDown={onHandlePointerDown} onClick={()=>{if(Date.now()<justDraggedUntil.current||dragStart.current?.moved)return;void open();}}><BookmarkIcon size={effectiveSize==='compact'?13:effectiveSize==='large'?17:15}/><span>{short}</span><i className={`bookmark-dot ${b?.unread?'is-unread':''}`} aria-label={unavailable||error?'不可用':b?.unread?'有待查看结果':'就绪'}>{unavailable||error?<AlertCircle size={9}/>:working?<LoaderCircle size={9}/>:b?.unread?<Check size={9}/>:null}</i></button>
+  <button className="bookmark-trigger" aria-label={`投递书签：${p?.name||'方案不可用'}`} title={[p?.name||unavailable,b?.layoutNote,'按住拖动可实时调位置'].filter(Boolean).join(' · ')} onPointerDown={onHandlePointerDown} onClick={()=>{if(Date.now()<justDraggedUntil.current||dragStart.current?.moved)return;void open();}}><BookmarkIcon size={Math.max(12,Math.round(15*scaleFactor))}/><span>{short}</span><i className={`bookmark-dot ${b?.unread?'is-unread':''}`} aria-label={unavailable||error?'不可用':b?.unread?'有待查看结果':'就绪'}>{unavailable||error?<AlertCircle size={9}/>:working?<LoaderCircle size={9}/>:b?.unread?<Check size={9}/>:null}</i></button>
   {(fixedCanvas||expanded)&&<div className="bookmark-detail">
    {menu?(menuMode==='profile'?<div className="bookmark-menu bookmark-menu-profiles" role="menu" aria-label="切换方案"><button role="menuitem" className="bookmark-menu-back" onClick={()=>setMenuMode('main')}><ChevronLeft size={12}/>返回</button><div className="bookmark-profile-list">{switchable.map(item=><button key={item.id} role="menuitem" title={item.name} onClick={()=>void switchProfile(item.id)}><span>{item.name}</span></button>)}</div></div>:<div className="bookmark-menu" role="menu" aria-label="书签操作">{switchable.length>0&&!pending?<div className="bookmark-menu-split"><button role="menuitem" onClick={()=>setMenuMode('profile')}><ArrowLeftRight size={12}/>切换方案</button><button role="menuitem" onClick={()=>void invoke('desktop_action',{action:'bookmarks'}).catch(e=>setError(readable(e)))}><Settings2 size={12}/>设置</button></div>:<button role="menuitem" onClick={()=>void invoke('desktop_action',{action:'bookmarks'}).catch(e=>setError(readable(e)))}><Settings2 size={13}/>方案、外观与位置</button>}{pending?<div className="bookmark-menu-split"><button role="menuitem" onClick={()=>void open()}><FolderOpen size={12}/>查看投递</button><button role="menuitem" className="bookmark-menu-cancel" onClick={()=>void cancelPending()}><X size={12}/>放弃投递</button></div>:<button role="menuitem" onClick={()=>void open()}><FolderOpen size={13}/>查看本次投递</button>}<button role="menuitem" onClick={()=>void invoke('dropzone_hide').catch(e=>setError(readable(e)))}><EyeOff size={13}/>隐藏此书签</button></div>):<div className="bookmark-card-body">
     <div className="bookmark-card-top">

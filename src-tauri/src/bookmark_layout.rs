@@ -43,25 +43,34 @@ impl Rect {
             && self.y + self.h + 0.01 >= other.y + other.h
     }
 }
+pub fn parse_size_scale(size: &str) -> Option<f64> {
+    match size {
+        "compact" => Some(0.85),
+        "standard" => Some(1.0),
+        "large" => Some(1.25),
+        _ => size
+            .strip_prefix("scale:")
+            .and_then(|v| v.parse::<u8>().ok())
+            .filter(|v| (80..=140).contains(v))
+            .map(|v| f64::from(v) / 100.0),
+    }
+}
 fn dimensions(b: &Bookmark, expanded: bool, compact: bool) -> (f64, f64) {
-    let is_compact = compact || b.size == "compact";
-    let is_large = !compact && b.size == "large";
-    if expanded {
-        if is_compact {
+    if compact || b.size == "compact" {
+        return if expanded {
             (206., 108.)
-        } else if is_large {
-            (272., 146.)
+        } else if b.edge == "top" {
+            (72., 30.)
         } else {
-            (236., 126.)
-        }
-    } else {
-        let (thin, long) = if is_compact {
             (30., 72.)
-        } else if is_large {
-            (40., 100.)
-        } else {
-            (34., 84.)
         };
+    }
+    let scale = parse_size_scale(&b.size).unwrap_or(1.0);
+    if expanded {
+        ((236. * scale).round(), (126. * scale).round())
+    } else {
+        let thin = (34. * scale).round();
+        let long = (84. * scale).round();
         if b.edge == "top" {
             (long, thin)
         } else {

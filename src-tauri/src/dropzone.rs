@@ -179,7 +179,7 @@ fn validate(items: &[Bookmark]) -> Result<(), String> {
             || !seen.insert(&b.id)
             || !matches!(b.edge.as_str(), "left" | "right" | "top")
             || !matches!(b.color.as_str(), "blue" | "mint" | "amber" | "violet")
-            || !matches!(b.size.as_str(), "standard" | "compact" | "large")
+            || bookmark_layout::parse_size_scale(&b.size).is_none()
             || !(8..=92).contains(&b.position)
         {
             return Err("书签编号、尺寸、停靠边、颜色或位置无效".into());
@@ -227,7 +227,7 @@ fn preferences(c: &rusqlite::Connection) -> Result<Preferences, String> {
         if sizes.len() > 4
             || sizes.iter().any(|(id, size)| {
                 !matches!(id.as_str(), "1" | "2" | "3" | "4")
-                    || !matches!(size.as_str(), "standard" | "compact" | "large")
+                    || bookmark_layout::parse_size_scale(size).is_none()
             })
         {
             return Err("书签尺寸设置无效".into());
@@ -343,9 +343,7 @@ fn screens(app: &tauri::AppHandle) -> Result<Vec<Screen>, String> {
 fn apply_window_bounds(w: &tauri::WebviewWindow, r: &Placement) -> Result<(), String> {
     #[cfg(windows)]
     if let Ok(hwnd) = w.hwnd() {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
-        };
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
         // Update position and size in one atomic Win32 DWM frame to avoid right-edge jump/flash.
         let ok = unsafe {
             SetWindowPos(
@@ -533,17 +531,15 @@ fn sync(app: &tauri::AppHandle, p: &Preferences) -> Result<(), String> {
                                 });
                             }
                         }
-                        tauri::DragDropEvent::Drop { paths, .. } => {
-                            if !paths.is_empty() {
-                                let h = handle.clone();
-                                let bid = bm_id.clone();
-                                let dropped = paths.clone();
-                                tauri::async_runtime::spawn(async move {
-                                    if let Some(w) = h.get_webview_window(&label(&bid)) {
-                                        let _ = dropzone_submit(dropped, w, h).await;
-                                    }
-                                });
-                            }
+                        tauri::DragDropEvent::Drop { paths, .. } if !paths.is_empty() => {
+                            let h = handle.clone();
+                            let bid = bm_id.clone();
+                            let dropped = paths.clone();
+                            tauri::async_runtime::spawn(async move {
+                                if let Some(w) = h.get_webview_window(&label(&bid)) {
+                                    let _ = dropzone_submit(dropped, w, h).await;
+                                }
+                            });
                         }
                         _ => {}
                     },
@@ -1013,7 +1009,7 @@ pub async fn dropzone_expand(
     }
     if expanded {
         for other_id in previously_expanded {
-            let _ = app.emit_to(&label(&other_id), "fileflow:dropzone-changed", ());
+            let _ = app.emit_to(label(&other_id), "fileflow:dropzone-changed", ());
         }
     }
     status_for(&app, &id, true)
@@ -1066,7 +1062,10 @@ pub fn dropzone_start_drag(
         let mut last_x = win_pos.x;
         let mut last_y = win_pos.y;
         while left_mouse_down()
-            && app_handle.state::<Dropzone>().dragging.load(Ordering::SeqCst)
+            && app_handle
+                .state::<Dropzone>()
+                .dragging
+                .load(Ordering::SeqCst)
             && check_running(&app_handle).is_ok()
         {
             if let Some((px, py)) = cursor_position() {
@@ -1106,10 +1105,21 @@ pub fn dropzone_start_drag(
             check_running(&app_handle)?;
             let c = commands::open_db(&app_handle)?;
             let mut p = preferences(&c)?;
-            let Some(b) = p.bookmarks.iter_mut().find(|b| b.id == id) else {
+            let Some((target_edge, target_monitor)) = p
+                .bookmarks
+                .iter()
+                .find(|b| b.id == id)
+                .map(|b| (b.edge.clone(), b.monitor.clone()))
+            else {
                 return Ok(());
             };
-            b.position = clamped;
+            for b in p
+                .bookmarks
+                .iter_mut()
+                .filter(|b| b.edge == target_edge && b.monitor == target_monitor)
+            {
+                b.position = clamped;
+            }
             validate(&p.bookmarks)?;
             if let Ok(mut pv) = d.preview.lock() {
                 *pv = None;
@@ -1212,16 +1222,30 @@ pub async fn dropzone_move(
         check_running(&a)?;
         let c = commands::open_db(&a)?;
         let mut p = preferences(&c)?;
-        let b = p
-            .bookmarks
-            .iter_mut()
-            .find(|b| b.id == selected)
-            .ok_or("书签已移除")?;
-        if b.position == clamped {
+        let (target_edge, target_monitor, already_same) = {
+            let b = p
+                .bookmarks
+                .iter()
+                .find(|b| b.id == selected)
+                .ok_or("书签已移除")?;
+            let same = p
+                .bookmarks
+                .iter()
+                .filter(|item| item.edge == b.edge && item.monitor == b.monitor)
+                .all(|item| item.position == clamped);
+            (b.edge.clone(), b.monitor.clone(), same)
+        };
+        if already_same {
             let _ = reflow(&a, &p, &HashMap::new());
             return Ok(());
         }
-        b.position = clamped;
+        for b in p
+            .bookmarks
+            .iter_mut()
+            .filter(|b| b.edge == target_edge && b.monitor == target_monitor)
+        {
+            b.position = clamped;
+        }
         validate(&p.bookmarks)?;
         if let Ok(mut pv) = d.preview.lock() {
             *pv = None;

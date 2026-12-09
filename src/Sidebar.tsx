@@ -17,6 +17,6 @@ export function Sidebar({page,onNavigate,pending,version,attention,stale}:{page:
     {key==='monitor'&&!!attention?.monitorAttention&&<span className="nav-attention-dot" data-testid="monitor-attention" aria-hidden="true"/>}
    </span><small>{sub}</small></span></button>{groupEnds.has(key)&&<div className="nav-divider" aria-hidden="true"/>}</Fragment>)}</nav>
   <span className="sidebar-description" id="exception-nav-description">{exceptionDescription}</span><span className="sidebar-description" id="monitor-nav-description">{monitorDescription}</span>
-  <div className="side-bottom"><div><ShieldCheck size={15}/> 本地处理 · 明确授权</div><button className={page==='settings'?'active':''} aria-current={page==='settings'?'page':undefined} onClick={()=>onNavigate('settings')}><Settings size={17}/> 设置与授权目录</button><small>FILEFLOW · LOCAL FILE MANAGER</small></div>
+  <div className="side-bottom"><div><ShieldCheck size={15}/> 本地处理 · 明确授权</div><button className={page==='settings'?'active':''} aria-current={page==='settings'?'page':undefined} onClick={()=>onNavigate('settings')}><Settings size={17}/> 设置与授权</button><small>FILEFLOW · LOCAL FILE MANAGER</small></div>
  </aside>;
 }

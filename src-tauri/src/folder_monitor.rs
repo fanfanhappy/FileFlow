@@ -450,10 +450,64 @@ pub fn process(c: &mut Connection, m: &Monitor, cancel: &AtomicBool) -> Result<(
     if eligible.entries.is_empty() {
         return record(c, m, "observing", "未发现新的稳定文件，继续观察", 0, None);
     }
+    let dedup_key = if !m.automatic {
+        let rules_hash = approval(c, m).unwrap_or_default();
+        let mut items: Vec<(String, String)> = eligible
+            .entries
+            .iter()
+            .map(|e| Ok((e.path.clone(), fingerprint(e)?)))
+            .collect::<Result<_>>()?;
+        items.sort();
+        let key = format!(
+            "{:x}",
+            Sha256::digest(json(&(&m.id, &rules_hash, &items))?.as_bytes())
+        );
+        let setting_key = format!("monitor.preview-dedup.{}", m.id);
+        let existing: Option<String> = sql(c
+            .query_row(
+                "SELECT value FROM settings WHERE key=?1",
+                params![setting_key],
+                |r| r.get(0),
+            )
+            .optional())?;
+        if let Some(raw) = existing {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                let same_key = val.get("key").and_then(|v| v.as_str()) == Some(key.as_str());
+                let prev_batch = val.get("batchId").and_then(|v| v.as_str());
+                if same_key {
+                    if let Some(bid) = prev_batch {
+                        let active: bool = sql(c
+                            .query_row(
+                                "SELECT 1 FROM batches WHERE id=?1 AND status='preview' AND expires_at>?2",
+                                params![bid, core::now()],
+                                |_| Ok(true),
+                            )
+                            .optional())?
+                        .unwrap_or(false);
+                        if active {
+                            mark_handled(c, m, &eligible)?;
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+        Some(key)
+    } else {
+        None
+    };
     let page = organizer::create_preview(c, &eligible, &m.profile_id)?;
     let batch_id = page.batch.id.clone();
     if !m.automatic {
         mark_handled(c, m, &eligible)?;
+        if let Some(key) = dedup_key {
+            let setting_key = format!("monitor.preview-dedup.{}", m.id);
+            let payload = json(&serde_json::json!({"key": key, "batchId": &batch_id}))?;
+            let _ = c.execute(
+                "INSERT INTO settings VALUES(?1,?2,?3,1) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,revision=revision+1",
+                params![setting_key, payload, core::now()],
+            );
+        }
         return record(
             c,
             m,
