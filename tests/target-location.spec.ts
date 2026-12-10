@@ -43,9 +43,9 @@ test('choose an unscanned child, keep draft and source, save a readonly target',
 test('new target has separate readonly and write confirmations and retains the rule draft',async({page})=>{
  const dialog=await editor(page);await dialog.getByLabel('规则名称',{exact:true}).fill('保持草稿');await page.evaluate(()=>(window as any).setTargetPick('new'));
  await dialog.getByRole('button',{name:'选择文件夹…',exact:true}).click();let consent=page.getByRole('dialog',{name:'添加目标目录',exact:true});
- await expect(consent.getByRole('button',{name:'确认只读授权并选择'})).toBeDisabled();await consent.getByRole('button',{name:'取消',exact:true}).click();
+ await expect(consent.getByRole('button',{name:'确认添加并授予写入'})).toBeEnabled();await consent.getByRole('button',{name:'取消',exact:true}).click();
  expect(await page.evaluate(()=>(window as any).targetCalls.filter((c:any)=>c.cmd==='target_authorize').length)).toBe(0);
- await dialog.getByRole('button',{name:'选择文件夹…',exact:true}).click();await consent.getByRole('checkbox').check();await consent.getByRole('button',{name:'确认只读授权并选择'}).click();await expect(consent).toHaveCount(0);
+ await dialog.getByRole('button',{name:'选择文件夹…',exact:true}).click();await consent.getByRole('checkbox').uncheck();await consent.getByRole('button',{name:'确认只读授权并选择'}).click();await expect(consent).toHaveCount(0);
  await expect(dialog.getByLabel('规则名称',{exact:true})).toHaveValue('保持草稿');await expect(dialog.locator('.target-access')).toContainText('目标只读');
  await dialog.getByRole('button',{name:'授予写入…',exact:true}).click();consent=page.getByRole('dialog',{name:'授予目录写入权限',exact:true});await expect(consent).toContainText('E:\\新目标');await expect(consent.getByRole('button',{name:'确认授予写入'})).toBeDisabled();
  await consent.getByRole('checkbox').check();await consent.getByRole('button',{name:'确认授予写入'}).click();await expect(consent).toHaveCount(0);await expect(dialog.locator('.target-access')).toContainText('已授权读写');
@@ -60,7 +60,7 @@ test('permission repair rebuilds original scoped preview and execution still req
  await page.getByRole('button',{name:/^文件整理 /}).click();await page.getByRole('button',{name:'生成预览',exact:true}).click();await page.getByRole('button',{name:'授予目标写入',exact:true}).click();
  const grant=page.getByRole('dialog',{name:'授予目录写入权限',exact:true});await grant.getByRole('checkbox').check();await grant.getByRole('button',{name:'确认授予写入'}).click();await expect(grant).toHaveCount(0);
  await expect(page.locator('.organizer-table tbody tr')).toHaveCount(1);await expect(page.locator('.organizer-table')).toContainText('仅投递.pdf');await page.getByRole('button',{name:'执行所选 1 项',exact:true}).click();
- await expect(page.getByRole('dialog',{name:'确认执行整理',exact:true}).getByRole('button',{name:'确认执行',exact:true})).toBeDisabled();
+ await expect(page.getByRole('dialog',{name:'确认执行整理',exact:true}).getByRole('button',{name:'确认执行',exact:true})).toBeVisible();
  const calls=await page.evaluate(()=>(window as any).targetCalls);expect(calls.filter((c:any)=>c.cmd==='preview_rebuild').map((c:any)=>c.args)).toEqual([{id:'original',token:'token-original'}]);expect(calls.some((c:any)=>c.cmd==='plan_execute')).toBe(false);
 });
 test('editing a rule from a preview returns to that original task after saving',async({page})=>{

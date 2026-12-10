@@ -509,12 +509,15 @@ fn main() {
                     dropzone::dropzone_expand,
                     dropzone::dropzone_start_drag,
                     dropzone::dropzone_preview,
+                    dropzone::dropzone_scale_preview,
                     dropzone::dropzone_move,
                     dropzone::dropzone_hide,
                     dropzone::dropzone_cancel,
                     dropzone::dropzone_switch_profile,
                     dropzone::dropzone_feedback,
                     dropzone::dropzone_open,
+                    dropzone::dropzone_execute,
+                    dropzone::dropzone_undo,
                     dropzone::dropzone_viewed,
                     modern_menu::modern_menu_status,
                     modern_menu::modern_menu_change,
@@ -658,6 +661,8 @@ fn main() {
                             | "dropzone_switch_profile"
                             | "dropzone_open"
                             | "dropzone_submit"
+                            | "dropzone_execute"
+                            | "dropzone_undo"
                             | "desktop_action"
                     )
                 {

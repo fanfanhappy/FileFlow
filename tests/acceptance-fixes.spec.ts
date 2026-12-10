@@ -77,14 +77,14 @@ test('backend configuration event invalidates open confirmation and disables a s
  await page.getByRole('button',{name:'文件整理 检查整理前后的变化',exact:true}).click();
  await page.getByRole('button',{name:'生成预览',exact:true}).click();
  await page.getByRole('button',{name:'执行所选 1 项',exact:true}).click();
- const dialog=page.getByRole('dialog',{name:'确认执行整理',exact:true});await dialog.getByRole('checkbox').check();
+ const dialog=page.getByRole('dialog',{name:'确认执行整理',exact:true});await expect(dialog).toBeVisible();
  await page.evaluate(()=>(window as any).changeConfiguration(false));
  await expect(dialog).not.toBeVisible();await expect(page.getByRole('button',{name:'生成预览',exact:true})).toBeDisabled();
- await expect(page.getByRole('button',{name:'执行所选 0 项',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'执行所选 0 项',exact:true})).toHaveCount(0);
  expect(await page.evaluate(()=>(window as any).executions)).toBe(0);
  await page.evaluate(()=>(window as any).changeConfiguration(true));
  await expect(page.getByRole('button',{name:'生成预览',exact:true})).toBeEnabled();
- await expect(page.getByRole('button',{name:'执行所选 0 项',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'执行所选 0 项',exact:true})).toHaveCount(0);
 });
 
 test('preview expiry closes confirmation without executing and requires regeneration',async({page})=>{
@@ -102,7 +102,7 @@ test('preview expiry closes confirmation without executing and requires regenera
 test('restored cancelled duplicate results cannot select copies or generate isolation',async({page})=>{
  await page.getByRole('button',{name:'重复文件 内容校验与安全隔离',exact:true}).click();
  await expect(page.getByText('检测已取消，结果不完整，不能生成隔离预览。',{exact:true})).toBeVisible();
- await expect(page.getByRole('button',{name:'选择本页副本，保留每组首份',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'一键选副本',exact:true})).toBeDisabled();
  await expect(page.getByRole('button',{name:'生成隔离预览（0）',exact:true})).toBeDisabled();
  await expect(page.getByRole('checkbox',{name:'隔离 副本.pdf',exact:true})).toBeDisabled();
  expect(await page.evaluate(()=>(window as any).executions)).toBe(0);

@@ -1,5 +1,5 @@
 /* Monitor-specific hierarchy; keep the shared desktop shell and corner scale. */
-.folder-monitor-page .monitor-workspace{padding:16px 18px 20px;background:#f3f5f8}
+.folder-monitor-page .monitor-workspace{padding:16px 18px 20px;background:var(--ff-bg)}
 .folder-monitor-page .monitor-intro{display:flex;align-items:center;gap:11px;padding:11px 14px;border:1px solid #d7e5f0;border-radius:5px;background:#edf5fb;color:#497596;margin-bottom:18px}
 .monitor-intro>svg{flex-shrink:0}
 .monitor-intro strong{display:block;font-size:12px;font-weight:600;color:#395e7b;line-height:1.6}

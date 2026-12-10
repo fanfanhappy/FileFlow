@@ -20,6 +20,7 @@ test.beforeEach(async({page})=>{
    if(cmd.startsWith('plugin:event|'))return 1;
    if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
+   if(cmd==='settings_set')return {...structuredClone((window as any).fileflowSettingsFixture),values:args.values,revision:args.revision+1};
    if(cmd==='root_list')return roots;if(cmd==='profiles_list')return profiles;if(cmd==='rules_list')return rules;
    if(['queue_list','preview_list','folder_monitor_list','folder_monitor_latest_runs','folder_monitor_archives'].includes(cmd))return[];
    if(['scan_latest','drop_pending','duplicates_latest'].includes(cmd))return null;
@@ -107,7 +108,7 @@ test('monitor configuration and global settings share the bounded picker inside 
  await dialog.getByRole('button',{name:'关闭对话框',exact:true}).click();
  await page.getByRole('button',{name:'设置与授权',exact:true}).click();await openPreferences(page);
  const batch=page.locator('#control-previewPageSize');await boundedPicker(page,batch);await batch.getByRole('option',{name:'500 项',exact:true}).click();
- await expect(batch).toHaveValue('500');await expect(page.getByRole('button',{name:'保存设置',exact:true})).toBeVisible();
+ await expect(batch).toHaveValue('500');await expect(page.locator('.settings-autosaved-pill')).toBeVisible();
 });
 
 test('classic rendering fallback preserves native options, labels and selected values',async({page})=>{

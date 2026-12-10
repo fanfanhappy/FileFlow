@@ -3,9 +3,9 @@
   "lockHashLineEndings": "LF",
   "platform": "x86_64-pc-windows-msvc",
   "locks": {
-    "package-lock.json": "d8044d66484d1b51b90828271da45811d854f1123047f347afbc98108ba9f319",
-    "src-tauri/Cargo.lock": "e7378502cdcb197f070728d4e425dcc80159b95a38ed31ce10b3327b10a107a1",
-    "native/fileflow-shell/Cargo.lock": "ce9acd22a00670e901c306d8f9e48508df647c1172a53a7d2bbf2b4792f601aa"
+    "package-lock.json": "f9959ebf4dbd038001ad9cc6d6b3e9610bcf0bc681a443b47b9e3cbd414a8fd4",
+    "src-tauri/Cargo.lock": "fa4f946ee0d25ade2b198aa7469da381e56c0ae3cdfd59af0f4082e6f9ec07cb",
+    "native/fileflow-shell/Cargo.lock": "2f33c5de67fa6932da4927e261238bd3aaf2a916c42fd7f20922047a8a23d90c"
   },
   "packages": [
     {

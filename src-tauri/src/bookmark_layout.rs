@@ -411,6 +411,7 @@ mod tests {
                 color: "blue".into(),
                 position: 92,
                 visible: true,
+                auto_execute: false,
             })
             .collect()
     }

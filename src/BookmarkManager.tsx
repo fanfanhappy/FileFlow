@@ -39,7 +39,8 @@ export function BookmarkManager({status,locked,onSave,onDraft}:{onDraft?:(dirty:
   draft.profileId!==origItem.profileId||
   draft.shortName!==origItem.shortName||
   draft.color!==origItem.color||
-  draft.visible!==origItem.visible
+  draft.visible!==origItem.visible||
+  !!draft.autoExecute!==!!origItem.autoExecute
  );
 
  const draftCallback=useRef(onDraft);draftCallback.current=onDraft;
@@ -96,17 +97,34 @@ export function BookmarkManager({status,locked,onSave,onDraft}:{onDraft?:(dirty:
   await onSave(next);
  }
 
+ const scaleInFlight=useRef(false);
+ const scalePending=useRef<number|null|undefined>(undefined);
+ function flushScalePreview(){
+  if(scaleInFlight.current||scalePending.current===undefined)return;
+  const val=scalePending.current;
+  scalePending.current=undefined;
+  scaleInFlight.current=true;
+  void invoke('dropzone_scale_preview',{scale:val}).catch(()=>{}).finally(()=>{
+   scaleInFlight.current=false;
+   flushScalePreview();
+  });
+ }
+ function queueScalePreview(val:number|null){
+  scalePending.current=val;
+  flushScalePreview();
+ }
+
  function onScaleChange(val:number){
   slidingScaleRef.current=true;
   setSliderScale(val);
-  if(status.visible)queuePreview(allWithGlobal({size:bookmarkSizeToken(val)}));
+  if(status.visible)queueScalePreview(val);
  }
 
  function commitScale(val:number){
   slidingScaleRef.current=false;
   const token=bookmarkSizeToken(val);
-  if(val===globalSavedScale&&token===globalSize){clearPreview();return;}
-  void applyGlobal({size:token}).catch(()=>setSliderScale(globalSavedScale));
+  if(val===globalSavedScale&&token===globalSize){queueScalePreview(null);clearPreview();return;}
+  void applyGlobal({size:token}).catch(()=>{queueScalePreview(null);setSliderScale(globalSavedScale);});
  }
 
  function onPosChange(val:number){
@@ -177,7 +195,7 @@ export function BookmarkManager({status,locked,onSave,onDraft}:{onDraft?:(dirty:
    </div>
    <div className="bookmark-slider-row">
     <span className="bookmark-slider-label">书签大小</span>
-    <input className="bookmark-range" aria-label="书签大小缩放" type="range" min={80} max={140} step={5} disabled={locked} value={sliderScale}
+    <input className="bookmark-range" aria-label="书签大小缩放" type="range" min={80} max={140} step={1} disabled={locked} value={sliderScale}
      onChange={e=>onScaleChange(Number(e.target.value))}
      onPointerUp={e=>commitScale(Number((e.target as HTMLInputElement).value))}
      onKeyUp={e=>commitScale(Number((e.target as HTMLInputElement).value))}
@@ -198,7 +216,7 @@ export function BookmarkManager({status,locked,onSave,onDraft}:{onDraft?:(dirty:
      onBlur={e=>commitPos(Number(e.target.value))}/>
     <span className="bookmark-slider-val">{sliderPos}%</span>
    </div>
-   <p className="bookmark-sizing-help">大小范围限制在 80%～140%；也可在桌面直接按住任意书签手柄拖动，整组书签会同步跟过去。</p>
+   <p className="bookmark-sizing-help">大小支持 80%～140% 无极缩放；在桌面直接按住任意书签可自由拖动，松手自动磁吸到最近屏幕边缘（支持跨显示器）。</p>
   </section>
 
   {/* Tier 2: Per-Bookmark Identity List */}
@@ -208,11 +226,15 @@ export function BookmarkManager({status,locked,onSave,onDraft}:{onDraft?:(dirty:
   </div>
   {draftNotice&&<div className="settings-notice" role="status">{draftNotice}</div>}
   <div className="bookmark-config-list">{items.map((b,index)=>{const p=status.profiles.find(p=>p.id===b.profileId),unavailable=!p?'方案已删除':!p.enabled?'方案已停用':'';return <article key={b.id} className={`bookmark-config tone-${b.color}`}>
-   <div className="bookmark-config-head"><span className="bookmark-mini"><Bookmark size={13}/>{b.shortName||Array.from(p?.name||'投递').slice(0,2).join('')}</span><div><strong>{p?.name||'方案已删除'}</strong><small>{unavailable||`${status.visible&&b.visible?'正在显示':b.visible?'随总开关显示':'已隐藏'}`}</small>{b.layoutNote&&<small className="bookmark-layout-note">{b.layoutNote}</small>}</div><button aria-label={`配置书签 ${index+1}`} aria-expanded={editing===b.id} disabled={locked} onClick={()=>edit(b)}>{editing===b.id?<ChevronUp size={14}/>:<ChevronDown size={14}/>}配置</button></div>
+   <div className="bookmark-config-head"><span className="bookmark-mini"><Bookmark size={13}/>{b.shortName||Array.from(p?.name||'投递').slice(0,2).join('')}</span><div><strong>{p?.name||'方案已删除'}</strong><small>{unavailable||`${status.visible&&b.visible?'正在显示':b.visible?'随总开关显示':'已隐藏'} · ${b.autoExecute?'松手即整理':'抽屉内确认'}`}</small>{b.layoutNote&&<small className="bookmark-layout-note">{b.layoutNote}</small>}</div><button aria-label={`配置书签 ${index+1}`} aria-expanded={editing===b.id} disabled={locked} onClick={()=>edit(b)}>{editing===b.id?<ChevronUp size={14}/>:<ChevronDown size={14}/>}配置</button></div>
    {editing===b.id&&draft&&<div className="bookmark-config-form">
     <div className="bookmark-fields"><label>绑定方案<Select aria-label={`书签 ${index+1} 绑定方案`} disabled={locked} value={draft.profileId||''} onChange={e=>setDraft({...draft,profileId:e.target.value})}>{unavailable&&<option value={draft.profileId||''}>{unavailable}</option>}{status.profiles.filter(p=>p.enabled&&(p.id===b.profileId||!items.some(other=>other.id!==b.id&&other.profileId===p.id))).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</Select></label><label>两字简称<input aria-label="书签简称" maxLength={8} value={draft.shortName} placeholder="自动取前两字" disabled={locked} onChange={e=>setDraft({...draft,shortName:e.target.value})} onBlur={e=>setDraft(cur=>cur?{...cur,shortName:Array.from(e.target.value.trim()).slice(0,2).join('')}:cur)}/>{Array.from(draft.shortName).length>2&&<small className="monitor-error">简称最多 2 个字</small>}</label></div>
     <fieldset className="bookmark-color-options" disabled={locked}><legend>标签颜色</legend>{bookmarkColors.map(([color,name])=><label key={color} className={`tone-${color} ${draft.color===color?'is-selected':''}`}><input type="radio" name={`bookmark-color-${b.id}`} checked={draft.color===color} onChange={()=>setDraft({...draft,color})}/><i/>{name}</label>)}</fieldset>
     <label className="bookmark-show"><input type="checkbox" disabled={locked} checked={draft.visible} onChange={e=>setDraft({...draft,visible:e.target.checked})}/>显示这个入口</label>
+    <div className="bookmark-auto-mode">
+     <label className="bookmark-show"><input type="checkbox" disabled={locked} checked={!!draft.autoExecute} onChange={e=>setDraft({...draft,autoExecute:e.target.checked})}/>松手即整理（拖入后直接执行，免点确认）</label>
+     <small className="settings-muted">{draft.autoExecute?'安全熔断已启用：仅对已获读写授权、无冲突/无回收暂存且 ≤ 50 项的文件自动执行；规则修改后自动暂停确认，完成后可一键撤销。':'默认模式：拖入后直接在书签抽屉内点击「立即执行」，无需切换主窗口。'}</small>
+    </div>
     <div className="bookmark-config-actions"><button aria-label={`上移书签 ${index+1}`} disabled={locked||index===0} onClick={()=>void reorder(index,-1).catch(()=>{})}><ArrowUp size={13}/>上移</button><button aria-label={`下移书签 ${index+1}`} disabled={locked||index===items.length-1} onClick={()=>void reorder(index,1).catch(()=>{})}><ArrowDown size={13}/>下移</button><button className="button-danger-quiet" disabled={locked||items.length===1} onClick={()=>setRemove(b.id)}><Trash2 size={13}/>移除</button><button disabled={locked} onClick={()=>{clearPreview();setEditing(null);setDraft(null);setDraftNotice('');}}>放弃本次修改</button><button className="button-accent bookmark-save" disabled={locked||Array.from(draft.shortName).length>2} onClick={()=>void saveItem().catch(()=>{})}>保存入口</button></div>
     {remove===b.id&&<div className="bookmark-remove-confirm">只移除此书签，方案和文件都会保留。<button disabled={locked} onClick={()=>void onSave(items.filter(item=>item.id!==b.id).map(bookmarkConfig)).then(()=>setRemove(null)).catch(()=>{})}>确认移除书签</button><button disabled={locked} onClick={()=>setRemove(null)}>取消</button></div>}
    </div>}

@@ -35,11 +35,11 @@ test('execution and undo each require a separate checked confirmation; queued ta
  expect(await page.evaluate(()=>(window as any).workflowCalls.filter((c:any)=>c.cmd==='plan_execute').length)).toBe(0);
  await page.getByRole('button',{name:'执行所选 1 项',exact:true}).click();
  let modal=page.getByRole('dialog',{name:'确认执行整理',exact:true});
- await expect(modal.getByRole('button',{name:'确认执行',exact:true})).toBeDisabled();
+ await expect(modal.getByRole('button',{name:'确认执行',exact:true})).toBeEnabled();
  await modal.getByRole('button',{name:'返回检查'}).click();
  expect(await page.evaluate(()=>(window as any).workflowCalls.filter((c:any)=>c.cmd==='plan_execute').length)).toBe(0);
  await page.getByRole('button',{name:'执行所选 1 项',exact:true}).click();
- await modal.getByRole('checkbox').check();await modal.getByRole('button',{name:'确认执行',exact:true}).click();
+ await modal.getByRole('button',{name:'确认执行',exact:true}).click();
  await page.getByRole('button',{name:'查看本次历史',exact:true}).click();await expect(page.getByText('完成 1 项')).toBeVisible();
  await expect(page.getByRole('dialog',{name:'操作批次详情',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'撤销本批次…',exact:true}).click();

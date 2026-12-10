@@ -74,8 +74,9 @@ test('multiple monitor states and long paths fit wide and compact desktop layout
  await expect(cards.locator('.monitor-path').first()).toHaveText('D:\\AI_Work\\FileFlow_Test\\下载资料与待整理文件\\输入');
  await expect(cards.locator('.monitor-path').nth(2)).toHaveText('\\\\家庭存储\\共享照片\\2026');
  await page.setViewportSize({width:1440,height:1000});
- const cardBounds=await cards.locator('.monitor-card').evaluateAll(elements=>elements.map(el=>el.getBoundingClientRect().top));
- expect(new Set(cardBounds).size).toBe(1);
+ const cardBounds=await cards.locator('.monitor-card').evaluateAll(elements=>elements.map(el=>{const r=el.getBoundingClientRect();return {top:Math.round(r.top),width:Math.round(r.width)};}));
+ expect(new Set(cardBounds.map(b=>b.top)).size).toBe(3);
+ expect(new Set(cardBounds.map(b=>b.width)).size).toBe(1);
  await page.screenshot({path:'work/monitor-layout-wide.png',fullPage:true});
  await page.setViewportSize({width:1000,height:650});
  await expect.poll(()=>page.locator('.monitor-workspace').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
@@ -123,7 +124,7 @@ test('late responses from a closed directory cannot replace another directory re
 });
 
 test('removed monitor records remain accessible without restarting that monitor',async({page})=>{
- await page.getByRole('button',{name:'已移除监控',exact:true}).click();
+ await page.locator('.folder-monitor-page .panel-more-menu>summary').click();await page.getByRole('button',{name:'已移除监控',exact:true}).click();
  const archive=page.getByRole('dialog',{name:'已移除的监控',exact:true});
  await archive.locator('.monitor-archive-list button').click();
  const dialog=page.getByRole('dialog',{name:'目录运行记录',exact:true});

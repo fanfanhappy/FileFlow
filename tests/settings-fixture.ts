@@ -6,12 +6,10 @@ export const entryFixture={dropzone_status:{visible:false,profileId:'default',pr
 export async function installEntryFixture(page:Page){await page.addInitScript(value=>{(window as any).fileflowEntryFixture=value;},entryFixture);}
 
 export async function openPreferences(page:Page){
- await page.getByRole('button',{name:'设置分组：扫描与整理',exact:true}).click();
- const advanced=page.locator('.global-settings-fields>.settings-preference-details');
- if(!await advanced.evaluate(el=>(el as HTMLDetailsElement).open))await advanced.locator(':scope>summary').click();
- for(const item of await advanced.locator(':scope>.settings-preference-details').all())if(!await item.evaluate(el=>(el as HTMLDetailsElement).open))await item.locator(':scope>summary').click();
+ await page.getByRole('button',{name:'设置分组：常规与默认',exact:true}).click();
+ const more=page.locator('.settings-flat-details');
+ if(await more.count()&&!await more.evaluate(el=>(el as HTMLDetailsElement).open))await more.locator(':scope>summary').click();
 }
 export async function openMaintenance(page:Page){
- const details=page.locator('.maintenance-details');
- if(!await details.evaluate(el=>(el as HTMLDetailsElement).open))await details.locator(':scope>summary').click();
+ await page.getByRole('button',{name:'设置分组：备份与数据空间',exact:true}).click();
 }

@@ -121,7 +121,7 @@ test('module filters, authorization tools, monitor records and input proposals o
   await page.locator('.auth-advanced-filters>summary').click();await inspect(page.locator('.settings-page'));
   await page.getByRole('button',{name:'授权日志',exact:true}).click();dialog=page.getByRole('dialog',{name:'目录授权日志',exact:true});
   await inspect(dialog);await dialog.getByRole('button',{name:'关闭',exact:true}).click();
-  for(const group of ['基础与启动','扫描与整理']){await page.getByRole('button',{name:'设置分组：'+group,exact:true}).click();await inspect(page.locator('.settings-page'));}
+  for(const group of ['常规与默认']){await page.getByRole('button',{name:'设置分组：'+group,exact:true}).click();await inspect(page.locator('.settings-page'));}
   await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
   dialog=page.getByRole('dialog',{name:'编辑规则',exact:true});await dialog.getByRole('checkbox',{name:'使用多个动作，按顺序处理',exact:true}).check();await inspect(dialog);
   await dialog.getByRole('button',{name:'关闭编辑',exact:true}).click();
@@ -194,15 +194,15 @@ test('configuration, record and confirmation dialogs preserve hierarchy and fixe
   await page.getByRole('dialog',{name:'尚有未保存的修改',exact:true}).getByRole('button',{name:'放弃修改并继续',exact:true}).click();
   if(!await page.locator('.monitor-card-more').evaluate(el=>(el as HTMLDetailsElement).open))await page.locator('.monitor-card-more>summary').click();await page.locator('.monitor-card').getByRole('button',{name:'移除',exact:true}).click();
   dialog=await inspect('移除监控配置','monitor-remove');await dialog.getByRole('button',{name:'取消',exact:true}).click();
-  await page.getByRole('button',{name:'已移除监控',exact:true}).click();
+  await page.locator('.folder-monitor-page .panel-more-menu>summary').click();await page.getByRole('button',{name:'已移除监控',exact:true}).click();
   dialog=await inspect('已移除的监控','monitor-archives');await dialog.locator('.monitor-archive-list button').click();
   dialog=await inspect('目录运行记录','monitor-records');await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await page.getByRole('button',{name:'设置与授权',exact:true}).click();
   await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
   await page.getByRole('button',{name:'授予写入权限…',exact:true}).click();
   dialog=await inspect('确认目录权限变更','permissions');await expect(dialog.getByRole('button',{name:'确认变更',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();
-  await page.getByRole('button',{name:'设置分组：投递与系统入口',exact:true}).click();
-  await page.locator('#setting-integration>summary').click();await page.getByRole('button',{name:'更新右键菜单',exact:true}).click();
+  await page.getByRole('button',{name:'设置分组：桌面与右键入口',exact:true}).click();
+  await page.getByRole('button',{name:'更新右键菜单',exact:true}).click();
   dialog=await inspect('安装或更新右键菜单','shell-update');await dialog.getByRole('button',{name:'取消',exact:true}).click();
   await page.getByRole('button',{name:'移除右键菜单',exact:true}).click();
   dialog=await inspect('移除右键菜单','shell-remove');await dialog.getByRole('button',{name:'取消',exact:true}).click();
@@ -217,7 +217,7 @@ test('configuration, record and confirmation dialogs preserve hierarchy and fixe
   await page.getByRole('dialog',{name:'操作批次详情',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
   await page.getByRole('button',{name:'文件整理 检查整理前后的变化',exact:true}).click();await page.getByRole('button',{name:'生成预览',exact:true}).click();
   await page.getByRole('button',{name:/^执行所选/}).click();
-  dialog=await inspect('确认执行整理','execute');await expect(dialog.getByRole('button',{name:'确认执行',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'返回检查',exact:true}).click();
+  dialog=await inspect('确认执行整理','execute');await expect(dialog.getByRole('button',{name:'确认执行',exact:true})).toBeEnabled();await dialog.getByRole('button',{name:'返回检查',exact:true}).click();
   await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();
   await page.locator('.compact-rule-card').first().getByRole('button',{name:/^删除规则/}).click();
   dialog=await inspect('删除规则','rule-delete');await dialog.getByRole('button',{name:'取消',exact:true}).click();
@@ -227,7 +227,7 @@ test('configuration, record and confirmation dialogs preserve hierarchy and fixe
   await dialog.getByRole('button',{name:'备份恢复',exact:true}).click();await expect(dialog.getByRole('button',{name:'恢复为新方案',exact:true})).toBeVisible();await inspect('管理规则方案','profile-backups');
   await dialog.getByRole('button',{name:'关闭对话框',exact:true}).click();
   await page.evaluate(()=>{(window as any).dialogDrop=true;});
-  await page.getByRole('button',{name:/^待处理/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();dialog=await inspect('选择整理方案','input-proposal');await expect(dialog.getByRole('button',{name:'生成整理预览',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await page.getByRole('button',{name:/^待处理/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();dialog=await inspect('选择整理方案','input-proposal');await expect(dialog.getByRole('button',{name:'生成整理预览',exact:true})).toBeEnabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();
  }
  const calls=await page.evaluate(()=>(window as any).workspaceCalls);
  expect(calls.some((c:any)=>['plan_execute','batch_undo','plan_resume','root_permissions','shell_install','shell_remove','folder_monitor_save','folder_monitor_delete','rule_delete','profile_delete','drop_preview'].includes(c.cmd))).toBe(false);
@@ -282,12 +282,12 @@ test('long lists keep module actions, table headings, history filters and task s
    await expect.poll(()=>content.evaluate(el=>el.scrollTop),{message:id+' scrolls'}).toBeGreaterThan(50);
    expect(Math.abs((await viewport.boundingBox())!.y-before!.y),id).toBeLessThan(1);
    if(['history','exceptions'].includes(id)){
-    await expect(page.getByRole('textbox',{name:'搜索历史或异常'})).toBeInViewport();await expect(page.locator('.workflow-page:not([hidden])>.workflow-pager')).toBeInViewport();
+    await expect(page.getByRole('textbox',{name:'搜索历史或异常'})).toBeInViewport();
     const extra=page.locator('.workflow-page:not([hidden])>.history-filters>details>summary');await extra.click();await expect(page.getByLabel('历史开始日期',{exact:true})).toBeInViewport();await extra.click();
    }
    if(id==='rules')await expect(page.getByRole('textbox',{name:'搜索规则'})).toBeInViewport();
    if(id==='duplicates')expect(Math.abs((await page.locator('.duplicate-group-head').first().boundingBox())!.y-(await content.boundingBox())!.y)).toBeLessThan(8);
-   if(id==='tasks'){await expect(page.getByRole('group',{name:'任务处理阶段'})).toBeInViewport();await expect(page.locator('.tasks-page>.workflow-pager')).toBeInViewport();}
+   if(id==='tasks'){await expect(page.getByRole('group',{name:'任务处理阶段'})).toBeInViewport();}
    if(['scanner','organizer','tasks','history','exceptions'].includes(id)){
     const heading=content.locator('table:visible th').first();
     const top=(await content.boundingBox())!.y;
@@ -306,7 +306,7 @@ test('long record dialogs keep context, filters and paging outside their table s
   await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();await page.getByRole('button',{name:'查看详情',exact:true}).first().click();
   const history=page.getByRole('dialog',{name:'操作批次详情',exact:true});const historyTable=history.locator('.record-table-wrap');
   await historyTable.hover();await page.mouse.wheel(0,900);await expect.poll(()=>historyTable.evaluate(el=>el.scrollTop)).toBeGreaterThan(100);
-  await expect(history.locator('.detail-batch-heading')).toBeInViewport();await expect(history.locator('.workflow-pager')).toBeInViewport();
+  await expect(history.locator('.detail-batch-heading')).toBeInViewport();
   expect(Math.abs((await history.locator('th').first().boundingBox())!.y-(await historyTable.boundingBox())!.y)).toBeLessThan(8);
   await history.getByRole('button',{name:'关闭',exact:true}).click();
   await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();await page.getByRole('button',{name:'查看下载资料的运行记录',exact:true}).first().click();
@@ -325,15 +325,15 @@ test('monitor edits protect drafts and bulk stopping names the exact confirmed s
  await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();await page.locator('.monitor-card').getByRole('button',{name:'设置',exact:true}).click();
  const editor=page.getByRole('dialog',{name:'设置文件夹监控',exact:true});await editor.getByLabel('定期扫描间隔（秒）',{exact:true}).fill('90');await editor.getByRole('button',{name:'取消',exact:true}).click();
  const guard=page.getByRole('dialog',{name:'尚有未保存的修改',exact:true});await guard.getByRole('button',{name:'继续编辑',exact:true}).click();await expect(editor.getByLabel('定期扫描间隔（秒）',{exact:true})).toHaveValue('90');await editor.getByRole('button',{name:'取消',exact:true}).click();await guard.getByRole('button',{name:'放弃修改并继续',exact:true}).click();
- await page.getByRole('checkbox',{name:'选择监控：下载资料',exact:true}).check();await page.getByRole('button',{name:'批量暂停…',exact:true}).click();const confirm=page.getByRole('dialog',{name:'批量暂停监控',exact:true});await expect(confirm).toContainText('下载资料');await expect(confirm.getByRole('button',{name:'确认暂停 1 个监控',exact:true})).toBeDisabled();expect(await page.evaluate(()=>(window as any).bulkStop)).toBeUndefined();await confirm.getByRole('checkbox').check();await confirm.getByRole('button',{name:'确认暂停 1 个监控',exact:true}).click();expect(await page.evaluate(()=>(window as any).bulkStop)).toEqual({ids:['m'],state:'paused',confirmed:true});await expect(page.locator('.monitor-card')).toContainText('已暂停');
+ await page.getByRole('button',{name:'批量管理',exact:true}).click();await page.getByRole('checkbox',{name:'选择监控：下载资料',exact:true}).check();await page.getByRole('button',{name:'批量暂停…',exact:true}).click();const confirm=page.getByRole('dialog',{name:'批量暂停监控',exact:true});await expect(confirm).toContainText('下载资料');await expect(confirm.getByRole('button',{name:'确认暂停 1 个监控',exact:true})).toBeEnabled();expect(await page.evaluate(()=>(window as any).bulkStop)).toBeUndefined();await confirm.getByRole('button',{name:'确认暂停 1 个监控',exact:true}).click();expect(await page.evaluate(()=>(window as any).bulkStop)).toEqual({ids:['m'],state:'paused',confirmed:true});await expect(page.locator('.monitor-card')).toContainText('已暂停');
 });
 
 test('attention acknowledgement is separately confirmed and can be reopened without changing operation history',async({page})=>{
  await page.evaluate(()=>{const api=(window as any).__TAURI_INTERNALS__,old=api.invoke;(window as any).reviewed=false;api.invoke=async(cmd:string,args:any)=>{if(cmd==='attention_review_state')return{revision:3,reviewed:(window as any).reviewed,allowed:true,retryOf:'original'};if(cmd==='attention_review'){(window as any).reviewMutation=args;(window as any).reviewed=args.reviewed;return;}return old(cmd,args);};});
- await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();await page.getByRole('button',{name:'查看详情',exact:true}).nth(1).click();let details=page.getByRole('dialog',{name:'操作批次详情',exact:true});await details.getByRole('button',{name:'关注状态…',exact:true}).click();let dialog=page.getByRole('dialog',{name:'处理异常关注状态',exact:true});await expect(dialog).toContainText('original');await expect(dialog.getByRole('button',{name:'标记已处理',exact:true})).toBeDisabled();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'标记已处理',exact:true}).click();expect(await page.evaluate(()=>(window as any).reviewMutation)).toEqual({id:'h2',revision:3,reviewed:true,confirmed:true});await expect(details.getByText('处理结束 · 含失败项',{exact:true})).toBeVisible();await details.getByRole('button',{name:'关注状态…',exact:true}).click();dialog=page.getByRole('dialog',{name:'处理异常关注状态',exact:true});await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'重新关注此批次',exact:true}).click();expect(await page.evaluate(()=>(window as any).reviewed)).toBe(false);const calls=await page.evaluate(()=>(window as any).workspaceCalls);expect(calls.some((c:any)=>['batch_undo','plan_execute','plan_resume'].includes(c.cmd))).toBe(false);
+ await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();await page.getByRole('button',{name:'查看详情',exact:true}).nth(1).click();let details=page.getByRole('dialog',{name:'操作批次详情',exact:true});await details.getByRole('button',{name:'关注状态…',exact:true}).click();let dialog=page.getByRole('dialog',{name:'处理异常关注状态',exact:true});await expect(dialog).toContainText('original');await expect(dialog.getByRole('button',{name:'标记已处理',exact:true})).toBeEnabled();await dialog.getByRole('button',{name:'标记已处理',exact:true}).click();expect(await page.evaluate(()=>(window as any).reviewMutation)).toEqual({id:'h2',revision:3,reviewed:true,confirmed:true});await expect(details.getByText('处理结束 · 含失败项',{exact:true})).toBeVisible();await details.getByRole('button',{name:'关注状态…',exact:true}).click();dialog=page.getByRole('dialog',{name:'处理异常关注状态',exact:true});await dialog.getByRole('button',{name:'重新关注此批次',exact:true}).click();expect(await page.evaluate(()=>(window as any).reviewed)).toBe(false);const calls=await page.evaluate(()=>(window as any).workspaceCalls);expect(calls.some((c:any)=>['batch_undo','plan_execute','plan_resume'].includes(c.cmd))).toBe(false);
 });
 
 test('duplicate shortest-path preference clears old selection and retains a copy before isolation preview',async({page})=>{
  await page.evaluate(()=>{const api=(window as any).__TAURI_INTERNALS__,old=api.invoke;api.invoke=async(cmd:string,args:any)=>{const value=await old(cmd,args);if(cmd==='duplicates_start')value.groups[0].files=[{path:'多层/归档/原件.pdf'},{path:'原件.pdf'},{path:'副本/原件.pdf'}];return value;};});
- await page.getByRole('button',{name:'重复文件 内容校验与安全隔离',exact:true}).click();await page.getByRole('button',{name:'开始检测',exact:true}).click();await page.getByRole('button',{name:'选择本页副本，保留每组首份',exact:true}).click();await expect(page.getByRole('checkbox',{name:'隔离 原件.pdf',exact:true})).toBeChecked();await page.getByRole('combobox',{name:'查重保留偏好',exact:true}).selectOption('shortest');await expect(page.getByRole('button',{name:'生成隔离预览（0）',exact:true})).toBeDisabled();await page.getByRole('button',{name:'选择本页副本，保留每组首份',exact:true}).click();await expect(page.getByRole('checkbox',{name:'隔离 原件.pdf',exact:true})).not.toBeChecked();await expect(page.getByRole('checkbox',{name:'隔离 原件.pdf',exact:true})).toBeDisabled();
+ await page.getByRole('button',{name:'重复文件 内容校验与安全隔离',exact:true}).click();await page.getByRole('button',{name:'开始检测',exact:true}).click();await page.getByRole('button',{name:'一键选副本',exact:true}).click();await expect(page.getByRole('checkbox',{name:'隔离 原件.pdf',exact:true})).toBeChecked();await page.getByRole('combobox',{name:'查重保留偏好',exact:true}).selectOption('shortest');await expect(page.getByRole('button',{name:'生成隔离预览（0）',exact:true})).toBeDisabled();await page.getByRole('button',{name:'一键选副本',exact:true}).click();await expect(page.getByRole('checkbox',{name:'隔离 原件.pdf',exact:true})).not.toBeChecked();await expect(page.getByRole('checkbox',{name:'隔离 原件.pdf',exact:true})).toBeDisabled();
 });

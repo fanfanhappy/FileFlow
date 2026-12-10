@@ -40,7 +40,7 @@ test('duplicate copies leave an original and only create a preview',async({page}
  await page.goto('/');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');
  await page.getByRole('button',{name:'重复文件 内容校验与安全隔离',exact:true}).click();await page.getByRole('button',{name:'开始检测',exact:true}).click();
  await expect(page.getByText('2 份相同内容',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'选择本页副本，保留每组首份',exact:true}).click();
+ await page.getByRole('button',{name:'一键选副本',exact:true}).click();
  await expect(page.getByRole('checkbox',{name:'隔离 copy.pdf',exact:true})).toBeChecked();
  await expect(page.getByRole('checkbox',{name:'隔离 original.pdf',exact:true})).not.toBeChecked();
  await expect(page.getByRole('checkbox',{name:'隔离 original.pdf',exact:true})).toBeDisabled();

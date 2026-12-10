@@ -16,14 +16,14 @@
   position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;
   /* At most half the viewport leaves room to flip even at its midpoint. */
   max-block-size:min(300px,calc((100dvh - 64px)/2));
-  inline-size:anchor-size(width);min-inline-size:0;max-inline-size:calc(100dvw - 16px);
-  margin:4px 0;padding:4px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
-  border:1px solid #cbd8e7;border-radius:5px;background:#fff;color:#3d5771;
-  box-shadow:0 5px 18px #263e5926;font:inherit;line-height:1.5;white-space:normal;
+  inline-size:max-content;min-inline-size:max(anchor-size(width),184px);max-inline-size:min(max(anchor-size(width),320px),calc(100dvw - 16px));
+  margin:4px 0;padding:5px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  border:1px solid #d4deea;border-radius:10px;background:#fff;color:#334155;
+  box-shadow:0 10px 26px rgba(15,23,42,.13),0 2px 6px rgba(15,23,42,.06);font:inherit;line-height:1.5;white-space:normal;
  }
  select:not([multiple]):where(:not([size]),[size="1"]) option{
-  min-inline-size:0;min-block-size:30px;padding:6px 8px;gap:8px;border-radius:3px;
-  white-space:normal;overflow-wrap:anywhere;line-height:1.5;
+  min-inline-size:0;min-block-size:32px;padding:6px 10px;gap:8px;border-radius:6px;
+  white-space:normal;overflow-wrap:anywhere;line-height:1.45;
  }
  select.short-options{min-inline-size:152px}
  select.short-options::picker(select){inline-size:max-content;min-inline-size:max(anchor-size(width),168px);max-inline-size:min(280px,calc(100dvw - 16px))}

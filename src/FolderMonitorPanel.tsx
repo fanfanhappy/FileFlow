@@ -2,7 +2,7 @@ import {useEditSession} from './EditSessions';
 import {useDraftGuard} from './useDraftGuard';
 import {Select} from './Select';
 import {useEffect,useRef,useState} from 'react';
-import {Folder,History,ShieldCheck,Settings2,Pause,Play,Square,Trash2,Eye,Zap,ChevronRight,Info,Clock3,RefreshCw,Plus,Archive} from 'lucide-react';
+import {Folder,History,Settings2,Pause,Play,Square,Trash2,ChevronRight,Info,RefreshCw,Plus,Archive,MoreHorizontal,PauseCircle} from 'lucide-react';
 import {useRecordLease} from './RecordLease';
 import {Modal} from './Modal';
 import {RootWriteAccess,type AuthorizationChange} from './RootWriteAccess';
@@ -16,7 +16,7 @@ type Run={id:string;monitorId:string;createdAt:number;status:string;message:stri
 type HistorySelection={id:string;name:string;path:string;profileName:string;archived?:boolean};
 
 type RunFilter='all'|'attention'|'pending'|'completed'|'observing';
-const statuses:Record<string,string>={running:'监控中',paused:'已暂停',stopped:'已停止',archived:'已移除',observing:'观察稳定性',preview:'待确认',review:'需人工检查',executing:'自动整理开始',completed:'自动整理完成',cancelled:'已取消',failed:'部分失败',error:'检查失败',unmatched:'无需处理',fallback:'定期扫描模式'};
+const statuses:Record<string,string>={running:'监控中',paused:'已暂停',globalPaused:'全局暂停',stopped:'已停止',archived:'已移除',observing:'观察稳定性',preview:'待确认',review:'需人工检查',executing:'自动整理开始',completed:'自动整理完成',cancelled:'已取消',failed:'部分失败',error:'检查失败',unmatched:'无需处理',fallback:'定期扫描模式'};
 const filters:{value:RunFilter;label:string}[]=[{value:'all',label:'全部记录'},{value:'pending',label:'待确认'},{value:'attention',label:'需关注'},{value:'completed',label:'已完成'},{value:'observing',label:'观察记录'}];
 function runGroup(status:string):RunFilter{
  if(['error','failed','review'].includes(status))return 'attention';
@@ -27,7 +27,7 @@ function runGroup(status:string):RunFilter{
 }
 function tone(status:string){
  if(['error','failed'].includes(status))return 'red';
- if(['review','paused'].includes(status))return 'amber';
+ if(status==='review')return 'amber';
  if(['completed','running'].includes(status))return 'green';
  if(['preview','executing'].includes(status))return 'blue';
  return 'slate';
@@ -42,9 +42,8 @@ function displayPath(path=''){
 function runDate(timestamp:number){return new Date(timestamp*1000).toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'});}
 function runTime(timestamp:number){return new Date(timestamp*1000).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});}
 
-export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,roots,profiles,onPick,onRootsChange,onPreview,onHistory,onDefaults}:{attentionRequest?:number;defaults?:SettingsValues;active:boolean;call:Call;roots:Root[];profiles:Profile[];onPick:()=>Promise<void>;onRootsChange?:(roots:Root[])=>void;onPreview:(p:Preview)=>void;onHistory:(batchId?:string|null)=>void;onDefaults?:()=>void}){
- const [onlyAttention,setOnlyAttention]=useState(false),[attentionIds,setAttentionIds]=useState<string[]>([]),[chosen,setChosen]=useState(new Set<string>()),[bulk,setBulk]=useState<'paused'|'stopped'|null>(null),[bulkChecked,setBulkChecked]=useState(false),[writeRootId,setWriteRootId]=useState<string|null>(null);
- useEffect(()=>{if(attentionRequest)setOnlyAttention(true);},[attentionRequest]);
+export function FolderMonitorPanel({defaults,active,call,roots,profiles,onPick,onRootsChange,onPreview,onHistory,onDefaults}:{defaults?:SettingsValues;active:boolean;call:Call;roots:Root[];profiles:Profile[];onPick:()=>Promise<void>;onRootsChange?:(roots:Root[])=>void;onPreview:(p:Preview)=>void;onHistory:(batchId?:string|null)=>void;onDefaults?:()=>void}){
+ const [onlyAttention,setOnlyAttention]=useState(false),[attentionIds,setAttentionIds]=useState<string[]>([]),[batchMode,setBatchMode]=useState(false),[chosen,setChosen]=useState(new Set<string>()),[bulk,setBulk]=useState<'paused'|'stopped'|null>(null),[writeRootId,setWriteRootId]=useState<string|null>(null);
  const [globalPaused,setGlobalPaused]=useState(false),[globalStatusError,setGlobalStatusError]=useState(''),[globalReady,setGlobalReady]=useState(false);
  useEffect(()=>{if(!active)return;let live=true,polling=false;async function refresh(){if(polling)return;polling=true;try{const value=await call<{monitoringPaused:boolean}>('desktop_status');if(live&&value){setGlobalPaused(value.monitoringPaused);setGlobalReady(true);setGlobalStatusError('');}}catch(e){if(live){setGlobalReady(false);setGlobalStatusError('全局监控状态暂不可用：'+String(e));}}finally{polling=false;}}void refresh();const timer=setInterval(()=>void refresh(),3000);return()=>{live=false;clearInterval(timer);};},[active]);
  const [items,setItems]=useState<Monitor[]>([]),[runs,setRuns]=useState<Run[]>([]),[draft,setDraft]=useState<Monitor|null>(null),[excluded,setExcluded]=useState(''),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[removing,setRemoving]=useState<Monitor|null>(null);
@@ -82,36 +81,61 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
  const countFor=(filter:RunFilter)=>{const sum=Object.entries(runCounts).filter(([s])=>filter==='all'||runGroup(s)===filter).reduce((n,[,c])=>n+c,0);if(filter==='all')return Math.max(sum,runFilter==='all'?runTotal:0,historyRows.length);return Object.keys(runCounts).length?sum:historyRows.filter(r=>runGroup(r.status)===filter).length;};
  return <><section className="workflow-page folder-monitor-page" hidden={!active}>
   <div className="panel-head"><b>文件夹监控</b><div className="workflow-toolbar">
-   <button disabled={busy||!globalReady} onClick={()=>void action(async()=>{await call('desktop_action',{action:globalPaused?'resume':'pause'});const value=await call<{monitoringPaused:boolean}>('desktop_status');setGlobalPaused(value.monitoringPaused);})}>{globalPaused?'恢复全部监控':'暂停全部监控'}</button>
-   <button disabled={busy} onClick={onDefaults}>新监控默认值</button>
-   <button disabled={busy} onClick={()=>setArchiveOpen(true)}><Archive size={14}/>已移除监控</button>
+   <button className={globalPaused?'button-accent':undefined} disabled={busy||!globalReady} onClick={()=>void action(async()=>{await call('desktop_action',{action:globalPaused?'resume':'pause'});const value=await call<{monitoringPaused:boolean}>('desktop_status');setGlobalPaused(value.monitoringPaused);})}>{globalPaused?'恢复全部监控':'暂停全部监控'}</button>
    <button disabled={busy} onClick={()=>void refresh()}><RefreshCw size={14}/>刷新</button>
-   <button disabled={busy} onClick={()=>void onPick()}><Folder size={14}/>添加授权目录</button>
+   <details className="panel-more-menu"><summary aria-label="更多监控操作"><MoreHorizontal size={15}/>更多</summary><div className="panel-more-popover"><button disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');onDefaults?.();}}><Settings2 size={14}/>新监控默认值</button><button disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setArchiveOpen(true);}}><Archive size={14}/>已移除监控</button><button disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');void onPick();}}><Folder size={14}/>添加授权目录</button></div></details>
    <button className="primary" disabled={busy||!roots.length||!defaults} onClick={()=>edit()}><Plus size={15}/>新建监控</button>
   </div></div>
   {error&&!draft&&<div className="error" role="alert">{error}</div>}
   <div className="workflow-body monitor-workspace">
-   <div className="monitor-intro"><ShieldCheck size={20}/><div><strong>文件稳定后再处理，默认只生成预览</strong><span>自动整理需单独授权；转入托盘继续监控，明确退出软件后停止。</span></div></div>
    {globalStatusError&&<p className="settings-maintenance-warning" role="status">{globalStatusError}；目录列表保留，将自动重试。</p>}
-   {globalPaused&&<div className="settings-readonly-facts" role="status"><strong>全局暂停中，已启用的目录也不会开始新轮次</strong><p>当前轮次完成后不再开始新轮次，以下目录配置保留。可在上方或系统托盘恢复；不会启用原来已暂停或关闭的目录。</p></div>}
+   {globalPaused&&<div className="monitor-global-banner" role="status"><PauseCircle size={15} aria-hidden="true"/><span><strong>全局监控已暂停</strong> · 已启用的目录暂不开始新轮次，原有配置保留，可在右上角随时恢复。</span></div>}
    <section className="monitor-directory-section" aria-label="监控目录">
-    <div className="monitor-section-heading"><h3>监控目录 <span>{items.length}</span></h3><p>{items.filter(m=>m.state==='running').length} 个已启用<span>·</span>{items.filter(m=>m.state==='paused').length} 个已暂停</p></div>
-    <div className="monitor-list-tools"><label className="workflow-check"><input type="checkbox" checked={onlyAttention} onChange={e=>{setOnlyAttention(e.target.checked);setChosen(new Set());}}/>只看需关注目录（{attentionIds.length}）</label><span>已选 {chosen.size} 个</span><button disabled={busy||!chosen.size} onClick={()=>{setBulk('paused');setBulkChecked(false);setError('');}}>批量暂停…</button><button disabled={busy||!chosen.size} onClick={()=>{setBulk('stopped');setBulkChecked(false);setError('');}}>批量停止…</button></div>
-    <div className="monitor-cards">{items.filter(m=>!onlyAttention||attentionIds.includes(m.id)).map(m=>{
+    <div className="monitor-section-heading">
+     <div className="monitor-heading-left">
+      <h3>监控目录 <span>{items.length}</span></h3>
+      <p>{items.filter(m=>m.state==='running').length} 启用<span>·</span>{items.filter(m=>m.state==='paused').length} 暂停</p>
+     </div>
+     <div className="monitor-heading-right">
+      <label className="monitor-attention-toggle"><input type="checkbox" checked={onlyAttention} onChange={e=>{setOnlyAttention(e.target.checked);setChosen(new Set());}}/>只看需关注（{attentionIds.length}）</label>
+      {items.length>0&&<button type="button" className="monitor-batch-toggle" aria-pressed={batchMode} disabled={busy} onClick={()=>{setBatchMode(v=>!v);setChosen(new Set());}}>{batchMode?'完成批量':'批量管理'}</button>}
+     </div>
+    </div>
+    {batchMode&&items.length>0&&<div className="monitor-list-tools"><span>已选 {chosen.size} 个监控</span><button disabled={busy||!chosen.size} onClick={()=>{setBulk('paused');setError('');}}>批量暂停…</button><button disabled={busy||!chosen.size} onClick={()=>{setBulk('stopped');setError('');}}>批量停止…</button></div>}
+    <div className="monitor-cards">{items.filter(m=>!onlyAttention||attentionIds.includes(m.id)).sort((a,b)=>Number(attentionIds.includes(b.id))-Number(attentionIds.includes(a.id))).map(m=>{
      const root=roots.find(r=>r.id===m.rootId),profile=profiles.find(p=>p.id===m.profileId),latest=runs.find(r=>r.monitorId===m.id),important=latest?.important||(latest&&!['observing','fallback'].includes(latest.status)?latest:null);
-     return <article className={`monitor-card ${m.state}`} key={m.id} data-monitor-id={m.id} aria-label={`监控：${root?.name||'授权目录已移除'}`}>
-      <button className="monitor-card-open" aria-label={`查看${root?.name||'此目录'}的运行记录`} onClick={()=>openHistory({id:m.id,name:root?.name||latest?.rootName||'授权目录已移除',path:displayPath(root?.path||latest?.rootPath),profileName:profile?.name||latest?.profileName||'方案已删除'})}>
-      <div className="monitor-card-header"><span className="monitor-folder-icon"><Folder size={19}/></span><div className="monitor-card-identity"><b>{root?.name||'授权目录已移除'}</b><p className="monitor-path" title={displayPath(root?.path)}>{displayPath(root?.path)||m.rootId}</p></div><StatusBadge status={globalPaused&&m.state==='running'?'paused':m.state}/></div>
-      <div className="monitor-plan"><span>规则方案</span><strong title={profile?.name}>{profile?.name||'方案已删除'}</strong><span className={`monitor-mode ${m.automatic?'automatic':'preview'}`}>{m.automatic?<Zap size={12}/>:<Eye size={12}/>}{m.automatic?'已授权自动整理':'仅生成预览'}</span></div>
-      <span className="monitor-card-check-time">{latest?`最近检查 ${runTime(latest.lastAt||latest.createdAt)}`:'等待首次检查'}</span>
-      <div className={`monitor-latest-box tone-${tone(important?.status||'observing')}`}><div className="monitor-latest-label"><Clock3 size={12}/><span>最近重要结果</span>{important&&<time dateTime={new Date(important.createdAt*1000).toISOString()}>{runTime(important.createdAt)}</time>}</div><p className="monitor-latest" title={cleanTextPath(important?.message||'')}>{cleanTextPath(important?.message||'')||'暂无处理事件，普通检查会持续更新。'}</p></div>
-      <span className="monitor-record-entry"><History size={14}/><strong>运行记录</strong><span>点击查看此目录</span><ChevronRight size={14}/></span>
-      </button>
-      <div className="monitor-card-actions"><label className="workflow-check"><input type="checkbox" aria-label={`选择监控：${root?.name||m.id}`} checked={chosen.has(m.id)} disabled={busy} onChange={e=>setChosen(current=>{const next=new Set(current);e.target.checked?next.add(m.id):next.delete(m.id);return next;})}/>选择</label>
-       <button className="monitor-toggle" disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:m.state==='running'?'paused':'running'}))}>{m.state==='running'?<Pause size={13}/>:<Play size={13}/>}{m.state==='running'?'暂停此目录':'恢复此目录'}</button>
-       <button disabled={busy} onClick={()=>edit(m)}><Settings2 size={13}/>设置</button>
-       <details className="monitor-card-more"><summary>更多操作</summary><div className="monitor-card-more-menu">{m.state!=='stopped'&&<button disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:'stopped'}))}><Square size={12}/>停止监控（保留配置）</button>}<button className="monitor-remove" disabled={busy} onClick={()=>setRemoving(m)}><Trash2 size={13}/>移除</button></div></details>
+     const effectiveStatus=globalPaused&&m.state==='running'?'globalPaused':m.state;
+     const eventTone=tone(important?.status||'observing');
+     const checkAt=latest?(latest.lastAt||latest.createdAt):null;
+     const eventTimeText=important?runTime(important.createdAt):(checkAt?`最近检查 ${runTime(checkAt)}`:'等待首次检查');
+     const openRecords=()=>openHistory({id:m.id,name:root?.name||latest?.rootName||'授权目录已移除',path:displayPath(root?.path||latest?.rootPath),profileName:profile?.name||latest?.profileName||'方案已删除'});
+     return <article className={`monitor-card ${m.state}${globalPaused&&m.state==='running'?' global-paused':''}`} key={m.id} data-monitor-id={m.id} aria-label={`监控：${root?.name||'授权目录已移除'}`}>
+      <div className="monitor-row-top">
+       {batchMode&&<label className="workflow-check monitor-row-check"><input type="checkbox" aria-label={`选择监控：${root?.name||m.id}`} checked={chosen.has(m.id)} disabled={busy} onChange={e=>setChosen(current=>{const next=new Set(current);e.target.checked?next.add(m.id):next.delete(m.id);return next;})}/></label>}
+       <div className="monitor-row-main" onClick={openRecords}>
+        <span className="monitor-folder-icon"><Folder size={18}/></span>
+        <div className="monitor-card-identity">
+         <b>{root?.name||'授权目录已移除'}</b>
+         <p className="monitor-path" title={displayPath(root?.path)}>{displayPath(root?.path)||m.rootId}</p>
+        </div>
+       </div>
+       <div className="monitor-row-controls">
+        <StatusBadge status={effectiveStatus}/>
+        <button className={`monitor-toggle${m.state==='running'?' is-running':' is-paused'}`} disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:m.state==='running'?'paused':'running'}))}>{m.state==='running'?<Pause size={13}/>:<Play size={13}/>}{m.state==='running'?'暂停此目录':'恢复此目录'}</button>
+        <button disabled={busy} onClick={()=>edit(m)}><Settings2 size={13}/>设置</button>
+        <details className="monitor-card-more"><summary aria-label="更多操作" title="更多操作"><MoreHorizontal size={15}/></summary><div className="monitor-card-more-menu">{m.state!=='stopped'&&<button disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:'stopped'}))}><Square size={12}/>停止监控（保留配置）</button>}<button className="monitor-remove" disabled={busy} onClick={()=>setRemoving(m)}><Trash2 size={13}/>移除</button></div></details>
+       </div>
       </div>
+      <button className="monitor-card-open" aria-label={`查看${root?.name||'此目录'}的运行记录`} onClick={openRecords}>
+       <span className="monitor-meta-scheme" title={profile?.name}>{profile?.name||'方案已删除'}</span>
+       <span className="monitor-meta-dot" aria-hidden="true">·</span>
+       <span className={`monitor-meta-mode${m.automatic?' is-auto':''}`}>{m.automatic?'自动整理':'仅预览'}</span>
+       <span className="monitor-meta-divider" aria-hidden="true"/>
+       <span className={`monitor-activity-dot tone-${eventTone}`} aria-hidden="true"/>
+       <span className="monitor-activity-time" title={checkAt?`最近检查 ${runTime(checkAt)}`:undefined}>{eventTimeText}</span>
+       <span className={`monitor-latest tone-${eventTone}`} title={cleanTextPath(important?.message||'')}>{cleanTextPath(important?.message||'')||'暂无处理事件，目录将持续观察'}</span>
+       <span className="monitor-activity-link">运行记录<ChevronRight size={13}/></span>
+      </button>
      </article>;
     })}</div>
     {!items.length&&<div className="monitor-empty"><Folder size={26}/><b>添加第一个监控目录</b><p>{roots.length?'为目录绑定规则方案，先通过预览检查整理结果。':'请先添加一个授权目录，再为其开启文件夹监控。'}</p>{roots.length?<button disabled={busy||!defaults} onClick={()=>edit()}>创建第一个监控</button>:<button className="button-accent" disabled={busy} onClick={()=>void onPick()}>先添加授权目录</button>}</div>}
@@ -119,7 +143,7 @@ export function FolderMonitorPanel({attentionRequest=0,defaults,active,call,root
    <details className="monitor-help"><summary><Info size={14}/>监控说明与注意事项</summary><ul><li>Windows事件监听配合定期扫描补漏，文件连续稳定后才加入处理。</li><li>方案中的旧版监听仅生成待办。相同目录启用独立监控后，建议关闭旧版监听，避免重复提示。</li><li>下载临时文件默认跳过。大小与修改时间稳定不代表下载已完成，建议使用临时扩展名，下载完成后再改为最终名称。</li></ul></details>
   </div>
  </section>
- <Modal open={!!bulk} title={bulk==='paused'?'批量暂停监控':'批量停止监控'} description="仅停止后续轮次，不取消已完成操作" busy={busy} tone="warning" onClose={()=>setBulk(null)} actions={<><button disabled={busy} onClick={()=>setBulk(null)}>取消</button><button className="primary" disabled={busy||!bulkChecked} onClick={()=>void action(async()=>{await call('folder_monitor_bulk_stop',{ids:[...chosen],state:bulk,confirmed:true});setBulk(null);setChosen(new Set());})}>确认{bulk==='paused'?'暂停':'关闭'} {chosen.size} 个监控</button></>}><p>将影响以下 {chosen.size} 个监控。不会启用任何目录，也不会删除文件和运行记录；当前轮次正在执行时会拒绝更改。</p><ul>{items.filter(m=>chosen.has(m.id)).map(m=><li key={m.id}>{roots.find(r=>r.id===m.rootId)?.name||'目录已移除'} · {profiles.find(p=>p.id===m.profileId)?.name||'方案已移除'}</li>)}</ul><label className="workflow-check"><input type="checkbox" checked={bulkChecked} disabled={busy} onChange={e=>setBulkChecked(e.target.checked)}/>我已核对以上监控范围。</label>{error&&<p className="workflow-dialog-error" role="alert">{error}</p>}</Modal>
+ <Modal open={!!bulk} title={bulk==='paused'?'批量暂停监控':'批量停止监控'} description="仅停止后续轮次，不取消已完成操作" busy={busy} tone="warning" onClose={()=>setBulk(null)} actions={<><button disabled={busy} onClick={()=>setBulk(null)}>取消</button><button className="primary" disabled={busy} onClick={()=>void action(async()=>{await call('folder_monitor_bulk_stop',{ids:[...chosen],state:bulk,confirmed:true});setBulk(null);setChosen(new Set());})}>确认{bulk==='paused'?'暂停':'关闭'} {chosen.size} 个监控</button></>}><p>将影响以下 {chosen.size} 个监控。不会启用任何目录，也不会删除文件和运行记录；当前轮次正在执行时会拒绝更改。</p><ul>{items.filter(m=>chosen.has(m.id)).map(m=><li key={m.id}>{roots.find(r=>r.id===m.rootId)?.name||'目录已移除'} · {profiles.find(p=>p.id===m.profileId)?.name||'方案已移除'}</li>)}</ul>{error&&<p className="workflow-dialog-error" role="alert">{error}</p>}</Modal>
  <Modal open={active&&!!selectedHistory} title="目录运行记录" layout="workspace" description="按目录独立查看检查结果、预览及执行记录" className="folder-monitor-records-dialog folder-monitor-page" busy={busy} onClose={()=>setSelectedHistory(null)} actions={<>{selectedHistory?.archived&&<button disabled={busy} onClick={()=>{setSelectedHistory(null);setArchiveOpen(true);}}>返回已移除监控</button>}<button disabled={busy||historyLoading} onClick={()=>setHistoryRevision(v=>v+1)}>刷新记录</button><button disabled={busy} onClick={()=>setSelectedHistory(null)}>关闭</button></>}>
   {selectedHistory&&<><div className="monitor-history-context"><Folder size={20}/><div><strong>{selectedHistory.name}</strong><p>{selectedHistory.path||'原目录路径未记录'}</p><small>{selectedHistory.archived?'最后方案':'当前方案'}：{selectedHistory.profileName}</small></div>{selectedHistory.archived||!items.some(m=>m.id===selectedHistory.id)?<StatusBadge status="archived"/>:<StatusBadge status={items.find(m=>m.id===selectedHistory.id)?.state||'stopped'}/>}</div>
    <section className="monitor-records" aria-label="该目录的运行记录">
