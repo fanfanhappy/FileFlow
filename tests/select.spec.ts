@@ -42,7 +42,7 @@ async function boundedPicker(page:Page,select:Locator){
 }
 
 test('rule condition picker scrolls inside the window, flips above low controls and leaves the dialog in place',async({page})=>{
- await page.getByRole('button',{name:'规则管理',exact:false}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
+ await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true}),select=editor.getByRole('combobox',{name:'文件属性',exact:true});
  for(const [width,height] of [[1440,1000],[1000,650],[1000,560]]){
   await page.setViewportSize({width,height});await select.scrollIntoViewIfNeeded();
@@ -64,38 +64,36 @@ test('rule condition picker scrolls inside the window, flips above low controls 
 });
 
 test('keyboard opens, navigates and commits a rule choice, while Escape only dismisses the picker',async({page})=>{
- await page.getByRole('button',{name:'规则管理',exact:false}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
+ await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true}),select=editor.getByRole('combobox',{name:'文件属性',exact:true});
  await select.focus();await page.keyboard.press('Space');await expect.poll(()=>select.evaluate(el=>el.matches(':open'))).toBe(true);
  await page.keyboard.press('Home');await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
- await expect(select).toHaveValue('nameStartsWith');await expect(select).toBeFocused();
+ await expect(select).toHaveValue('extensions');await expect(select).toBeFocused();
  await select.click();await page.keyboard.press('End');await page.keyboard.press('Escape');
- await expect(select).toHaveValue('nameStartsWith');await expect(editor).toBeVisible();
+ await expect(select).toHaveValue('extensions');await expect(editor).toBeVisible();
  await select.click();await select.getByRole('option',{name:'文件名结尾为',exact:true}).click();await expect(select).toHaveValue('nameEndsWith');
  expect(await page.evaluate(()=>(window as any).selectCalls.some((call:any)=>/execute|rule_save/.test(call.cmd)))).toBe(false);
 });
 
 test('deep conditions retain disabled combination choices and native keyboard skips them',async({page})=>{
  await page.setViewportSize({width:1000,height:650});
- await page.getByRole('button',{name:'规则管理',exact:false}).click();await page.getByRole('button',{name:'编辑规则：深层组合条件',exact:true}).click();
+ await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'编辑规则：深层组合条件',exact:true}).click();
  const select=page.getByRole('dialog',{name:'编辑规则',exact:true}).getByRole('combobox',{name:'文件属性',exact:true}).last();
  await boundedPicker(page,select);await expect(select.locator('option:disabled')).toHaveCount(3);
  expect((await select.boundingBox())!.width).toBeGreaterThan(140);await page.screenshot({path:'work/selects/deep-condition.png'});
- await page.keyboard.press('End');await page.keyboard.press('Enter');await expect(select).toHaveValue('readonly');
+ await page.keyboard.press('End');await page.keyboard.press('Enter');await expect(select).toHaveValue('system');
 });
 
-test('scanner directory and profile menus wrap long paths without widening the workspace and stay bounded after resize',async({page})=>{
- const root=page.getByRole('combobox',{name:'扫描目录',exact:true}),profile=page.getByRole('combobox',{name:'当前规则方案',exact:true});
+test('workspace profile menu wraps long names without widening the workspace and stays bounded after resize',async({page})=>{
+ const profile=page.getByRole('combobox',{name:'当前规则方案',exact:true});
  for(const [width,height] of [[1380,810],[1000,650]]){
-  await page.setViewportSize({width,height});await boundedPicker(page,root);
+  await page.setViewportSize({width,height});await boundedPicker(page,profile);
   await page.screenshot({path:`work/selects/directory-${width}.png`});await page.keyboard.press('End');await page.keyboard.press('Enter');
-  await expect(root).toHaveValue('root-39');await boundedPicker(page,profile);await page.keyboard.press('Escape');
-  const selected=root.locator('selectedcontent');expect(await selected.evaluate(el=>el.scrollWidth)).toBeGreaterThan(await selected.evaluate(el=>el.clientWidth));
-  expect((await root.boundingBox())!.width-(await root.locator('button').boundingBox())!.width).toBeGreaterThan(18);
+  await expect(profile).toHaveValue('profile-34');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   await page.screenshot({path:`work/selects/directory-closed-${width}.png`});
  }
- await root.click();await page.setViewportSize({width:1120,height:600});
+ await profile.click();await page.setViewportSize({width:1120,height:600});
  const rect=(await openPickerMetrics(page)).rect;expect(rect.bottom).toBeLessThanOrEqual(600);expect(rect.right).toBeLessThanOrEqual(1120);
  await page.keyboard.press('Escape');
 });
@@ -114,7 +112,7 @@ test('monitor configuration and global settings share the bounded picker inside 
 test('classic rendering fallback preserves native options, labels and selected values',async({page})=>{
  // Simulate the classic appearance path; this does not replace testing an old runtime.
  await page.addStyleTag({content:'select,select::picker(select){appearance:auto!important}'});
- const root=page.getByRole('combobox',{name:'扫描目录',exact:true});await root.selectOption('root-39');
- await expect(root).toHaveValue('root-39');await expect(root.locator('option')).toHaveCount(41);
- expect((await root.boundingBox())!.x+(await root.boundingBox())!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+ const profile=page.getByRole('combobox',{name:'当前规则方案',exact:true});await profile.selectOption('profile-34');
+ await expect(profile).toHaveValue('profile-34');await expect(profile.locator('option')).toHaveCount(35);
+ expect((await profile.boundingBox())!.x+(await profile.boundingBox())!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });

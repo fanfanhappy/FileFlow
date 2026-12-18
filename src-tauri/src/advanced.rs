@@ -49,21 +49,27 @@ pub fn explain(c: &Condition, e: &Entry) -> Explanation {
         Condition::Not { condition } => vec![explain(condition, e)],
         _ => vec![],
     };
+    let outcome = crate::core::evaluate(c, e);
+    let mut actual = format!(
+        "名称={}；路径={}；大小={} B；创建={}；修改={}；隐藏={}；系统={}；只读={}；类型={}",
+        e.name,
+        e.path,
+        e.size,
+        date_label(e.created),
+        date_label(e.modified),
+        e.hidden,
+        e.system,
+        e.readonly,
+        file_type(&e.extension)
+    );
+    if outcome == crate::core::MatchOutcome::Indeterminate {
+        actual
+            .push_str("；状态=文件无法读取或所需元数据缺失（按无法判断处理，不会触发否定误命中）");
+    }
     Explanation {
         condition: serde_json::to_string(c).unwrap_or_default(),
-        matched: crate::core::matches(c, e),
-        actual: format!(
-            "名称={}；路径={}；大小={} B；创建={}；修改={}；隐藏={}；系统={}；只读={}；类型={}",
-            e.name,
-            e.path,
-            e.size,
-            date_label(e.created),
-            date_label(e.modified),
-            e.hidden,
-            e.system,
-            e.readonly,
-            file_type(&e.extension)
-        ),
+        matched: outcome == crate::core::MatchOutcome::Matched,
+        actual,
         children,
     }
 }

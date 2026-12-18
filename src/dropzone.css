@@ -306,3 +306,125 @@ html[data-surface=dropzone] #root{height:100vh}
   .bookmark-surface,.bookmark-surface.is-fixed-canvas,.bookmark-surface button,.bookmark-trigger>svg,.bookmark-dot,.bookmark-status>svg,.bookmark-card-body,.bookmark-drop-well{transition:none}
   .bookmark-detail,.bookmark-surface.is-collapsing .bookmark-detail,.bookmark-surface.is-dragging .bookmark-status>svg{animation:none}
 }
+
+
+/* Dark Mode support for floating desktop bookmarks */
+[data-theme="dark"] .bookmark-surface {
+  --accent: #6c8cff;
+  --ink: #e6edf3;
+  --tint: #182030;
+  --line: #2d3c56;
+  background: var(--tint);
+  color: var(--ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+[data-theme="dark"] .bookmark-surface.tone-mint {
+  --accent: #2dd4bf;
+  --ink: #d5f5ef;
+  --tint: #132629;
+  --line: #234c50;
+}
+[data-theme="dark"] .bookmark-surface.tone-amber {
+  --accent: #fbbf24;
+  --ink: #fef3c7;
+  --tint: #261f14;
+  --line: #544222;
+}
+[data-theme="dark"] .bookmark-surface.tone-violet {
+  --accent: #a78bfa;
+  --ink: #ede9fe;
+  --tint: #1f1a33;
+  --line: #40336b;
+}
+[data-theme="dark"] .bookmark-surface.is-fixed-canvas,
+[data-theme="dark"] .bookmark-surface:not(.is-fixed-canvas) {
+  background: linear-gradient(180deg, #1b2436 0%, var(--tint) 100%);
+  border-color: color-mix(in srgb, var(--accent) 45%, #334155);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+[data-theme="dark"] .bookmark-trigger {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 18%, #182030), color-mix(in srgb, var(--accent) 26%, #141b28)) !important;
+  color: var(--accent) !important;
+}
+[data-theme="dark"] .bookmark-card-body {
+  background: #161d2b !important;
+  color: #e6edf3;
+}
+[data-theme="dark"] .bookmark-drop-well {
+  background: #1e2738 !important;
+  border-color: #33435e !important;
+  color: #cbd5e1 !important;
+}
+[data-theme="dark"] .bookmark-drop-well:hover {
+  background: color-mix(in srgb, var(--accent) 14%, #1e2738) !important;
+  border-color: color-mix(in srgb, var(--accent) 65%, #33435e) !important;
+}
+[data-theme="dark"] .is-dragging .bookmark-drop-well {
+  background: color-mix(in srgb, var(--accent) 22%, #1e2738) !important;
+  border-color: var(--accent) !important;
+}
+[data-theme="dark"] .bookmark-card-title > strong,
+[data-theme="dark"] .bookmark-card-top > strong {
+  color: #f1f5f9;
+}
+[data-theme="dark"] .bookmark-auto-pill {
+  background: color-mix(in srgb, var(--accent) 22%, #161d2b);
+  color: var(--accent);
+}
+[data-theme="dark"] .bookmark-action-panel {
+  border-color: color-mix(in srgb, var(--accent) 36%, #2e3d56);
+  background: color-mix(in srgb, var(--accent) 10%, #1b2436);
+}
+[data-theme="dark"] .bookmark-action-panel.is-done {
+  border-color: rgba(74, 222, 128, 0.32);
+  background: rgba(22, 163, 74, 0.14);
+}
+[data-theme="dark"] .bookmark-action-summary.is-done {
+  color: #4ade80;
+}
+[data-theme="dark"] .bookmark-inline-btns .bm-btn-undo {
+  background: rgba(22, 163, 74, 0.16) !important;
+  color: #4ade80 !important;
+  border-color: rgba(74, 222, 128, 0.35) !important;
+}
+[data-theme="dark"] .bookmark-inline-btns .bm-btn-undo:hover {
+  background: rgba(22, 163, 74, 0.26) !important;
+}
+[data-theme="dark"] .bookmark-inline-btns .bm-btn-ghost {
+  background: #1e2738 !important;
+  color: #cbd5e1 !important;
+  border-color: #33435e !important;
+}
+[data-theme="dark"] .bookmark-inline-btns .bm-btn-ghost:hover {
+  background: #28354d !important;
+  color: #ffffff !important;
+}
+[data-theme="dark"] .bookmark-card-top > small,
+[data-theme="dark"] .bookmark-drop-well small,
+[data-theme="dark"] .bookmark-status {
+  color: #9fb0c7;
+}
+[data-theme="dark"] .bookmark-status.is-error {
+  color: #f87171;
+}
+[data-theme="dark"] .bookmark-quick-icons > button {
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+}
+[data-theme="dark"] .bookmark-quick-icons > button:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+}
+[data-theme="dark"] .bookmark-menu,
+[data-theme="dark"] .bookmark-menu button {
+  background: #1e2738;
+  border-color: #2e3d56;
+  color: #e2e8f0;
+}
+[data-theme="dark"] .bookmark-menu button:hover {
+  background: #28354d;
+  color: #ffffff;
+}
+[data-theme="dark"] .bookmark-menu-cancel {
+  color: #f87171;
+}

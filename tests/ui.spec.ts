@@ -15,13 +15,13 @@ test('desktop shell, scanner hierarchy, rule saving and preview require explicit
    if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;switch(cmd){case 'profiles_list':return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];case 'root_list':return[root];case 'rules_list':return rules;case 'scan_latest':case 'scan_start':return scan;case 'rule_save':rules.push(args.rule);return;case 'preview_create':return{batch:{id:'batch',rootId:'fixture',profileId:'default',profileName:'默认方案',status:'preview',token:'token'},rows:[{id:'op',source:file.path,target:'文档归档\\report.pdf',targetRootName:root.name,rule:'PDF 文档归档',state:'blocked',action:'move',matchedRules:['PDF 文档归档'],reasons:['目标目录只有只读权限']}],counts:{blocked:1},total:1,offset:0};default:throw new Error('Unexpected command: '+cmd);}
   }}});
  });
- await page.goto('/');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('fixture');
+ await page.goto('/');await page.locator('aside').getByRole('button',{name:/^FileFlow 测试/}).click();await page.getByRole('tab',{name:'文件',exact:true}).click();
  await expect(page.getByText('资料',{exact:true})).toBeVisible();
  await expect(page.getByText('report.pdf',{exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'展开',exact:true}).click();
  await expect(page.getByText('report.pdf',{exact:true})).toBeVisible();
  await page.screenshot({path:'work/scanner.png',fullPage:true});
- await page.getByRole('button',{name:'规则管理'}).click();
+ await page.getByRole('tab',{name:'规则流',exact:true}).click();
  await page.getByRole('button',{name:'新建规则',exact:true}).click();
  await page.getByLabel('规则名称',{exact:true}).fill('PDF 文档归档');
  await page.getByRole('button',{name:'验证并保存'}).click();
@@ -31,11 +31,11 @@ test('desktop shell, scanner hierarchy, rule saving and preview require explicit
  await page.setViewportSize({width:1000,height:650});
  await page.screenshot({path:'work/rules-cards-compact.png',fullPage:true});
  await page.setViewportSize({width:1380,height:810});
- await page.getByRole('button',{name:'文件整理 检查整理前后的变化',exact:true}).click();
+ await page.getByRole('tab',{name:/^预览/}).click();
  await page.getByRole('button',{name:'生成预览'}).click();
  await expect(page.getByText('文档归档\\report.pdf',{exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'执行所选 0 项',exact:true})).toBeDisabled();
- await page.getByRole('button',{name:'重复文件'}).click();
+ await page.getByRole('tab',{name:'查重',exact:true}).click();
  await expect(page.getByRole('button',{name:'开始检测',exact:true})).toBeEnabled();
 });
 
@@ -57,13 +57,12 @@ test('rule cards preserve independent drafts, save independently and keep JSON e
    throw Error('unexpected command '+cmd);
   }}});
  });
- await page.goto('/');await page.getByRole('button',{name:'规则管理'}).click();
+ await page.goto('/');await page.getByRole('tab',{name:'规则流',exact:true}).click();
  const cards=page.locator('.compact-rule-card');
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
  await expect(cards).toHaveCount(3);
- const iconBackgrounds=await cards.locator('.rule-card-icon').evaluateAll(items=>items.map(item=>getComputedStyle(item).backgroundColor));
- expect(new Set(iconBackgrounds).size).toBe(3);
  const originalColors=await cards.evaluateAll(items=>items.map(item=>item.getAttribute('data-tone')));
+ expect(new Set(originalColors).size).toBe(3);
  const colorIdentity=await cards.evaluateAll(items=>Object.fromEntries(items.map(item=>[item.getAttribute('data-rule-id'),item.getAttribute('data-tone')])));
  await expect(editor).toHaveCount(0);
  await expect(page.getByLabel('规则名称',{exact:true}).first()).not.toBeVisible();
@@ -77,8 +76,8 @@ test('rule cards preserve independent drafts, save independently and keep JSON e
  expect(await cards.evaluateAll(items=>items.map(item=>item.getAttribute('data-tone')))).toEqual(originalColors);
  expect(await page.evaluate(()=>(window as unknown as {savedRuleIds:string[]}).savedRuleIds)).toEqual(['rule-1']);
  await expect(cards.nth(0)).toContainText('文档归档（未保存）');
- await page.getByRole('button',{name:'文件扫描 分析目录与存储空间',exact:true}).click();
- await page.getByRole('button',{name:'规则管理'}).click();
+ await page.getByRole('tab',{name:'文件',exact:true}).click();
+ await page.getByRole('tab',{name:'规则流',exact:true}).click();
  await cards.nth(0).getByRole('button',{name:/^编辑规则/}).click();
  await expect(editor.getByLabel('规则名称',{exact:true})).toHaveValue('文档归档（未保存）');
  await page.keyboard.press('Escape');
@@ -116,7 +115,7 @@ test('rule cards preserve independent drafts, save independently and keep JSON e
  await cards.nth(0).getByRole('button',{name:/^编辑规则/}).click();
  await expect(editor.getByLabel('规则名称',{exact:true})).toHaveValue('文档归档（未保存）');
  await page.evaluate(()=>sessionStorage.setItem('reverseRuleOrder','yes'));
- await page.reload();await page.getByRole('button',{name:'规则管理'}).click();
+ await page.reload();await page.getByRole('tab',{name:'规则流',exact:true}).click();
  await expect(cards).toHaveCount(3);
  expect(await cards.evaluateAll(items=>Object.fromEntries(items.map(item=>[item.getAttribute('data-rule-id'),item.getAttribute('data-tone')])))).toEqual(colorIdentity);
 });
@@ -136,7 +135,7 @@ test('rule switches save status only, block duplicate requests and roll back fai
    throw Error('unexpected command '+cmd);
   }}});
  });
- await page.goto('/');await page.getByRole('button',{name:'规则管理'}).click();
+ await page.goto('/');await page.getByRole('tab',{name:'规则流',exact:true}).click();
  const cards=page.locator('.compact-rule-card');const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
  await expect(cards).toHaveCount(8);
  await page.screenshot({path:'work/rules-color.png',fullPage:true});
@@ -149,7 +148,7 @@ test('rule switches save status only, block duplicate requests and roll back fai
  expect(await page.evaluate(()=>(window as any).toggleRequests.length)).toBe(1);
  await page.evaluate(()=>(window as any).finishToggle(true));
  await expect(toggle).toBeEnabled();await expect(toggle).toHaveAttribute('aria-checked','false');
- await expect(page.locator('.rule-enabled-count')).toContainText('7 条启用');
+ await expect(page.locator('.lh-rules-page .lh-page-stat')).toContainText('7 / 8 启用');
  const persisted=await page.evaluate(()=>(window as any).persistedRules()[0]);
  expect(persisted.name).toBe('文档归档');expect(persisted.enabled).toBe(false);
  await cards.nth(0).getByRole('button',{name:/^编辑规则/}).click();
@@ -195,13 +194,13 @@ test('long scans show live counts and elapsed time and remain cancellable',async
    throw Error('unexpected command '+cmd);
   }}});
  });
- await page.goto('/');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('fixture');
+ await page.goto('/');await page.locator('aside').getByRole('button',{name:/^fixture/}).click();await page.getByRole('tab',{name:'文件',exact:true}).click();
  await page.getByRole('button',{name:'扫描',exact:true}).click();
  await expect(page.getByRole('status')).toContainText('1,234 个文件');
- await expect(page.getByRole('combobox',{name:'扫描目录',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'取消扫描',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'取消扫描',exact:true}).click();
  await expect(page.locator('footer')).toContainText('扫描已取消');
  await expect(page.locator('.scan-progress')).toHaveCount(0);
  await expect(page.getByRole('status',{name:'扫描快照状态'})).toContainText('扫描未完成');
- await expect(page.getByRole('combobox',{name:'扫描目录',exact:true})).toBeEnabled();
+ await expect(page.getByRole('button',{name:'扫描',exact:true})).toBeEnabled();
 });

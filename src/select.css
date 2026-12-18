@@ -38,3 +38,15 @@
   select option::checkmark{color:HighlightText}
  }
 }
+
+[data-theme="dark"] select::picker-icon{color:#9fb0c7}
+[data-theme="dark"] select:not([multiple]):where(:not([size]),[size="1"])::picker(select){
+ border-color:#2d3b52;background:#181f2e;color:#e6edf3;
+ box-shadow:0 14px 32px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.35);
+}
+[data-theme="dark"] select optgroup{color:#8fa3bf}
+[data-theme="dark"] select option{color:#e6edf3;background:transparent}
+[data-theme="dark"] select option::checkmark{color:#7c9bff}
+[data-theme="dark"] select option:checked{background:#1d2b4d;color:#a5c0ff}
+[data-theme="dark"] select option:where(:hover,:focus-visible){background:#253046;outline-color:rgba(112,142,255,.45)}
+[data-theme="dark"] select option:disabled{color:#5e708a}

@@ -6,6 +6,7 @@ export type TourStep={
  act:string;
  page:string;
  selector:string;
+ fallbackSelector?:string;
  title:string;
  body:string;
  tip:string;
@@ -19,15 +20,16 @@ export const tourSteps:TourStep[]=[
   page:'scanner',
   selector:'[data-tour="folder-select"]',
   title:'先选一个文件夹',
-  body:'在这里切换已授权目录，或点击右侧文件夹图标添加新目录（建议先拿「下载」或测试目录试手）。',
+  body:'在左侧目录栏点选已授权文件夹，或点击「+」添加新目录（建议先拿「下载」或测试目录试手）。',
   tip:'🔒 新目录默认只读授权，绝不改动原文件',
-  prefer:'bottom',
+  prefer:'right',
  },
  {
   id:'scan-btn',
   act:'第一幕 · 核心闭环',
   page:'scanner',
   selector:'[data-tour="scan-btn"]',
+  fallbackSelector:'[data-tour="nav-scanner"]',
   title:'一键扫描看容量分布',
   body:'点击后几秒看清音乐、图片、视频、文档各自占了多少空间，还能直接定位大文件。',
   tip:'⚡ 仅读取元数据，万级文件也能秒级出彩条',
@@ -39,7 +41,7 @@ export const tourSteps:TourStep[]=[
   page:'rules',
   selector:'[data-tour="rules-toolbar"]',
   title:'定制规则或直接套模板',
-  body:'规则决定哪些文件去哪里。不想手写条件？点「管理方案」可直接启用现成模板。',
+  body:'规则按顺序从上到下首次命中生效。点「+ 新建规则 ▾」可直接选常用积木或套用场景模板，还能点「试跑」先看覆盖率。',
   tip:'💡 内置微信按月归档 / 下载整理 / 发票报销模板',
   prefer:'bottom',
  },
@@ -69,9 +71,9 @@ export const tourSteps:TourStep[]=[
   page:'organizer',
   selector:'[data-tour="nav-duplicates"]',
   title:'揪出完全相同的重复副本',
-  body:'按文件内容（SHA-256）精准查重，快速清理被重复文件占用的磁盘空间。',
+  body:'点击顶部「查重」标签，按文件内容（SHA-256）精准查重，快速清理被重复文件占用的磁盘空间。',
   tip:'📦 仅隔离选中的副本、保留原件，不直接永久删除',
-  prefer:'right',
+  prefer:'bottom',
  },
  {
   id:'nav-settings',
@@ -79,7 +81,7 @@ export const tourSteps:TourStep[]=[
   page:'organizer',
   selector:'[data-tour="nav-settings"]',
   title:'开启桌面「侧边投递书签」',
-  body:'在「投递与系统入口」开启桌面边缘书签，以后拖文件到屏幕边就能秒生成预览。',
+  body:'在「桌面与右键入口」开启桌面边缘书签，以后拖文件到屏幕边就能一键整理，还可自由拖到任意屏幕边缘。',
   tip:'✨ 还支持一键安装 Windows 右键菜单快捷投递',
   prefer:'right',
  },
@@ -89,7 +91,7 @@ export const tourSteps:TourStep[]=[
   page:'organizer',
   selector:'[data-tour="nav-history"]',
   title:'整理错了？随时一键撤销',
-  body:'每次整理都有完整日志，点进「历史记录」即可一键安全还原；左下角「?」随时可重看本指引。',
+  body:'每次整理都有完整日志，点进「历史与恢复」即可一键安全还原；左下角「?」随时可重看本指引。',
   tip:'↩️ 事务日志撤销 + 覆盖备份 + 回收暂存三重保护',
   prefer:'right',
  },
@@ -150,7 +152,7 @@ export function SpotlightTour({
  useLayoutEffect(()=>{
   if(!open)return;
   const update=()=>{
-   const found=measureSelector(step.selector);
+   const found=measureSelector(step.selector)||(step.fallbackSelector?measureSelector(step.fallbackSelector):null);
    setRect(found);
    if(cardRef.current){
     const cr=cardRef.current.getBoundingClientRect();
@@ -168,7 +170,13 @@ export function SpotlightTour({
   if(!open)return;
   const onKey=(e:KeyboardEvent)=>{
    if(e.key==='Escape'){e.preventDefault();onClose();}
-   else if(e.key==='ArrowRight'||e.key==='Enter'){
+   else if(e.key==='Tab'&&cardRef.current){
+    const focusables=Array.from(cardRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+    if(!focusables.length)return;
+    const first=focusables[0],last=focusables[focusables.length-1];
+    if(e.shiftKey&&(!cardRef.current.contains(document.activeElement)||document.activeElement===first)){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&(!cardRef.current.contains(document.activeElement)||document.activeElement===last)){e.preventDefault();first.focus();}
+   }else if(e.key==='ArrowRight'||(e.key==='Enter'&&!(document.activeElement instanceof HTMLButtonElement))){
     e.preventDefault();
     if(index>=tourSteps.length-1)onClose();
     else setIndex(i=>i+1);

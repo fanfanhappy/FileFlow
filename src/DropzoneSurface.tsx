@@ -27,6 +27,21 @@ export function bookmarkConfig(b:BookmarkConfig):BookmarkConfig {const {id,profi
 function readable(e:unknown){return String(e).replace(/^Error:\s*/,'');}
 export function DropzoneSurface(){
  const fixedCanvas=(window as Window&{__FILEFLOW_DROPZONE_CANVAS__?:string}).__FILEFLOW_DROPZONE_CANVAS__==='fixed';
+ useEffect(()=>{
+  const applyFromStorage=()=>{
+   try{
+    const mode=window.localStorage.getItem('fileflow.themeMode')||'light';
+    const resolved=mode==='system'?(window.matchMedia?.('(prefers-color-scheme: dark)').matches?'dark':'light'):mode==='dark'?'dark':'light';
+    document.documentElement.dataset.theme=resolved;
+   }catch{/* ignore */}
+  };
+  applyFromStorage();
+  const onStorage=(e:StorageEvent)=>{if(!e.key||e.key==='fileflow.themeMode')applyFromStorage();};
+  window.addEventListener('storage',onStorage);
+  let live=true,stop:(()=>void)|undefined;
+  void listen<string>('fileflow:theme-changed',e=>{if(live&&(e.payload==='dark'||e.payload==='light'))document.documentElement.dataset.theme=e.payload;}).then(fn=>{if(live)stop=fn;else fn();}).catch(()=>{});
+  return()=>{live=false;window.removeEventListener('storage',onStorage);stop?.();};
+ },[]);
  const [status,setStatus]=useState<DropzoneStatus|null>(null),[expanded,setExpanded]=useState(false),[collapsing,setCollapsing]=useState(false),[dragging,setDragging]=useState(false),[error,setError]=useState(''),[menu,setMenu]=useState(false),[menuMode,setMenuMode]=useState<'main'|'profile'>('main'),[actionBusy,setActionBusy]=useState<'exec'|'undo'|null>(null),[liveScale,setLiveScale]=useState<number|null>(null),[scaling,setScaling]=useState(false);
  const timer=useRef<ReturnType<typeof setTimeout>|null>(null),collapseTimer=useRef<ReturnType<typeof setTimeout>|null>(null),scaleIdleTimer=useRef<ReturnType<typeof setTimeout>|null>(null),alive=useRef(true),wanted=useRef(false),queue=useRef(Promise.resolve()),drag=useRef(false),justDraggedUntil=useRef(0),hold=useRef(0),inside=useRef(false),edgeRef=useRef<'left'|'right'|'top'>('right');
  const dragStart=useRef<{x:number;y:number;moved:boolean}|null>(null);

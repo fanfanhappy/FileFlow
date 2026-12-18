@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Archive,FolderOpen,Download,Upload,HardDrive} from 'lucide-react';
 import {RetentionPanel} from './RetentionPanel';
 import {Modal} from './Modal';
+import {displayPath} from './Presentation';
 import type {Call,Root} from './domain';
 import type {SettingsValues} from './settings';
 type Backup={id:string;createdAt:number;bytes:number;profiles:number;rules:number;validated?:boolean};
@@ -31,7 +32,7 @@ export function MaintenancePanel({active,roots,call,busy,onLoadDefaults,onRestor
  return <div className="maintenance-panel" hidden={!active}>
   {error&&<div className="workflow-dialog-error" role="alert">{error}</div>}{notice&&<div className="settings-success" role="status">{notice}</div>}
   <section className="settings-section" id="setting-configurationBackups">
-   <div className="settings-card-title"><div><h3><Archive size={17}/>配置备份与恢复</h3><p className="settings-scope">备份规则方案与偏好设置；恢复时生成独立停用副本，不覆盖现有配置。</p></div><span className="settings-backup-latest">{loading?'正在读取…':overview?.backups[0]?`最近备份 ${new Date(overview.backups[0].createdAt*1000).toLocaleString('zh-CN',{hour12:false})}`:'尚无本地备份'}</span></div>
+   <div className="settings-card-title"><div><h3><Archive size={17}/>配置备份与恢复</h3><p className="settings-scope">备份方案与设置；恢复生成停用副本，不覆盖现有配置。</p></div><span className="settings-backup-latest">{loading?'正在读取…':overview?.backups[0]?`最近备份 ${new Date(overview.backups[0].createdAt*1000).toLocaleString('zh-CN',{hour12:false})}`:'尚无本地备份'}</span></div>
    <div className="settings-inline-actions">
     <button className="button-accent" disabled={locked} onClick={()=>void action(async()=>{await call('maintenance_backup');setNotice('已创建本地配置备份，建议另行导出一份保存。');await reload();})}>立即备份配置</button>
     <button disabled={locked} onClick={()=>void prepare()}><Upload size={13}/>恢复配置…</button>
@@ -48,15 +49,15 @@ export function MaintenancePanel({active,roots,call,busy,onLoadDefaults,onRestor
   </section>
 
   <section className="settings-section" id="setting-storageAreas">
-   <div className="settings-card-title"><div><h3><HardDrive size={17}/>文件暂存与隔离空间</h3><p className="settings-scope">查看授权目录内由 FileFlow 保护性保留的覆盖备份、回收暂存与重复隔离占用（只读统计，不自动删除）。</p></div></div>
-   <div className="settings-inline-actions"><Select aria-label="维护统计授权目录" value={rootId} disabled={locked||areaLoading} onChange={e=>setRootId(e.target.value)}>{roots.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</Select><button className="button-accent" disabled={locked||areaLoading||!rootId} onClick={()=>void measure()}>{areaLoading?'正在统计…':'统计此目录空间'}</button>{!roots.length&&<button onClick={onDirectories}>添加授权目录</button>}</div>
-   <div className="maintenance-area-grid">{Object.entries(areaNames).map(([kind,name])=>{const area=areas?.find(a=>a.kind===kind);return <article key={kind}><h4>{name}</h4><strong>{bytes(area?.bytes)}</strong><span>{area?.files!=null?`${area.files} 个文件`:'点击上方统计'}</span><p>{area?.message||'仅只读统计，确认后再手动打开处理'}</p><button disabled={locked||!rootId||!area||!['ready','partial'].includes(area.state)} onClick={()=>void action(async()=>{await call('maintenance_open',{location:kind,rootId});})}>打开所在目录</button></article>;})}</div>
+   <div className="settings-card-title"><div><h3><HardDrive size={17}/>文件暂存与隔离空间</h3><p className="settings-scope">只读统计保护区占用，不自动删除。</p></div></div>
+   <div className="settings-inline-actions"><Select aria-label="维护统计授权目录" value={rootId} disabled={locked||areaLoading} onChange={e=>setRootId(e.target.value)}>{roots.map(r=><option key={r.id} value={r.id}>{r.name||displayPath(r.path)}</option>)}</Select><button className="button-accent" disabled={locked||areaLoading||!rootId} onClick={()=>void measure()}>{areaLoading?'统计中…':'统计此目录空间'}</button>{!roots.length&&<button onClick={onDirectories}>添加授权目录</button>}</div>
+   <div className="maintenance-area-grid">{Object.entries(areaNames).map(([kind,name])=>{const area=areas?.find(a=>a.kind===kind);return <article key={kind}><h4>{name}</h4><strong>{bytes(area?.bytes)}</strong><span>{area?.files!=null?`${area.files} 个文件`:'未统计'}</span>{area?.message&&<p>{area.message}</p>}<button disabled={locked||!rootId||!area||!['ready','partial'].includes(area.state)} onClick={()=>void action(async()=>{await call('maintenance_open',{location:kind,rootId});})}>打开所在目录</button></article>;})}</div>
   </section>
 
   <RetentionPanel ordinaryDirty={ordinaryDirty} onEditorOpen={onEditorOpen} onDraft={onDraft} active={active} call={call} busy={locked} onWorking={onWorking}/>
 
-  <Modal open={!!restore} title="确认恢复配置副本" description="确认后立即创建停用副本，原方案与目录权限保持原样" layout="workspace" tone="warning" className="configuration-restore-dialog" busy={working} onClose={()=>void closeRestore()} actions={<><button disabled={working} onClick={()=>void closeRestore()}>取消</button><button className="primary" disabled={working||!checked||busy} onClick={()=>void restoreNow()}>确认恢复为新方案</button></>}>
-   {restore&&<><p className="dialog-note">备份版本 {restore.version} · {new Date(restore.createdAt*1000).toLocaleString('zh-CN',{hour12:false})}<br/>{restore.profileNames.length} 个方案，{restore.ruleCount} 条规则。恢复后全部停用、清空目录绑定，监控授权不恢复。</p><ul className="configuration-restore-names">{restore.profileNames.map((name,i)=><li key={i}>{name}</li>)}</ul><label className="workflow-check"><input type="checkbox" checked={loadDefaults} disabled={working} onChange={e=>setLoadDefaults(e.target.checked)}/>同时恢复备份中的全局默认值。</label><label className="workflow-check"><input type="checkbox" checked={checked} disabled={working} onChange={e=>setChecked(e.target.checked)}/>我确认恢复为停用的新方案，之后检查规则并重新绑定目录。</label>{error&&<div className="workflow-dialog-error" role="alert">{error}</div>}</>}
+  <Modal open={!!restore} title="确认恢复配置副本" layout="workspace" tone="warning" className="configuration-restore-dialog" busy={working} onClose={()=>void closeRestore()} actions={<><button disabled={working} onClick={()=>void closeRestore()}>取消</button><button className="primary" disabled={working||!checked||busy} onClick={()=>void restoreNow()}>确认恢复为新方案</button></>}>
+   {restore&&<><p className="dialog-note">版本 {restore.version} · {new Date(restore.createdAt*1000).toLocaleString('zh-CN',{hour12:false})} · {restore.profileNames.length} 个方案、{restore.ruleCount} 条规则（恢复后默认停用，不覆盖现有配置）。</p><ul className="configuration-restore-names">{restore.profileNames.map((name,i)=><li key={i}>{name}</li>)}</ul><label className="workflow-check"><input type="checkbox" checked={loadDefaults} disabled={working} onChange={e=>setLoadDefaults(e.target.checked)}/>同时恢复备份中的全局默认值。</label><label className="workflow-check"><input type="checkbox" checked={checked} disabled={working} onChange={e=>setChecked(e.target.checked)}/>我确认恢复为停用的新方案，之后检查规则并重新绑定目录。</label>{error&&<div className="workflow-dialog-error" role="alert">{error}</div>}</>}
   </Modal>
  </div>;
 }

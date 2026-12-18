@@ -1,22 +1,121 @@
-import {Fragment} from 'react';
-import {FolderOpen,ScanLine,ListFilter,Copy,Inbox,History,Settings,RefreshCw,ShieldCheck,HelpCircle} from 'lucide-react';
+import {Folder,FolderOpen,Inbox,History,Settings,RefreshCw,ShieldCheck,HelpCircle,Search,Plus,Sun,Moon} from 'lucide-react';
 import type {AttentionSummary} from './useNavigationStatus';
+import type {Root} from './domain';
+import {displayPath} from './Presentation';
 import './sidebar.css';
 
-const items=[['scanner',ScanLine,'文件扫描','分析目录与存储空间'],['rules',ListFilter,'规则管理','自定义文件整理规则'],['organizer',FolderOpen,'文件整理','检查整理前后的变化'],['monitor',RefreshCw,'文件夹监控','稳定检测与自动整理'],['tasks',Inbox,'待处理','拖入文件与目录监听'],['duplicates',Copy,'重复文件','内容校验与安全隔离'],['exceptions',ShieldCheck,'异常中心','冲突、失败与暂停任务'],['history',History,'历史记录','扫描记录与操作日志']] as const;
-const groupEnds=new Set(['organizer','tasks','duplicates']);
 const displayCount=(count:number)=>count>999?'999+':String(count);
-export function Sidebar({page,onNavigate,onHelp,pending,version,attention,stale}:{page:string;onNavigate:(page:string)=>void;onHelp?:()=>void;pending:number;version:string;attention:AttentionSummary|null;stale:boolean}){
- const exceptionDescription=attention?`${attention.total} 个批次需处理，其中 ${attention.urgent} 个存在执行失败或恢复受阻${stale?'；当前显示上次结果，最新状态暂不可用':''}`:'异常状态暂不可用，打开异常中心检查';
+const rootDisplayName=(r:Root)=>{const clean=displayPath(r.path);return r.name||clean.split(/[\\/]/).filter(Boolean).pop()||clean;};
+const rootParentHint=(r:Root)=>{
+ const parts=displayPath(r.path).split(/[\\/]+/).filter(Boolean);
+ return parts.length>=2?parts[parts.length-2]:'';
+};
+
+export function Sidebar({
+ page,
+ onNavigate,
+ onHelp,
+ onCommandPalette,
+ pending,
+ version,
+ attention,
+ stale,
+ roots=[],
+ rootId='',
+ onSelectRoot,
+ onPickFolder,
+ monitoredRootIds,
+ resolvedTheme='light',
+ onToggleTheme,
+}:{
+ page:string;
+ onNavigate:(page:string)=>void;
+ onHelp?:()=>void;
+ onCommandPalette?:()=>void;
+ pending:number;
+ version:string;
+ attention:AttentionSummary|null;
+ stale:boolean;
+ roots?:Root[];
+ rootId?:string;
+ onSelectRoot?:(id:string)=>void;
+ onPickFolder?:()=>void;
+ monitoredRootIds?:Set<string>;
+ resolvedTheme?:'light'|'dark';
+ onToggleTheme?:()=>void;
+}){
+ const exceptionDescription=attention?`${attention.total} 个批次需处理，其中 ${attention.urgent} 个存在执行失败或恢复受阻${stale?'；当前显示上次结果，最新状态暂不可用':''}`:'异常状态暂不可用，打开历史记录中的异常中心检查';
  const monitorDescription=attention?attention.monitorAttention?`${attention.monitorAttention} 个运行中的监控需检查目录、权限或处理结果${stale?'；当前显示上次结果':''}`:'运行中的监控暂无需关注提示；主动暂停不作为异常':'监控提示状态暂不可用';
- return <aside className="app-sidebar"><div className="brand"><FolderOpen size={22}/><b>FileFlow</b><span title={`FileFlow ${version}`} aria-label={`版本 ${version}`}>{version.split('.').slice(0,2).join('.')}</span></div>
-  <nav aria-label="主要功能">{items.map(([key,Icon,label,sub])=><Fragment key={key}><button data-tour={`nav-${key}`} aria-label={`${label} ${sub}`} aria-current={page===key?'page':undefined} aria-describedby={key==='exceptions'?'exception-nav-description':key==='monitor'?'monitor-nav-description':undefined} title={key==='exceptions'?exceptionDescription:key==='monitor'?monitorDescription:key==='tasks'?`${pending} 项待处理`:undefined} className={page===key?'active':''} onClick={()=>onNavigate(key)}>
-   <Icon size={18} strokeWidth={1.75} aria-hidden="true"/><span className="nav-copy"><span className="nav-title">{label}
-    {key==='tasks'&&pending>0&&<span className="nav-count tone-blue" aria-hidden="true">{displayCount(pending)}</span>}
-    {key==='exceptions'&&!!attention?.total&&<span className={`nav-count ${attention.urgent?'tone-red':'tone-amber'}`} data-testid="exception-count" aria-hidden="true">{displayCount(attention.total)}</span>}
-    {key==='monitor'&&!!attention?.monitorAttention&&<span className="nav-attention-dot" data-testid="monitor-attention" aria-hidden="true"/>}
-   </span><small>{sub}</small></span></button>{groupEnds.has(key)&&<div className="nav-divider" aria-hidden="true"/>}</Fragment>)}</nav>
-  <span className="sidebar-description" id="exception-nav-description">{exceptionDescription}</span><span className="sidebar-description" id="monitor-nav-description">{monitorDescription}</span>
-  <div className="side-bottom"><div><ShieldCheck size={15}/> 本地处理 · 明确授权</div><div className="side-bottom-actions"><button data-tour="nav-settings" className={page==='settings'?'active':''} aria-current={page==='settings'?'page':undefined} onClick={()=>onNavigate('settings')}><Settings size={17}/> 设置与授权</button>{onHelp&&<button type="button" data-tour="nav-help" className="side-help-btn" title="使用帮助与快速上手" aria-label="帮助与恢复" onClick={onHelp}><HelpCircle size={15}/><span>帮助</span></button>}</div><small>FILEFLOW · LOCAL FILE MANAGER</small></div>
+ const isFolderPage=['scanner','rules','organizer','duplicates'].includes(page);
+ const nameCounts=new Map<string,number>();
+ roots.forEach(r=>{const n=rootDisplayName(r);nameCounts.set(n,(nameCounts.get(n)||0)+1);});
+
+ return <aside className="app-sidebar lh-sidebar">
+  <div className="lh-brand-row" data-tauri-drag-region>
+   <div className="lh-brand-identity" data-tauri-drag-region>
+    <span className="lh-brand-mark" data-tauri-drag-region aria-hidden="true"><FolderOpen size={12} strokeWidth={2.2}/></span>
+    <b data-tauri-drag-region>FileFlow</b>
+    <span className="lh-brand-ver" data-tauri-drag-region title={`FileFlow ${version}`} aria-label={`版本 ${version}`}>{version.split('.').slice(0,2).join('.')}</span>
+   </div>
+   {onToggleTheme&&<button type="button" className="lh-icon-btn" title={resolvedTheme==='dark'?'切换为浅色模式':'切换为深色模式'} aria-label={resolvedTheme==='dark'?'切换为浅色模式':'切换为深色模式'} onClick={onToggleTheme}>{resolvedTheme==='dark'?<Sun size={14}/>:<Moon size={14}/>}</button>}
+  </div>
+
+  {onCommandPalette&&<button type="button" className="lh-cmdk-btn" onClick={onCommandPalette} title="快速搜索命令、切换目录或方案（Ctrl+K）"><Search size={12}/><span>快速跳转…</span><kbd>Ctrl+K</kbd></button>}
+
+  <div className="lh-sidebar-body">
+   <section className="lh-side-section lh-folder-section" data-tour="folder-select" aria-label="文件夹列表">
+    <div className="lh-side-heading">
+     <span>文件夹</span>
+     {onPickFolder&&<button type="button" className="lh-side-heading-action" data-tour="folder-pick" title="添加文件夹" aria-label="添加文件夹" onClick={onPickFolder}><Plus size={13}/></button>}
+    </div>
+    <div className="lh-folder-scroll">
+     {roots.length>0?roots.map(r=>{
+      const active=isFolderPage&&r.id===rootId;
+      const monitored=monitoredRootIds?.has(r.id);
+      const label=rootDisplayName(r);
+      const dupParent=(nameCounts.get(label)||0)>1?rootParentHint(r):'';
+      return <button key={r.id} type="button" className={`lh-side-item${active?' is-active':''}`} title={`${displayPath(r.path)}${r.access==='readWrite'?' · 可读写':' · 只读'}${monitored?' · 监控中':''}`} aria-current={active?'location':undefined} onClick={()=>onSelectRoot?.(r.id)}>
+       {active?<FolderOpen size={14} strokeWidth={1.85}/>:<Folder size={14} strokeWidth={1.75}/>}
+       <span className="lh-side-item-label">{label}{dupParent&&<em className="lh-side-parent"> · {dupParent}</em>}</span>
+       {monitored?<span className="lh-side-dot is-green" title="正在监控"/>:r.access!=='readWrite'&&<span className="lh-side-meta">只读</span>}
+      </button>;
+     }):<button type="button" className="lh-side-empty-btn" onClick={onPickFolder}><Plus size={13}/><span>添加本地文件夹</span></button>}
+    </div>
+   </section>
+
+   <div className="lh-side-divider" aria-hidden="true"/>
+
+   <nav className="lh-side-section lh-side-global" aria-label="全局功能">
+    <button type="button" data-tour="nav-organizer" className={`lh-side-item${page==='tasks'?' is-active':''}`} aria-current={page==='tasks'?'page':undefined} title={pending>0?`${pending} 项待处理任务`:'查看待处理预览与投递队列'} onClick={()=>onNavigate('tasks')}>
+     <Inbox size={14} strokeWidth={1.75}/>
+     <span className="lh-side-item-label">待处理队列</span>
+     {pending>0&&<span className="lh-side-meta-count" data-testid="pending-count">{displayCount(pending)}</span>}
+    </button>
+    <button type="button" data-tour="nav-monitor" className={`lh-side-item${page==='monitor'?' is-active':''}`} aria-current={page==='monitor'?'page':undefined} aria-describedby="monitor-nav-description" title={monitorDescription} onClick={()=>onNavigate('monitor')}>
+     <RefreshCw size={14} strokeWidth={1.75}/>
+     <span className="lh-side-item-label">文件夹监控</span>
+     {!!attention?.monitorAttention&&<span className="lh-side-dot is-amber" data-testid="monitor-attention"/>}
+    </button>
+    <button type="button" data-tour="nav-history" className={`lh-side-item${page==='history'||page==='exceptions'?' is-active':''}`} aria-current={page==='history'||page==='exceptions'?'page':undefined} aria-describedby="exception-nav-description" title={exceptionDescription} onClick={()=>onNavigate('history')}>
+     <History size={14} strokeWidth={1.75}/>
+     <span className="lh-side-item-label">历史与恢复</span>
+     {!!attention?.total&&<span className={`lh-side-meta-count${attention.urgent?' is-red':' is-amber'}`} data-testid="exception-count" title="点击直接查看异常中心" onClick={e=>{e.stopPropagation();onNavigate('exceptions');}}>{displayCount(attention.total)}</span>}
+    </button>
+   </nav>
+  </div>
+
+  <span className="sidebar-description" id="exception-nav-description">{exceptionDescription}</span>
+  <span className="sidebar-description" id="monitor-nav-description">{monitorDescription}</span>
+
+  <div className="lh-side-footer">
+   <div className="lh-side-footer-row">
+    <button type="button" data-tour="nav-settings" className={`lh-side-item${page==='settings'?' is-active':''}`} aria-current={page==='settings'?'page':undefined} onClick={()=>onNavigate('settings')}>
+     <Settings size={14} strokeWidth={1.75}/>
+     <span className="lh-side-item-label">设置与授权</span>
+    </button>
+    {onHelp&&<button type="button" data-tour="nav-help" className="lh-icon-btn" title="使用帮助与快速上手" aria-label="帮助与恢复" onClick={onHelp}><HelpCircle size={14}/></button>}
+   </div>
+   <div className="lh-side-trust"><ShieldCheck size={11}/><span>本地处理 · 明确授权</span></div>
+  </div>
  </aside>;
 }

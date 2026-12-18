@@ -37,13 +37,13 @@ test('exit from tray preserves settings draft and requires explicit final confir
  await page.evaluate(()=>(window as any).requestDesktop(true));await exit.getByRole('button',{name:'确认退出',exact:true}).click();await expect(page.getByRole('dialog',{name:'正在安全退出',exact:true})).toBeVisible();expect((await page.evaluate(()=>(window as any).desktopResult())).exited).toBe(true);
 });
 test('live global pause stays in monitoring while defaults link opens the owning preference',async({page})=>{
- await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();
+ await page.locator('aside').getByRole('button',{name:/^文件夹监控/}).click();
  await page.getByRole('button',{name:'暂停全部监控',exact:true}).click();await expect(page.getByRole('button',{name:'恢复全部监控',exact:true})).toBeVisible();
  await page.locator('.folder-monitor-page .panel-more-menu>summary').click();await page.getByRole('button',{name:'新监控默认值',exact:true}).click();await expect(page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）',exact:true})).toBeVisible();
  await page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）',exact:true}).fill('90');await expect(page.locator('.settings-savebar')).toBeVisible();
  await expect(page.getByRole('button',{name:'恢复全部监控',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'放弃修改',exact:true}).click();expect((await page.evaluate(()=>(window as any).desktopResult())).paused).toBe(true);
- await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();await page.getByRole('button',{name:'恢复全部监控',exact:true}).click();
+ await page.locator('aside').getByRole('button',{name:/^文件夹监控/}).click();await page.getByRole('button',{name:'恢复全部监控',exact:true}).click();
  for(const [name,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){await page.setViewportSize({width,height});expect(await page.locator('section.folder-monitor-page').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);await expect(page.getByRole('button',{name:'暂停全部监控',exact:true})).toBeInViewport();await page.screenshot({path:`work/background/${name}.png`,fullPage:true});}
  const calls=(await page.evaluate(()=>(window as any).desktopResult())).calls;expect(calls.some((c:any)=>['folder_monitor_save','rule_save','root_permissions','plan_execute'].includes(c.cmd))).toBe(false);
 });

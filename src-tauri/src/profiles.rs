@@ -149,7 +149,7 @@ pub fn templates() -> Vec<Template> {
         Template {
             id: "photos",
             name: "照片整理",
-            description: "按格式与文件修改年月分类；尚不读取拍摄时间",
+            description: "优先按 JPEG 拍摄年月分类（无 EXIF 时自动按修改年月归档）",
         },
         Template {
             id: "office",
@@ -213,7 +213,7 @@ pub(crate) fn insert_template(c: &Connection, id: &str) -> Result<String, String
         "photos" => vec![(
             "照片按年月分类",
             serde_json::json!({"type":"fileType","value":"image"}),
-            "照片/{year}/{month}/{ext}",
+            "照片/{exif_year}/{exif_month}/{ext}",
         )],
         "office" => vec![
             (
@@ -284,10 +284,12 @@ pub(crate) fn insert_template(c: &Connection, id: &str) -> Result<String, String
     };
     organizer::save_profile(c, &profile)?;
     for (idx, (name, condition, folder)) in specifications.into_iter().enumerate() {
+        // Backend sorts rules by priority descending (higher number wins first);
+        // catch-all ("always") gets the lowest priority (1) so specific rules always match first.
         let priority = if condition["type"] == "always" {
-            999
+            1
         } else {
-            100 + (idx as i32) * 10
+            200 - (idx as i32) * 10
         };
         let mut value = serde_json::json!({"id":uuid::Uuid::new_v4().to_string(),"name":name,"enabled":true,"priority":priority,"condition":condition,"profileId":profile.id,"action":"move","targetFolder":folder,"renameTemplate":"{name}","conflict":"skip"});
         if id == "archive" {

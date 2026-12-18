@@ -20,7 +20,7 @@ test.beforeEach(async({page})=>{
    throw Error('Unexpected '+cmd);
   }}});
  });
- await page.goto('/');await page.getByRole('button',{name:'规则管理'}).click();
+ await page.goto('/');await page.getByRole('tab',{name:'规则流'}).click();
 });
 
 test('card deletion can be cancelled and retried without opening the editor',async({page})=>{
@@ -42,10 +42,10 @@ test('card deletion can be cancelled and retried without opening the editor',asy
 });
 
 test('batch delete only selects filtered cards and handles partial failure without retrying deleted rules',async({page})=>{
- await page.getByRole('button',{name:'批量管理',exact:true}).click();
+ await page.locator('.lh-sub-bar .panel-more-menu > summary').click();await page.getByRole('button',{name:'批量管理规则',exact:true}).click();
  await page.getByRole('textbox',{name:'搜索规则',exact:true}).fill('文档');
- await page.getByRole('button',{name:'全选当前结果',exact:true}).click();
- await expect(page.getByText('已选 2 条',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'全选',exact:true}).click();
+ await expect(page.getByText('已选 2',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'删除所选规则',exact:true}).click();
  const batch=page.getByRole('dialog',{name:'批量删除规则',exact:true});
  await expect(batch).toContainText('文档归档');await expect(batch).toContainText('文档备份');await expect(batch).not.toContainText('图片归档');
@@ -61,15 +61,15 @@ test('batch delete only selects filtered cards and handles partial failure witho
  expect(await page.evaluate(()=>(window as any).ruleDeletes)).toEqual(['r0','r1','r1']);
 });
 
-test('editor uses two columns and keeps save and validation feedback visible at compact desktop sizes',async({page})=>{
+test('editor uses single-column Hazel flow and keeps save and validation feedback visible at compact desktop sizes',async({page})=>{
  await page.locator('.compact-rule-card').first().getByRole('button',{name:/^编辑规则/}).click();
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
  await expect(editor.getByRole('switch')).toHaveCount(0);
  await expect(editor.locator('.rule-card-heading')).toHaveCount(0);
  await expect(editor.getByLabel('规则名称',{exact:true})).toHaveCount(1);
- expect((await editor.boundingBox())!.width).toBeGreaterThan(850);
+ expect((await editor.boundingBox())!.width).toBeGreaterThanOrEqual(700);
  const match=await editor.locator('.rule-editor-match').boundingBox(),action=await editor.locator('.rule-editor-action').boundingBox();
- expect(match!.x+match!.width).toBeLessThan(action!.x);
+ expect(match!.y+match!.height).toBeLessThanOrEqual(action!.y+2);
  await expect(editor.getByRole('combobox',{name:'目标冲突',exact:true})).toBeInViewport();
  await page.screenshot({path:'work/rule-editor-redesign.png',fullPage:true});
  await page.setViewportSize({width:1000,height:650});
@@ -88,11 +88,11 @@ test('editor uses two columns and keeps save and validation feedback visible at 
 
 test('shell and dialogs share a consistent corner scale and fit a compact desktop',async({page})=>{
  const card=page.locator('.compact-rule-card').first();
- expect(await card.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('8px');
- expect(await page.getByRole('button',{name:'规则管理'}).evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('8px');
+ expect(await card.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('0px');
+ expect(await page.locator('aside .lh-side-item').first().evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('6px');
  await card.getByRole('button',{name:/^编辑规则/}).click();
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
- expect(await editor.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('12px');
+ expect(await editor.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('10px');
  expect(await editor.getByLabel('规则名称',{exact:true}).evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('6px');
  await page.setViewportSize({width:1000,height:650});
  await expect(editor.getByRole('button',{name:'验证并保存',exact:true})).toBeInViewport();
@@ -101,7 +101,7 @@ test('shell and dialogs share a consistent corner scale and fit a compact deskto
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
  await card.getByRole('button',{name:/^删除规则：/}).click();
  const confirm=page.getByRole('dialog',{name:'删除规则',exact:true});
- expect(await confirm.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('12px');
+ expect(await confirm.evaluate(el=>getComputedStyle(el).borderTopLeftRadius)).toBe('10px');
  await expect(confirm.getByRole('button',{name:'确认删除',exact:true})).toBeInViewport();
 });
 

@@ -3,6 +3,7 @@ export type SettingsSnapshot={schemaVersion:number;revision:number;values:Settin
 export type SettingsActions={save:()=>Promise<boolean>;discard:()=>void};
 export const settingsGroups=[['general','常规与默认'],['directories','目录与权限'],['integration','桌面与右键入口'],['maintenance','备份与数据空间'],['help','帮助与关于']] as const;
 export const settingsCatalog=[
+ {key:'themeMode',group:'general',title:'界面外观（浅色 / 深色模式）',aliases:'深色 浅色 暗黑 夜间 主题 外观 dark light theme'},
  {key:'startupPage',group:'general',title:'启动页面',aliases:'启动 首页 打开软件'},
  {key:'closeBehavior',group:'general',title:'关闭主窗口',aliases:'托盘 后台 常驻 退出 关闭窗口'},
  {key:'defaultProfileId',group:'general',title:'默认方案',aliases:'默认 配置方案 profile'},

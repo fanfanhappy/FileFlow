@@ -8,6 +8,6 @@ export function FirstRunWelcome({open,onStart,onLater}:{open:boolean;onStart:()=
  return <Modal open={open} title="FileFlow 已准备就绪" description="欢迎使用，按自己的节奏开始" className="first-run-welcome" busy={busy} onClose={()=>void later()} actions={<><button disabled={busy} onClick={()=>void later()}>稍后再说</button><button className="primary" disabled={busy} onClick={onStart}>开始配置<ArrowRight size={14}/></button></>}>
   <div className="first-run-hero"><span><FolderOpen size={29}/></span><h2>让文件各归其位</h2><p>用 1 分钟选好整理场景与目录，或直接进入软件自由探索。</p></div>
   <div className="first-run-features"><div><ScanLine size={18}/><strong>先扫描</strong><small>查看类型与空间分布</small></div><div><ShieldCheck size={18}/><strong>再确认</strong><small>预览无误后再执行</small></div><div><History size={18}/><strong>可追溯</strong><small>完整记录与安全撤销</small></div></div>
-  <p className="first-run-note">当前不会改动任何文件；配置向导可随时在“设置与授权目录 → 关于”中重新打开。</p>{error&&<p className="workflow-dialog-error" role="alert">{error}</p>}
+  <p className="first-run-note">当前不会改动任何文件；配置向导可随时在“设置与授权 → 帮助与关于”中重新打开。</p>{error&&<p className="workflow-dialog-error" role="alert">{error}</p>}
  </Modal>;
 }

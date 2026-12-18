@@ -431,17 +431,19 @@ pub(crate) fn build_leaf_operations(
         .iter()
         .map(|r| rules::Matcher::new(&r.condition))
         .collect::<Result<Vec<_>>>()?;
-    let mut entries = scan
+    let mut entries: Vec<core::Entry> = scan
         .entries
         .iter()
         .filter(|e| !e.directory)
-        .collect::<Vec<_>>();
+        .cloned()
+        .collect();
     entries.sort_by(|a, b| a.path.cmp(&b.path));
+    crate::smart_meta::enrich_entries_for_rules(&source_guard.path, &mut entries, &selected);
     let mut out = vec![];
     let mut used = HashSet::new();
     let mut target_guards = HashMap::new();
     let mut sequence = 0;
-    for e in entries {
+    for e in &entries {
         let matching = selected
             .iter()
             .zip(&matchers)
@@ -731,10 +733,34 @@ pub fn page(c: &Connection, id: &str, offset: u64, limit: u64, filter: &str) -> 
             .iter()
             .map(|state| counts.get(*state).copied().unwrap_or(0))
             .sum()
+    } else if filter == "history_attention" {
+        ["failed", "conflict", "blocked", "copied"]
+            .iter()
+            .map(|state| counts.get(*state).copied().unwrap_or(0))
+            .sum()
+    } else if filter == "history_done" {
+        ["done", "undone"]
+            .iter()
+            .map(|state| counts.get(*state).copied().unwrap_or(0))
+            .sum()
+    } else if filter == "history_unmatched" {
+        ["unmatched", "ignored", "skipped"]
+            .iter()
+            .map(|state| counts.get(*state).copied().unwrap_or(0))
+            .sum()
     } else {
         *counts.get(filter).unwrap_or(&0)
     };
-    let mut q=sql(c.prepare("SELECT payload,state,error FROM operations WHERE batch_id=?1 AND (?2='all' OR (?2='attention' AND state IN ('ready','conflict','blocked')) OR state=?2) ORDER BY position LIMIT ?3 OFFSET ?4"))?;
+    let mut q = sql(c.prepare(
+        "SELECT payload,state,error FROM operations WHERE batch_id=?1 AND (\
+         ?2='all' OR \
+         (?2='attention' AND state IN ('ready','conflict','blocked')) OR \
+         (?2='history_attention' AND state IN ('failed','conflict','blocked','copied')) OR \
+         (?2='history_done' AND state IN ('done','undone')) OR \
+         (?2='history_unmatched' AND state IN ('unmatched','ignored','skipped')) OR \
+         state=?2\
+        ) ORDER BY position LIMIT ?3 OFFSET ?4",
+    ))?;
     let rows = sql(
         q.query_map(params![id, filter, limit.min(500), offset], |r| {
             Ok((
@@ -1067,7 +1093,7 @@ pub fn execute_controlled(
                 }
                 let (parent, mut file) = secure::lock_file(&root, &receipt.target, false)?;
                 if file.fingerprint != receipt.target_fingerprint
-                    || secure::hash_file(&mut file.file)? != receipt.hash
+                    || !secure::verify_receipt_hash(&mut file.file, &receipt.hash)?
                 {
                     return Err("备份文件已被修改，拒绝替换".into());
                 }
@@ -1149,7 +1175,10 @@ fn receipt_state(receipt: &Receipt) -> Result<&'static str> {
     }
     let (_p, mut file) = secure::lock_file(&b, &receipt.target, false)?;
     if file.fingerprint.id != receipt.target_fingerprint.id
-        || secure::hash_file(&mut file.file)? != receipt.hash
+        || file.fingerprint.size != receipt.target_fingerprint.size
+        || (receipt.hash.starts_with("fast:")
+            && file.fingerprint.modified_ns != receipt.target_fingerprint.modified_ns)
+        || !secure::verify_receipt_hash(&mut file.file, &receipt.hash)?
     {
         return Err("目标文件缺失、被替换或内容已变化，请人工检查".into());
     }
@@ -1296,7 +1325,10 @@ pub fn undo(
             let (source, target) = current_roots(c, &op)?;
             let (_parent, mut file) = secure::lock_file(&target, &op.target, true)?;
             if file.fingerprint.id != receipt.target_fingerprint.id
-                || secure::hash_file(&mut file.file)? != receipt.hash
+                || file.fingerprint.size != receipt.target_fingerprint.size
+                || (receipt.hash.starts_with("fast:")
+                    && file.fingerprint.modified_ns != receipt.target_fingerprint.modified_ns)
+                || !secure::verify_receipt_hash(&mut file.file, &receipt.hash)?
             {
                 return Err("目标内容或身份已变化，拒绝撤销".into());
             }
@@ -1306,7 +1338,7 @@ pub fn undo(
                         .map_err(|_| {
                             "跨卷中断记录的源文件已不存在或不可访问，拒绝删除目标副本以防数据丢失"
                         })?;
-                    if secure::hash_file(&mut src_file.file)? != receipt.hash {
+                    if !secure::verify_receipt_hash(&mut src_file.file, &receipt.hash)? {
                         return Err(
                             "跨卷中断记录的源文件内容已变化，拒绝删除目标副本以防数据丢失".into(),
                         );

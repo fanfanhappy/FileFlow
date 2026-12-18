@@ -69,7 +69,7 @@ try{
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{transformCallback:()=>++callback,unregisterCallback:()=>{},invoke:async(cmd,args={})=>{
    window.readmeCalls.push(cmd);
    if(cmd==='plugin:event|listen')return ++callback;
-   if(cmd==='plugin:event|unlisten'||cmd==='retention_hold')return;
+   if(cmd==='plugin:event|unlisten'||cmd==='plugin:event|emit'||cmd==='retention_hold')return;
    if(cmd==='settings_get')return{schemaVersion:1,revision:0,values,defaults:values};
    if(cmd==='app_info')return{version};
    if(cmd==='attention_summary')return{total:1,urgent:0,monitorAttention:0};
@@ -96,19 +96,20 @@ try{
  const page=await context.newPage(),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:5196');
- await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('downloads');
+ await page.locator('.lh-folder-scroll').getByRole('button',{name:/下载资料/}).click();
+ await page.getByRole('tab',{name:'文件',exact:true}).click();
  await page.getByRole('button',{name:'扫描',exact:true}).click();
- await page.getByRole('button',{name:'展开全部',exact:true}).click();
+ await page.getByRole('button',{name:'展开全部文件夹',exact:true}).click();
  await page.locator('.file-table tbody tr').nth(15).waitFor();
  await page.screenshot({path:path.join(output,'overview.png'),fullPage:true});
- await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();
+ await page.getByRole('tab',{name:'规则流',exact:true}).click();
  await page.locator('.compact-rule-card').nth(7).waitFor();
  await page.screenshot({path:path.join(output,'rules.png'),fullPage:true});
- await page.getByRole('button',{name:'文件整理 检查整理前后的变化',exact:true}).click();
+ await page.getByRole('tab',{name:'预览',exact:true}).click();
  await page.getByRole('button',{name:'生成预览',exact:true}).click();
- await page.locator('.organizer-page tbody tr').nth(5).waitFor();
+ await page.locator('.organizer-page tbody tr').nth(4).waitFor();
  await page.screenshot({path:path.join(output,'preview.png'),fullPage:true});
- await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();
+ await page.locator('aside').getByRole('button',{name:'文件夹监控',exact:true}).click();
  await page.locator('.monitor-card').nth(1).waitFor();
  await page.screenshot({path:path.join(output,'monitor.png'),fullPage:true});
  const calls=await page.evaluate(()=>window.readmeCalls),unknown=await page.evaluate(()=>window.readmeUnknown);

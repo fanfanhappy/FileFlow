@@ -52,6 +52,27 @@ pub fn ensure_primary_stream_only(file: &File) -> Result<(), String> {
                 if matches!(error.raw_os_error(), Some(122 | 234)) {
                     continue;
                 }
+                // Only skip stream enumeration if the volume explicitly reports it does
+                // NOT support NTFS Alternate Data Streams (e.g. FAT32 / exFAT).
+                if matches!(error.raw_os_error(), Some(1 | 50 | 87)) {
+                    let mut fs_flags: u32 = 0;
+                    let vol_ok = unsafe {
+                        GetVolumeInformationByHandleW(
+                            file.as_raw_handle(),
+                            std::ptr::null_mut(),
+                            0,
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                            &mut fs_flags,
+                            std::ptr::null_mut(),
+                            0,
+                        )
+                    };
+                    const FILE_NAMED_STREAMS: u32 = 0x0004_0000;
+                    if vol_ok != 0 && (fs_flags & FILE_NAMED_STREAMS) == 0 {
+                        return Ok(());
+                    }
+                }
                 return Err(format!(
                     "无法确认文件附加数据流，已阻止复制或跨盘移动：{error}"
                 ));
@@ -125,7 +146,7 @@ pub(crate) fn open_directory(path: &Path) -> Result<File, String> {
         .open(path)
         .map_err(|e| format!("无法锁定目录 {}：{e}", path.display()))?;
     let m = file.metadata().map_err(|e| e.to_string())?;
-    if crate::core::special(&m) || !m.is_dir() {
+    if crate::core::handle_is_unsafe_reparse(&file, &m) || !m.is_dir() {
         return Err(format!("拒绝非目录或重解析点：{}", path.display()));
     }
     Ok(file)
@@ -241,7 +262,11 @@ pub fn lock_file(
     #[cfg(not(windows))]
     let file = File::open(path).map_err(|e| e.to_string())?;
     let m = file.metadata().map_err(|e| e.to_string())?;
-    if crate::core::special(&m) || !m.is_file() {
+    #[cfg(windows)]
+    let unsafe_reparse = crate::core::handle_is_unsafe_reparse(&file, &m);
+    #[cfg(not(windows))]
+    let unsafe_reparse = crate::core::special(&m);
+    if unsafe_reparse || !m.is_file() {
         return Err("拒绝符号链接、重解析点或非普通文件".into());
     }
     let fp = fingerprint(&file)?;
@@ -253,6 +278,8 @@ pub fn lock_file(
         },
     ))
 }
+const FAST_SAMPLE_BYTES: usize = 64 * 1024;
+
 pub fn hash_file(file: &mut File) -> Result<String, String> {
     file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
     let mut h = Sha256::new();
@@ -266,6 +293,53 @@ pub fn hash_file(file: &mut File) -> Result<String, String> {
     }
     file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
     Ok(format!("{:x}", h.finalize()))
+}
+
+fn fast_sample_hash(file: &mut File, size: u64) -> Result<String, String> {
+    let mut h = Sha256::new();
+    h.update(size.to_le_bytes());
+    let mut buf = vec![0u8; FAST_SAMPLE_BYTES];
+    let offsets = [
+        0u64,
+        size.saturating_sub(FAST_SAMPLE_BYTES as u64) / 2,
+        size.saturating_sub(FAST_SAMPLE_BYTES as u64),
+    ];
+    for offset in offsets {
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|e| e.to_string())?;
+        let mut remaining = (FAST_SAMPLE_BYTES as u64).min(size.saturating_sub(offset)) as usize;
+        while remaining > 0 {
+            let n = file
+                .read(&mut buf[..remaining])
+                .map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+            remaining -= n;
+        }
+    }
+    file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    Ok(format!("fast:{size}:{:x}", h.finalize()))
+}
+
+/// Verifies a receipt hash recorded by `transfer`.
+/// All new receipts use full SHA-256; legacy `fast:` sampled receipts remain readable for backward compatibility.
+pub fn verify_receipt_hash(file: &mut File, expected: &str) -> Result<bool, String> {
+    if let Some(rest) = expected.strip_prefix("fast:") {
+        let size = file.metadata().map_err(|e| e.to_string())?.len();
+        let expected_size = rest
+            .split(':')
+            .next()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(u64::MAX);
+        if size != expected_size {
+            return Ok(false);
+        }
+        Ok(fast_sample_hash(file, size)? == expected)
+    } else {
+        Ok(hash_file(file)? == expected)
+    }
 }
 #[cfg(windows)]
 pub fn rename_handle(file: &File, target: &Path) -> Result<(), String> {
@@ -711,5 +785,32 @@ mod tests {
         fs::write(dir.path().join("secret.txt:custom"), b"hidden").unwrap();
         let f_err = File::open(&custom).unwrap();
         assert!(ensure_primary_stream_only(&f_err).is_err());
+    }
+
+    #[test]
+    fn full_sha256_detects_any_byte_tampering_and_legacy_fast_receipts_verify() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.bin");
+        let mut data = vec![0xABu8; 256 * 1024];
+        data[0] = 1;
+        data[70 * 1024] = 2; // Outside the first 64 KiB sample window
+        data[256 * 1024 - 1] = 3;
+        fs::write(&path, &data).unwrap();
+
+        let mut f = File::open(&path).unwrap();
+        let full = hash_file(&mut f).unwrap();
+        assert_eq!(full.len(), 64);
+        assert!(verify_receipt_hash(&mut f, &full).unwrap());
+
+        // Legacy `fast:` receipts remain verifiable for backward compatibility
+        let legacy_fast = fast_sample_hash(&mut f, data.len() as u64).unwrap();
+        assert!(legacy_fast.starts_with("fast:262144:"));
+        assert!(verify_receipt_hash(&mut f, &legacy_fast).unwrap());
+
+        // Flip a byte outside the 3-point sample regions: full SHA-256 MUST detect it!
+        data[70 * 1024] = 99;
+        fs::write(&path, &data).unwrap();
+        let mut f2 = File::open(&path).unwrap();
+        assert!(!verify_receipt_hash(&mut f2, &full).unwrap());
     }
 }

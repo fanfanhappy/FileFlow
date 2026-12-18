@@ -112,7 +112,7 @@ pub fn start(
     cancel: &AtomicBool,
 ) -> Result<Session, String> {
     let (context, root_identity) = context(c, root_id, rule)?;
-    let scan = freshness::full_scan(c, root_id, cancel)?;
+    let mut scan = freshness::full_scan(c, root_id, cancel)?;
     freshness::complete(&scan)?;
     let (current_context, current_identity) = self::context(c, root_id, rule)?;
     if current_context != context || current_identity != root_identity {
@@ -120,6 +120,15 @@ pub fn start(
     }
     let mut rule = rule.clone();
     rule.enabled = true;
+    if let Some(root) = organizer::roots(c)?.into_iter().find(|r| r.id == root_id) {
+        if let Ok(guard) = secure::pin_root(Path::new(&root.path)) {
+            crate::smart_meta::enrich_entries_for_rules(
+                &guard.path,
+                &mut scan.entries,
+                std::slice::from_ref(&rule),
+            );
+        }
+    }
     let mut profile = organizer::profiles(c)?
         .into_iter()
         .find(|p| p.id == rule.settings.profile_id)

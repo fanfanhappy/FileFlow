@@ -16,11 +16,11 @@ test('pending preview can be resumed after page reload and explicitly regenerate
    throw Error(cmd);
   }}});
  });
- await page.goto('/');await page.reload();await page.getByRole('button',{name:/^待处理/}).click();
+ await page.goto('/');await page.reload();await page.locator('aside').getByRole('button',{name:/^待处理队列/}).click();
  await page.getByRole('button',{name:/^已过期/}).click();await expect(page.getByText('已过期，需重新生成',{exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'继续检查',exact:true})).toBeDisabled();
  expect(await page.evaluate(()=>(window as any).resumes)).toEqual([]);
- await page.getByRole('button',{name:'重新生成',exact:true}).click();await expect(page.getByText('方案：默认方案',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'重新生成',exact:true}).click();await expect(page.getByRole('combobox',{name:'当前规则方案',exact:true})).toHaveValue('default');
  expect(await page.evaluate(()=>(window as any).resumes)).toEqual(['persisted']);
 });
 test('duplicate copies leave an original and only create a preview',async({page})=>{
@@ -37,8 +37,8 @@ test('duplicate copies leave an original and only create a preview',async({page}
    throw Error(cmd);
   }}});
  });
- await page.goto('/');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');
- await page.getByRole('button',{name:'重复文件 内容校验与安全隔离',exact:true}).click();await page.getByRole('button',{name:'开始检测',exact:true}).click();
+ await page.goto('/');await page.locator('aside').getByRole('button',{name:/^test/}).click();
+ await page.getByRole('tab',{name:'查重'}).click();await page.getByRole('button',{name:'开始检测',exact:true}).click();
  await expect(page.getByText('2 份相同内容',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'一键选副本',exact:true}).click();
  await expect(page.getByRole('checkbox',{name:'隔离 copy.pdf',exact:true})).toBeChecked();

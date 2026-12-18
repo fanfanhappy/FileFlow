@@ -30,7 +30,7 @@ test.beforeEach(async({page})=>{
    throw Error(cmd);
   }}});
  });
- await page.goto('/');await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');
+ await page.goto('/');await page.locator('aside').getByRole('button',{name:/^测试资料/}).click();
 });
 
 test('restored snapshots show time, successful refresh clears history marker and failed refresh preserves it',async({page})=>{
@@ -44,7 +44,7 @@ test('restored snapshots show time, successful refresh clears history marker and
  await page.getByRole('button',{name:'扫描',exact:true}).click();
  await expect(page.getByRole('alert')).toContainText('读取目录失败');await expect(status).toContainText('历史快照');
  await expect(status).toContainText('文件可能已变化');expect(refreshedTime).toContain('本次扫描：');expect(refreshedTime).not.toContain('文件可能已变化');
- await page.reload();await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');
+ await page.reload();await page.locator('aside').getByRole('button',{name:/^测试资料/}).click();
  await expect(status).toContainText('历史快照');
  await page.setViewportSize({width:1000,height:650});
  await expect(status).toBeVisible();
@@ -58,8 +58,8 @@ test('cancelled scan is explicitly incomplete',async({page})=>{
 });
 
 test('Chinese profile name length validation explains the boundary before saving',async({page})=>{
- await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();
- await page.getByRole('button',{name:'管理方案',exact:true}).click();
+ await page.getByRole('tab',{name:'规则流'}).click();
+ await page.getByRole('button',{name:'管理规则方案',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'管理规则方案',exact:true});
  await dialog.getByLabel('方案名称',{exact:true}).fill('中'.repeat(51));
  await dialog.getByRole('button',{name:'保存方案',exact:true}).click();
@@ -74,7 +74,7 @@ test('Chinese profile name length validation explains the boundary before saving
 });
 
 test('backend configuration event invalidates open confirmation and disables a stopped profile',async({page})=>{
- await page.getByRole('button',{name:'文件整理 检查整理前后的变化',exact:true}).click();
+ await page.getByRole('tab',{name:/^预览/}).click();
  await page.getByRole('button',{name:'生成预览',exact:true}).click();
  await page.getByRole('button',{name:'执行所选 1 项',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'确认执行整理',exact:true});await expect(dialog).toBeVisible();
@@ -89,7 +89,7 @@ test('backend configuration event invalidates open confirmation and disables a s
 
 test('preview expiry closes confirmation without executing and requires regeneration',async({page})=>{
  await page.clock.install();await page.evaluate(()=>{(window as any).previewSeconds=2;});
- await page.getByRole('button',{name:'文件整理 检查整理前后的变化',exact:true}).click();
+ await page.getByRole('tab',{name:/^预览/}).click();
  await page.getByRole('button',{name:'生成预览',exact:true}).click();
  await page.getByRole('button',{name:'执行所选 1 项',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'确认执行整理',exact:true});await expect(dialog).toBeVisible();
@@ -100,7 +100,7 @@ test('preview expiry closes confirmation without executing and requires regenera
 });
 
 test('restored cancelled duplicate results cannot select copies or generate isolation',async({page})=>{
- await page.getByRole('button',{name:'重复文件 内容校验与安全隔离',exact:true}).click();
+ await page.getByRole('tab',{name:'查重'}).click();
  await expect(page.getByText('检测已取消，结果不完整，不能生成隔离预览。',{exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'一键选副本',exact:true})).toBeDisabled();
  await expect(page.getByRole('button',{name:'生成隔离预览（0）',exact:true})).toBeDisabled();

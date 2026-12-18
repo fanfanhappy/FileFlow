@@ -2271,7 +2271,33 @@ fn action_label_zh(action: &core::Action) -> &'static str {
         core::Action::Ignore => "忽略",
     }
 }
-fn summarize_pages(pages: &[organizer::Page]) -> (usize, usize, bool, String) {
+fn batch_has_destructive_ready(c: &rusqlite::Connection, batch_id: &str) -> Result<bool, String> {
+    let mut stmt = c
+        .prepare("SELECT payload FROM operations WHERE batch_id=?1 AND state='ready'")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([batch_id], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        let payload = row.map_err(|e| e.to_string())?;
+        let op: organizer::Operation = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        if op.action == core::Action::Recycle
+            || op.backup_id.is_some()
+            || op.target.starts_with(".FileFlow_覆盖备份")
+            || op
+                .reasons
+                .iter()
+                .any(|r| r.contains("备份") || r.contains("替换") || r.contains("覆盖"))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+fn summarize_pages(
+    pages: &[organizer::Page],
+    c: Option<&rusqlite::Connection>,
+) -> (usize, usize, bool, String) {
     let mut ready_count = 0usize;
     let mut attention_count = 0usize;
     let mut has_destructive = false;
@@ -2282,6 +2308,13 @@ fn summarize_pages(pages: &[organizer::Page]) -> (usize, usize, bool, String) {
             .iter()
             .map(|k| p.counts.get(*k).copied().unwrap_or(0) as usize)
             .sum::<usize>();
+        if !has_destructive {
+            if let Some(conn) = c {
+                if batch_has_destructive_ready(conn, &p.batch.id).unwrap_or(true) {
+                    has_destructive = true;
+                }
+            }
+        }
         for op in &p.rows {
             if op.state == "ready" {
                 if op.action == core::Action::Recycle
@@ -2337,6 +2370,9 @@ fn run_preview_batches(
         if b.status != "preview" {
             continue;
         }
+        if batch_has_destructive_ready(c, batch_id)? {
+            return Err("包含回收暂存或覆盖备份项，请在主窗口核对确认".into());
+        }
         let mut stmt = c
             .prepare("SELECT id FROM operations WHERE batch_id=?1 AND state='ready' ORDER BY position LIMIT 100")
             .map_err(|e| e.to_string())?;
@@ -2370,7 +2406,9 @@ pub fn preview_ready(app: &tauri::AppHandle, request: &str, pages: &[organizer::
     let d = app.state::<Dropzone>();
     let preview_ids: Vec<String> = pages.iter().map(|p| p.batch.id.clone()).collect();
     let total_count: usize = pages.iter().map(|p| p.total as usize).sum();
-    let (ready_count, attention_count, has_destructive, quick_summary) = summarize_pages(pages);
+    let db_conn = commands::open_db(app).ok();
+    let (ready_count, attention_count, has_destructive, quick_summary) =
+        summarize_pages(pages, db_conn.as_ref());
     let can_quick = ready_count > 0
         && ready_count <= 20
         && attention_count == 0
@@ -2558,22 +2596,38 @@ pub async fn dropzone_undo(
         }
         let _guard = super::BusyGuard(&s.busy);
         let mut c = commands::open_db(&a)?;
+        let mut partial_undo = false;
+        let mut remaining_batches = Vec::new();
         for (batch_id, token) in batches.iter().rev() {
-            organizer::undo(&mut c, batch_id, token, true, |_| {})?;
+            let page = organizer::undo(&mut c, batch_id, token, true, |_| {})?;
+            if page.batch.status == "partialUndo" {
+                partial_undo = true;
+                remaining_batches.push((batch_id.clone(), token.clone()));
+            }
         }
         let mut last = d.last.lock().map_err(|e| e.to_string())?;
         if let Some(f) = last.get_mut(&selected) {
-            f.state = "idle".into();
-            f.message = "已撤销刚才的整理，文件已恢复原位".into();
-            f.count = 0;
-            f.ready_count = 0;
-            f.attention_count = 0;
-            f.quick_summary.clear();
-            f.can_quick_execute = false;
-            f.can_undo = false;
-            f.done_batches.clear();
-            f.preview_ids.clear();
-            f.unread = false;
+            if partial_undo {
+                remaining_batches.reverse();
+                f.state = "done".into();
+                f.message = "部分文件未能撤销（可能已被占用或修改）· 请在历史记录核对".into();
+                f.can_quick_execute = false;
+                f.can_undo = false;
+                f.done_batches = remaining_batches;
+                f.unread = true;
+            } else {
+                f.state = "idle".into();
+                f.message = "已撤销刚才的整理，文件已恢复原位".into();
+                f.count = 0;
+                f.ready_count = 0;
+                f.attention_count = 0;
+                f.quick_summary.clear();
+                f.can_quick_execute = false;
+                f.can_undo = false;
+                f.done_batches.clear();
+                f.preview_ids.clear();
+                f.unread = false;
+            }
         }
         Ok(())
     })

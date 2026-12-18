@@ -23,5 +23,7 @@ pub mod run_query;
 
 pub mod freshness;
 pub mod onboarding;
+pub mod preview_media;
 pub mod rule_testing;
+pub mod smart_meta;
 pub mod target_location;

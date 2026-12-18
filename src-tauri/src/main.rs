@@ -294,6 +294,41 @@ fn set_rule_enabled(c: &Connection, id: &str, enabled: bool) -> Result<Rule, Str
     Ok(rule)
 }
 #[tauri::command]
+async fn profile_simulate(
+    root_id: String,
+    profile_id: String,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<fileflow::rules::ProfileSimulation, String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可试跑规则方案".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = commands::open_db(&app)?;
+        let root = organizer::roots(&c)?
+            .into_iter()
+            .find(|r| r.id == root_id)
+            .ok_or("目录未授权")?;
+        let rules: Vec<core::Rule> = organizer::load_rules(&c)?
+            .into_iter()
+            .filter(|r| r.settings.profile_id == profile_id)
+            .collect();
+        let include_special = fileflow::settings::get(&c)?.values.include_special;
+        let cancel = AtomicBool::new(false);
+        fileflow::rules::simulate_profile(
+            std::path::Path::new(&root.path),
+            &root.id,
+            &root.name,
+            &rules,
+            include_special,
+            &cancel,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn rule_delete(id: String, s: tauri::State<State>, app: tauri::AppHandle) -> Result<(), String> {
     s.db.lock()
         .map_err(|e| e.to_string())?
@@ -302,6 +337,159 @@ fn rule_delete(id: String, s: tauri::State<State>, app: tauri::AppHandle) -> Res
     commands::configuration_changed(&app);
     Ok(())
 }
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EmptyFolderScanResult {
+    ticket: String,
+    expires_at: u64,
+    folders: Vec<fileflow::smart_meta::EmptyFolderItem>,
+}
+
+struct EmptyFolderTicket {
+    ticket: String,
+    root_id: String,
+    root_fingerprint: String,
+    fingerprints: std::collections::HashMap<String, String>,
+    expires_at: u64,
+}
+
+fn empty_folder_ticket() -> &'static Mutex<Option<EmptyFolderTicket>> {
+    static TICKET: std::sync::OnceLock<Mutex<Option<EmptyFolderTicket>>> =
+        std::sync::OnceLock::new();
+    TICKET.get_or_init(|| Mutex::new(None))
+}
+
+#[tauri::command]
+async fn empty_folders_scan(
+    root_id: String,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<EmptyFolderScanResult, String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可扫描空文件夹".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = commands::open_db(&app)?;
+        let root = organizer::roots(&c)?
+            .into_iter()
+            .find(|r| r.id == root_id)
+            .ok_or("目录未授权")?;
+        let guard = fileflow::secure::pin_root(std::path::Path::new(&root.path))?;
+        let folders = fileflow::smart_meta::scan_empty_folders(&guard.path)?;
+        let ticket = uuid::Uuid::new_v4().to_string();
+        let expires_at = core::now() + 15 * 60;
+        let fingerprints = folders
+            .iter()
+            .map(|item| (item.path.clone(), item.fingerprint.clone()))
+            .collect();
+        if let Ok(mut slot) = empty_folder_ticket().lock() {
+            *slot = Some(EmptyFolderTicket {
+                ticket: ticket.clone(),
+                root_id: root.id,
+                root_fingerprint: guard.fingerprint.id,
+                fingerprints,
+                expires_at,
+            });
+        }
+        Ok(EmptyFolderScanResult {
+            ticket,
+            expires_at,
+            folders,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn empty_folders_clean(
+    ticket: String,
+    root_id: String,
+    folders: Vec<String>,
+    confirmed: bool,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<fileflow::smart_meta::CleanEmptyResult, String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可执行空文件夹清理".into());
+    }
+    if !confirmed {
+        return Err("请确认后再清理空文件夹".into());
+    }
+    if folders.is_empty() {
+        return Err("请至少选择一个空文件夹".into());
+    }
+    let s = app.state::<State>();
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("请先结束当前任务".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = app.state::<State>();
+        let _guard = BusyGuard(&s.busy);
+        let active_ticket = {
+            let mut slot = empty_folder_ticket().lock().map_err(|e| e.to_string())?;
+            let Some(t) = slot.take() else {
+                return Err("清理确认凭据已失效或已使用，请重新扫描空文件夹".into());
+            };
+            t
+        };
+        if active_ticket.ticket != ticket || active_ticket.root_id != root_id {
+            return Err("清理确认凭据与当前目录不匹配，请重新扫描空文件夹".into());
+        }
+        if core::now() > active_ticket.expires_at {
+            return Err("空文件夹扫描结果已过期，请重新扫描后再确认清理".into());
+        }
+        if folders
+            .iter()
+            .any(|f| !active_ticket.fingerprints.contains_key(f))
+        {
+            return Err("包含未在本次扫描确认清单中的目录，已拒绝执行".into());
+        }
+        let c = commands::open_db(&app)?;
+        let root = organizer::roots(&c)?
+            .into_iter()
+            .find(|r| r.id == root_id)
+            .ok_or("目录未授权")?;
+        if root.access != "readWrite" {
+            return Err("当前目录为只读授权，请先授予写入权限后再清理空文件夹".into());
+        }
+        let guard = fileflow::secure::pin_root(std::path::Path::new(&root.path))?;
+        if guard.fingerprint.id != active_ticket.root_fingerprint {
+            return Err("授权目录身份已变化，请重新扫描空文件夹后再清理".into());
+        }
+        let res = fileflow::smart_meta::clean_empty_folders(
+            &guard.path,
+            &folders,
+            Some(&active_ticket.fingerprints),
+        )?;
+        if !res.removed.is_empty() {
+            use tauri::Emitter;
+            let _ = app.emit("fileflow:files-changed", ());
+        }
+        Ok(res)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn file_preview_data(
+    root_id: String,
+    relative_path: String,
+    app: tauri::AppHandle,
+) -> Result<fileflow::preview_media::MediaPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = commands::open_db(&app)?;
+        let root = organizer::roots(&c)?
+            .into_iter()
+            .find(|r| r.id == root_id)
+            .ok_or("目录未授权")?;
+        fileflow::preview_media::read_preview(std::path::Path::new(&root.path), &relative_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn preview_plan(root_id: String, s: tauri::State<State>) -> Result<Vec<core::PlanItem>, String> {
     let path = core::authorized(&root_path(&s, &root_id)?)?;
@@ -577,10 +765,12 @@ fn main() {
                     rule_save,
                     rule_set_enabled,
                     rule_delete,
+                    profile_simulate,
                     preview_plan,
                     commands::root_permissions,
                     monitor_commands::folder_monitor_list,
                     monitor_commands::folder_monitor_attention,
+                    monitor_commands::folder_monitor_run_now,
                     monitor_commands::folder_monitor_save,
                     monitor_commands::folder_monitor_control,
                     monitor_commands::folder_monitor_bulk_stop,
@@ -646,7 +836,12 @@ fn main() {
                     support_summary,
                     support_open_feedback,
                     update::update_check,
-                    update::update_open_download
+                    update::update_open_download,
+                    update::update_download_and_verify,
+                    update::update_launch_installer,
+                    file_preview_data,
+                    empty_folders_scan,
+                    empty_folders_clean
                 ]);
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
                 if dropzone::is_bookmark(invoke.message.webview_ref().label())

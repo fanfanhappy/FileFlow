@@ -7,6 +7,13 @@ use std::{
     time::{Instant, UNIX_EPOCH},
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchOutcome {
+    Matched,
+    Unmatched,
+    Indeterminate,
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
@@ -31,6 +38,18 @@ pub struct Entry {
     pub system: bool,
     pub category: String,
     pub categories: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exif_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exif_camera: Option<String>,
+    #[serde(skip)]
+    pub abs_path: Option<PathBuf>,
+    #[serde(skip)]
+    pub download_url_unreadable: bool,
+    #[serde(skip)]
+    pub content_matches: BTreeMap<String, MatchOutcome>,
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +84,100 @@ pub fn now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+#[cfg(windows)]
+fn is_cloud_placeholder_reparse_tag(tag: u32) -> bool {
+    // Windows Cloud Filter API (OneDrive / iCloud Drive Files On-Demand):
+    // IO_REPARSE_TAG_CLOUD (0x9000001A) .. IO_REPARSE_TAG_CLOUD_F (0x9000F01A)
+    (tag & 0xFFFF_0FFF) == 0x9000_001A
+}
+
+/// Returns true when Windows file attributes indicate an online-only / unhydrated
+/// cloud placeholder (`OFFLINE`, `RECALL_ON_OPEN`, or `RECALL_ON_DATA_ACCESS`).
+/// Skipping these by default prevents silent network hydration/downloads.
+pub fn is_unhydrated_cloud_placeholder(attrs: u32) -> bool {
+    const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
+    const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    attrs
+        & (FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+        != 0
+}
+
+#[cfg(windows)]
+fn path_reparse_tag(path: &Path) -> Option<u32> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW},
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
+    let handle = unsafe { FindFirstFileW(wide.as_ptr(), &mut data) };
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+        return None;
+    }
+    unsafe { FindClose(handle) };
+    Some(data.dwReserved0)
+}
+
+#[cfg(windows)]
+pub fn handle_is_unsafe_reparse(file: &std::fs::File, m: &fs::Metadata) -> bool {
+    use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileAttributeTagInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_TAG_INFO,
+    };
+    if m.file_type().is_symlink() {
+        return true;
+    }
+    let attrs = m.file_attributes();
+    if is_unhydrated_cloud_placeholder(attrs) {
+        return true;
+    }
+    if attrs & 0x400 == 0 {
+        return false;
+    }
+    let mut info: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return true;
+    }
+    !is_cloud_placeholder_reparse_tag(info.ReparseTag)
+}
+
+pub fn special_path(path: &Path, m: &fs::Metadata) -> bool {
+    if m.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        let attrs = m.file_attributes();
+        if is_unhydrated_cloud_placeholder(attrs) {
+            return true;
+        }
+        if attrs & 0x400 != 0 {
+            if let Some(tag) = path_reparse_tag(path) {
+                return !is_cloud_placeholder_reparse_tag(tag);
+            }
+            return true;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+    }
+    false
+}
+
 pub fn special(m: &fs::Metadata) -> bool {
     if m.file_type().is_symlink() {
         return true;
@@ -72,7 +185,8 @@ pub fn special(m: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if m.file_attributes() & 0x400 != 0 {
+        let attrs = m.file_attributes();
+        if attrs & 0x400 != 0 || is_unhydrated_cloud_placeholder(attrs) {
             return true;
         }
     }
@@ -119,7 +233,7 @@ pub fn authorized(path: &Path) -> Result<PathBuf, String> {
     for component in path.components() {
         current.push(component);
         if let Ok(m) = fs::symlink_metadata(&current) {
-            if special(&m) {
+            if special_path(&current, &m) {
                 return Err("不允许选择符号链接或重解析点".into());
             }
         }
@@ -132,10 +246,13 @@ pub fn authorized(path: &Path) -> Result<PathBuf, String> {
 }
 pub fn category(ext: &str) -> String {
     match ext {
-        "mp3" | "wav" | "flac" | "aac" => "音乐",
-        "jpg" | "jpeg" | "png" | "webp" | "gif" | "svg" => "图片",
-        "mp4" | "mov" | "mkv" | "avi" => "视频",
-        "pdf" | "doc" | "docx" | "txt" | "xlsx" | "md" | "csv" => "文档",
+        "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" | "wma" | "opus" => "音乐",
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "svg" | "bmp" | "heic" | "ico" | "tif"
+        | "tiff" => "图片",
+        "mp4" | "mov" | "mkv" | "avi" | "webm" | "wmv" | "flv" | "m4v" => "视频",
+        "pdf" | "doc" | "docx" | "txt" | "xls" | "xlsx" | "ppt" | "pptx" | "md" | "csv" | "rtf"
+        | "wps" => "文档",
+        "zip" | "7z" | "rar" | "tar" | "gz" | "bz2" | "xz" => "压缩包",
         _ => "其他",
     }
     .into()
@@ -194,6 +311,12 @@ pub fn scan_selected(
                 .map(|t| t.as_nanos()),
             category: "其他".into(),
             categories: BTreeMap::new(),
+            download_url: None,
+            exif_date: None,
+            exif_camera: None,
+            abs_path: None,
+            download_url_unreadable: false,
+            content_matches: BTreeMap::new(),
         }],
         warnings: vec![],
         skipped: 0,
@@ -213,7 +336,7 @@ pub fn scan_selected(
             }
             Err(e) => return Err(e.to_string()),
         };
-        if special(&metadata) {
+        if special_path(path, &metadata) {
             scan.skipped += 1;
             continue;
         }
@@ -414,7 +537,7 @@ impl<F: FnMut(ScanProgress)> Walker<'_, F> {
                 return Ok(());
             }
         };
-        if special(&m) || (!self.include_special && depth > 0 && hidden(path, &m)) {
+        if special_path(path, &m) || (!self.include_special && depth > 0 && hidden(path, &m)) {
             s.skipped += 1;
             return Ok(());
         }
@@ -532,6 +655,12 @@ impl<F: FnMut(ScanProgress)> Walker<'_, F> {
                 .map(|t| t.as_nanos()),
             category: cat,
             categories: cats,
+            download_url: None,
+            exif_date: None,
+            exif_camera: None,
+            abs_path: None,
+            download_url_unreadable: false,
+            content_matches: BTreeMap::new(),
         });
         if m.is_dir() {
             match fs::read_dir(path) {
@@ -619,6 +748,8 @@ pub enum Condition {
     ModifiedAfter { value: u64 },
     OlderThanDays { value: u64 },
     Readonly { value: bool },
+    DownloadUrl { value: String },
+    ContentContains { value: String },
     Always,
 }
 #[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq, Eq)]
@@ -736,7 +867,10 @@ pub fn validate_condition(c: &Condition, depth: usize) -> Result<(), String> {
                 .build()
                 .map_err(crate::rules::pattern_error)?;
         }
-        Condition::NameGlob { value } | Condition::PathContains { value }
+        Condition::NameGlob { value }
+        | Condition::PathContains { value }
+        | Condition::DownloadUrl { value }
+        | Condition::ContentContains { value }
             if value.trim().is_empty() =>
         {
             return Err("匹配值不能为空".into())
@@ -864,13 +998,28 @@ pub fn validate_rule(r: &Rule) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn matches(c: &Condition, e: &Entry) -> bool {
+fn bool_outcome(matched: bool) -> MatchOutcome {
+    if matched {
+        MatchOutcome::Matched
+    } else {
+        MatchOutcome::Unmatched
+    }
+}
+
+/// Evaluates a rule condition using 3-valued logic (`Matched`, `Unmatched`, `Indeterminate`).
+/// Unreadable files or missing metadata yield `Indeterminate`, and `Not(Indeterminate)`
+/// remains `Indeterminate` so unreadable files are never falsely matched by negated rules.
+pub fn evaluate(c: &Condition, e: &Entry) -> MatchOutcome {
     match c {
-        Condition::NameEquals { value } => e.name.to_lowercase() == value.to_lowercase(),
-        Condition::NameStartsWith { value } => {
-            e.name.to_lowercase().starts_with(&value.to_lowercase())
+        Condition::NameEquals { value } => {
+            bool_outcome(e.name.to_lowercase() == value.to_lowercase())
         }
-        Condition::NameEndsWith { value } => e.name.to_lowercase().ends_with(&value.to_lowercase()),
+        Condition::NameStartsWith { value } => {
+            bool_outcome(e.name.to_lowercase().starts_with(&value.to_lowercase()))
+        }
+        Condition::NameEndsWith { value } => {
+            bool_outcome(e.name.to_lowercase().ends_with(&value.to_lowercase()))
+        }
         Condition::PathDirectory { value } | Condition::ParentDirectory { value } => {
             let parent = e
                 .path
@@ -878,7 +1027,7 @@ pub fn matches(c: &Condition, e: &Entry) -> bool {
                 .rsplit_once('/')
                 .map(|(p, _)| p.to_lowercase())
                 .unwrap_or_default();
-            if matches!(c, Condition::ParentDirectory { .. }) {
+            bool_outcome(if matches!(c, Condition::ParentDirectory { .. }) {
                 (if e.parent_name.is_empty() {
                     parent.rsplit('/').next().unwrap_or("").to_string()
                 } else {
@@ -896,51 +1045,131 @@ pub fn matches(c: &Condition, e: &Entry) -> bool {
                     } else {
                         normalized
                     }
-            }
+            })
         }
         Condition::Subdirectory { value } => {
             let path = e.path.replace('\\', "/").to_lowercase();
             let prefix = value.replace('\\', "/").trim_matches('/').to_lowercase();
-            prefix == "." || path.starts_with(&(prefix + "/"))
+            bool_outcome(prefix == "." || path.starts_with(&(prefix + "/")))
         }
-        Condition::SizeLess { value } => e.size < *value,
-        Condition::CreatedBetween { min, max } => e.created.is_some_and(|t| t >= *min && t <= *max),
-        Condition::CreatedPeriod { value } => crate::advanced::created_period(e.created, value),
-        Condition::Hidden { value } => e.hidden == *value,
-        Condition::System { value } => e.system == *value,
-        Condition::FileType { value } => crate::advanced::file_type(&e.extension) == *value,
-        Condition::All { conditions } => conditions.iter().all(|c| matches(c, e)),
-        Condition::Any { conditions } => conditions.iter().any(|c| matches(c, e)),
-        Condition::Not { condition } => !matches(condition, e),
-        Condition::Extension { value } => e
-            .extension
-            .eq_ignore_ascii_case(value.trim().trim_start_matches('.').trim()),
-        Condition::NameContains { value } => e.name.to_lowercase().contains(&value.to_lowercase()),
-        Condition::SizeGreater { value } => e.size > *value,
-        Condition::Extensions { values } => values.iter().any(|v| {
+        Condition::SizeLess { value } => bool_outcome(e.size < *value),
+        Condition::CreatedBetween { min, max } => match e.created {
+            Some(t) => bool_outcome(t >= *min && t <= *max),
+            None => MatchOutcome::Indeterminate,
+        },
+        Condition::CreatedPeriod { value } => match e.created {
+            Some(_) => bool_outcome(crate::advanced::created_period(e.created, value)),
+            None => MatchOutcome::Indeterminate,
+        },
+        Condition::Hidden { value } => bool_outcome(e.hidden == *value),
+        Condition::System { value } => bool_outcome(e.system == *value),
+        Condition::FileType { value } => {
+            bool_outcome(crate::advanced::file_type(&e.extension) == *value)
+        }
+        Condition::All { conditions } => {
+            let mut indeterminate = false;
+            for child in conditions {
+                match evaluate(child, e) {
+                    MatchOutcome::Unmatched => return MatchOutcome::Unmatched,
+                    MatchOutcome::Indeterminate => indeterminate = true,
+                    MatchOutcome::Matched => {}
+                }
+            }
+            if indeterminate {
+                MatchOutcome::Indeterminate
+            } else {
+                MatchOutcome::Matched
+            }
+        }
+        Condition::Any { conditions } => {
+            let mut indeterminate = false;
+            for child in conditions {
+                match evaluate(child, e) {
+                    MatchOutcome::Matched => return MatchOutcome::Matched,
+                    MatchOutcome::Indeterminate => indeterminate = true,
+                    MatchOutcome::Unmatched => {}
+                }
+            }
+            if indeterminate {
+                MatchOutcome::Indeterminate
+            } else {
+                MatchOutcome::Unmatched
+            }
+        }
+        Condition::Not { condition } => match evaluate(condition, e) {
+            MatchOutcome::Matched => MatchOutcome::Unmatched,
+            MatchOutcome::Unmatched => MatchOutcome::Matched,
+            MatchOutcome::Indeterminate => MatchOutcome::Indeterminate,
+        },
+        Condition::Extension { value } => bool_outcome(
+            e.extension
+                .eq_ignore_ascii_case(value.trim().trim_start_matches('.').trim()),
+        ),
+        Condition::NameContains { value } => {
+            bool_outcome(e.name.to_lowercase().contains(&value.to_lowercase()))
+        }
+        Condition::SizeGreater { value } => bool_outcome(e.size > *value),
+        Condition::Extensions { values } => bool_outcome(values.iter().any(|v| {
             e.extension
                 .eq_ignore_ascii_case(v.trim().trim_start_matches('.').trim())
-        }),
-        Condition::NameGlob { value } => crate::rules::glob_matches(value, &e.name),
-        Condition::NameRegex { value } => regex::RegexBuilder::new(value)
-            .case_insensitive(true)
-            .size_limit(1024 * 1024)
-            .build()
-            .is_ok_and(|r| r.is_match(&e.name)),
-        Condition::PathContains { value } => e
-            .path
-            .replace('\\', "/")
-            .to_lowercase()
-            .contains(&value.replace('\\', "/").to_lowercase()),
-        Condition::SizeBetween { min, max } => e.size >= *min && e.size <= *max,
-        Condition::ModifiedBefore { value } => e.modified.is_some_and(|m| m < *value),
-        Condition::ModifiedAfter { value } => e.modified.is_some_and(|m| m > *value),
-        Condition::OlderThanDays { value } => e
-            .modified
-            .is_some_and(|m| m < now().saturating_sub(value.saturating_mul(86400))),
-        Condition::Readonly { value } => e.readonly == *value,
-        Condition::Always => true,
+        })),
+        Condition::NameGlob { value } => bool_outcome(crate::rules::glob_matches(value, &e.name)),
+        Condition::NameRegex { value } => bool_outcome(
+            regex::RegexBuilder::new(value)
+                .case_insensitive(true)
+                .size_limit(1024 * 1024)
+                .build()
+                .is_ok_and(|r| r.is_match(&e.name)),
+        ),
+        Condition::PathContains { value } => bool_outcome(
+            e.path
+                .replace('\\', "/")
+                .to_lowercase()
+                .contains(&value.replace('\\', "/").to_lowercase()),
+        ),
+        Condition::SizeBetween { min, max } => bool_outcome(e.size >= *min && e.size <= *max),
+        Condition::ModifiedBefore { value } => match e.modified {
+            Some(m) => bool_outcome(m < *value),
+            None => MatchOutcome::Indeterminate,
+        },
+        Condition::ModifiedAfter { value } => match e.modified {
+            Some(m) => bool_outcome(m > *value),
+            None => MatchOutcome::Indeterminate,
+        },
+        Condition::OlderThanDays { value } => match e.modified {
+            Some(m) => bool_outcome(m < now().saturating_sub(value.saturating_mul(86400))),
+            None => MatchOutcome::Indeterminate,
+        },
+        Condition::Readonly { value } => bool_outcome(e.readonly == *value),
+        Condition::DownloadUrl { value } => {
+            if e.download_url_unreadable {
+                return MatchOutcome::Indeterminate;
+            }
+            bool_outcome(
+                e.download_url
+                    .as_deref()
+                    .is_some_and(|u| u.to_lowercase().contains(&value.trim().to_lowercase())),
+            )
+        }
+        Condition::ContentContains { value } => {
+            let query = value.trim().to_lowercase();
+            if query.is_empty() {
+                return MatchOutcome::Unmatched;
+            }
+            if let Some(&outcome) = e.content_matches.get(&query) {
+                return outcome;
+            }
+            if let Some(p) = e.abs_path.as_deref() {
+                return crate::smart_meta::file_content_contains(p, &query);
+            }
+            MatchOutcome::Indeterminate
+        }
+        Condition::Always => MatchOutcome::Matched,
     }
+}
+
+pub fn matches(c: &Condition, e: &Entry) -> bool {
+    evaluate(c, e) == MatchOutcome::Matched
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

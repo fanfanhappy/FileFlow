@@ -6,8 +6,9 @@ import type {SetupStatus,SetupResult} from './SetupWizard';
 import {Select} from './Select';
 import React, {useCallback,useEffect,useMemo,useRef,useState,useLayoutEffect} from 'react';
 import {invoke,isTauri} from '@tauri-apps/api/core';
-import {listen} from '@tauri-apps/api/event';
-import {Folder,FolderOpen,ScanLine,ListFilter,Files,History,Settings,Play,RefreshCw,Plus,ChevronRight,ChevronDown,File,Music,Image,Film,FileText,Box,ShieldCheck,Search,ArrowRight} from 'lucide-react';
+import {emit,listen} from '@tauri-apps/api/event';
+import {Folder,FolderOpen,ScanLine,ChevronsUpDown,ChevronsDownUp,Play,ChevronRight,ChevronDown,File,SlidersHorizontal,Search} from 'lucide-react';
+import {displayPath} from './Presentation';
 import './style.css';
 import {Modal} from './Modal';
 import type {SettingsSnapshot,SettingsActions} from './settings';
@@ -30,15 +31,20 @@ import {useRecordLease} from './RecordLease';
 import {SnapshotStatus} from './SnapshotStatus';
 import {Sidebar} from './Sidebar';
 import {SpotlightTour} from './SpotlightTour';
+import {QuickLookModal} from './QuickLookModal';
+import {EmptyFoldersModal} from './EmptyFoldersModal';
+import {CommandPalette} from './CommandPalette';
+import {WindowControls} from './WindowControls';
 import {useNavigationStatus} from './useNavigationStatus';
 import type {AuthorizationChange} from './RootWriteAccess';
 import type {Root,Profile,Preview,Operation} from './domain';
 import './theme.css';
+import './linear-hazel.css';
 type Entry={path:string;parent:string;name:string;extension:string;directory:boolean;size:number;files:number;modified:number|null;readonly:boolean;category:string;categories:Record<string,number>};
 type Scan={id:string;rootId:string;entries:Entry[];warnings:string[];skipped:number;cancelled:boolean;timestamp:number;durationMs?:number;metadataMs?:number;storageMs?:number};
 type ScanProgress={rootId:string;entries:number;files:number;bytes:number;elapsedMs:number;stage:'scanning'|'saving'};
-const colors:Record<string,string>={'音乐':'#e5ce5a','图片':'#79c8e9','视频':'#89c75f','文档':'#b28be1','其他':'#ed927c'};
-const categoryIcons=[Music,Image,Film,FileText,Box];
+const colors:Record<string,string>={'音乐':'#eab308','图片':'#38bdf8','视频':'#4ade80','文档':'#818cf8','压缩包':'#f59e0b','其他':'#94a3b8'};
+const zhCollator=new Intl.Collator('zh-CN');
 function bytes(n:number){if(!n)return '0 B';const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return `${(n/1024**i).toLocaleString('zh-CN',{maximumFractionDigits:i?2:0})} ${['B','KB','MB','GB','TB'][i]}`;}
 const SetupWizard=React.lazy(()=>import('./SetupWizard').then(module=>({default:module.SetupWizard})));
 export function App(){
@@ -53,8 +59,8 @@ export function App(){
  const [helpRequest,setHelpRequest]=useState(0);
  const [availableUpdate,setAvailableUpdate]=useState<{latestVersion:string;notes:string;giteeUrl:string;githubUrl:string}|null>(null);
  useEffect(()=>{if(!isTauri())return;let enabled=false;try{enabled=window.localStorage.getItem('fileflow.updateCheckOnStartup')==='1';}catch{enabled=false;}if(!enabled)return;let live=true;const timer=setTimeout(()=>{void call<{hasUpdate:boolean;latestVersion:string;notes:string;giteeUrl:string;githubUrl:string}>('update_check').then(res=>{if(live&&res?.hasUpdate)setAvailableUpdate(res);}).catch(()=>{});},3500);return()=>{live=false;clearTimeout(timer);};},[]);
- function replayGuide(){setPage('scanner');setTourOpen(true);}
- function openHelp(){navigate('settings');setHelpRequest(v=>v+1);}
+ function replayGuide(){if(!navigate('scanner'))return;setTourOpen(true);}
+ function openHelp(){if(!navigate('settings'))return;setHelpRequest(v=>v+1);}
  async function dismissUpgrade(){if(!setupStatus)return;await action(async()=>{setSetupStatus(await call<SetupStatus>('onboarding_dismiss',{revision:setupStatus.revision}));setUpgradeOpen(false);});}
  const [configuration,setConfiguration]=useState<SettingsSnapshot|null>(null),[settingsDirty,setSettingsDirty]=useState(false),[settingsLocalDirty,setSettingsLocalDirty]=useState(false),[monitorDefaultsRequest,setMonitorDefaultsRequest]=useState(0),[settingsWorking,setSettingsWorking]=useState(false),[pendingNavigation,setPendingNavigation]=useState<string|null>(null),[leaving,setLeaving]=useState(false),[exitConfirm,setExitConfirm]=useState(false),[quitting,setQuitting]=useState(false);
  const settingsActions=useRef<SettingsActions|null>(null),configurationRef=useRef<SettingsSnapshot|null>(null),userNavigated=useRef(false);
@@ -68,24 +74,135 @@ export function App(){
  const [permissionUpdate,setPermissionUpdate]=useState<{revision:number;invalidatedBatches:string[]}>({revision:0,invalidatedBatches:[]});
  const [returnTask,setReturnTask]=useState<Preview['batch']|null>(null),[ruleOpenRequest,setRuleOpenRequest]=useState<{id:string|null;name:string;revision:number}>();
  const [ruleDraftSeed,setRuleDraftSeed]=useState<{name:string;condition:Record<string,unknown>;targetFolder:string;revision:number}|undefined>();
- function createRuleFromSelected(){if(!selected||!scan)return;const entry=scan.entries.find(e=>e.path===selected);if(!entry)return;const rev=Date.now();if(entry.directory){setRuleDraftSeed({name:`整理目录：${entry.name}`,condition:{type:'subdirectory',value:entry.path},targetFolder:`${entry.name}归档`,revision:rev});}else{const dot=entry.name.lastIndexOf('.');const ext=dot>0?entry.name.slice(dot+1).toLowerCase():'';setRuleDraftSeed(ext?{name:`按类型整理 .${ext}`,condition:{type:'extension',value:ext},targetFolder:`${ext.toUpperCase()}归档`,revision:rev}:{name:`整理文件：${entry.name}`,condition:{type:'nameContains',value:entry.name},targetFolder:'文件归档',revision:rev});}navigate('rules');}
+ const [monitorCreateRequest,setMonitorCreateRequest]=useState<{rootId:string;profileId:string;revision:number}|undefined>();
+ const [profileManagerRequest,setProfileManagerRequest]=useState<{tab:'settings'|'templates'|'backups';revision:number}|undefined>();
+ const [monitoredRootIds,setMonitoredRootIds]=useState<Set<string>>(()=>new Set());
+ function openMonitorFor(targetRootId:string,targetProfileId:string){if(!navigate('monitor'))return;setMonitorCreateRequest({rootId:targetRootId,profileId:targetProfileId,revision:Date.now()});}
+ function createRuleFromFilePath(filePath:string,mode:'ext'|'keyword'|'dir'|'exact',batch?:Preview['batch']){
+  const norm=filePath.replace(/\\/g,'/');
+  const parts=norm.split('/').filter(Boolean);
+  const fileName=parts[parts.length-1]||norm;
+  const parentDir=parts.length>1?parts.slice(0,-1).join('/'):'';
+  const dot=fileName.lastIndexOf('.');
+  const ext=dot>0?fileName.slice(dot+1).toLowerCase():'';
+  const stem=dot>0?fileName.slice(0,dot):fileName;
+  const rev=Date.now();
+  let seed:{name:string;condition:Record<string,unknown>;targetFolder:string;revision:number};
+  if(mode==='dir'&&parentDir){
+   const leafDir=parts[parts.length-2]||parentDir;
+   seed={name:`整理目录：${leafDir}`,condition:{type:'subdirectory',value:parentDir},targetFolder:`${leafDir}归档`,revision:rev};
+  }else if(mode==='exact'){
+   seed={name:`整理文件：${fileName}`,condition:{type:'nameEquals',value:fileName},targetFolder:'指定文件归档',revision:rev};
+  }else if(mode==='keyword'){
+   const token=stem.split(/[_\-\s.()（）【】[\]]+/).find(s=>s.length>=2)||stem.slice(0,12);
+   seed={name:`包含「${token}」的文件`,condition:{type:'nameContains',value:token},targetFolder:`${token}归档`,revision:rev};
+  }else if(ext){
+   seed={name:`按类型整理 .${ext}`,condition:{type:'extension',value:ext},targetFolder:`${ext.toUpperCase()}归档`,revision:rev};
+  }else{
+   seed={name:`整理文件：${fileName}`,condition:{type:'nameEquals',value:fileName},targetFolder:'文件归档',revision:rev};
+  }
+  if(!navigate('rules'))return;
+  if(batch){setReturnTask(batch);setProfileId(batch.profileId);}
+  setRuleDraftSeed(seed);
+ }
+ function createRuleFromSelected(mode:'ext'|'keyword'|'dir'|'exact'='ext'){
+  if(!selected||!scan)return;
+  const entry=scan.entries.find(e=>e.path===selected);
+  if(!entry)return;
+  if(entry.directory){
+   if(!navigate('rules'))return;
+   setRuleDraftSeed({name:`整理目录：${entry.name}`,condition:{type:'subdirectory',value:entry.path},targetFolder:`${entry.name}归档`,revision:Date.now()});
+   return;
+  }
+  createRuleFromFilePath(entry.path,mode);
+ }
  function inlineRoots(value:Root[]){setRoots(value);setRootId(id=>value.some(r=>r.id===id)?id:'');}
- function editTaskRule(op:Operation,preview:Preview){const matches=rules.filter(r=>op.ruleId?r.id===op.ruleId:r.name===op.rule&&(r.profileId||'default')===preview.batch.profileId);const rule=matches.length===1?matches[0]:null;setReturnTask(preview.batch);setProfileId(rule?.profileId||preview.batch.profileId);setRuleOpenRequest(current=>({id:rule?.id||null,name:op.rule,revision:(current?.revision||0)+1}));navigate('rules');}
+ function editTaskRule(op:Operation,preview:Preview){if(!navigate('rules'))return;const matches=rules.filter(r=>op.ruleId?r.id===op.ruleId:r.name===op.rule&&(r.profileId||'default')===preview.batch.profileId);const rule=matches.length===1?matches[0]:null;setReturnTask(preview.batch);setProfileId(rule?.profileId||preview.batch.profileId);setRuleOpenRequest(current=>({id:rule?.id||null,name:op.rule,revision:(current?.revision||0)+1}));}
  async function returnToTask(){if(!returnTask)return;const p=await call<Preview>('preview_rebuild',{id:returnTask.id,token:returnTask.token});setRootId(p.batch.rootId);setProfileId(p.batch.profileId);setInitialPreview(p);setReturnTask(null);navigate('organizer');setMessage('原任务已重新生成预览，请核对后单独确认执行');}
  useEffect(()=>{if(!isTauri())return;let live=true;let stop:(()=>void)|undefined;void listen<AuthorizationChange>('fileflow:inline-authorization-changed',event=>{if(!live)return;inlineRoots(event.payload.roots);setPermissionUpdate(current=>({revision:current.revision+1,invalidatedBatches:event.payload.invalidatedBatches}));setHistoryRefresh(v=>v+1);}).then(fn=>{if(live)stop=fn;else fn();}).catch(()=>{});return()=>{live=false;stop?.();};},[]);
  async function refreshRules(){const [rules,profiles]=await Promise.all([call<Rule[]>('rules_list'),call<Profile[]>('profiles_list')]);setRules(rules);setProfiles(profiles);setInitialPreview(null);setPlanRevision(v=>v+1);if(!profiles.some(p=>p.id===profileId))setProfileId('default');}
  function filesChanged(){setScan(null);setPlanRevision(v=>v+1);setHistoryRefresh(v=>v+1);setFileRevision(v=>v+1);setMessage('任务已记录，可查看本次结果或返回来源');}
 
  const [progress,setProgress]=useState<ScanProgress|null>(null),[elapsed,setElapsed]=useState(0);
- const [page,setPage]=useState('scanner'),[roots,setRoots]=useState<Root[]>([]),[rootId,setRootId]=useState(''),[scan,setScan]=useState<Scan|null>(null),[rules,setRules]=useState<Rule[]>([]),[planRevision,setPlanRevision]=useState(0),[busy,setBusy]=useState(false),[message,setMessage]=useState('就绪 · 请选择一个目录'),[error,setError]=useState(''),[query,setQuery]=useState(''),[open,setOpen]=useState(new Set([''])),[selected,setSelected]=useState(''),[limit,setLimit]=useState(0);
+ const [page,setPage]=useState('scanner'),[roots,setRoots]=useState<Root[]>([]),[rootId,setRootId]=useState(''),[scan,setScan]=useState<Scan|null>(null),[rules,setRules]=useState<Rule[]>([]),[planRevision,setPlanRevision]=useState(0),[busy,setBusy]=useState(false),[message,setMessage]=useState('就绪 · 请选择一个目录'),[error,setError]=useState(''),[query,setQuery]=useState(''),[categoryFilter,setCategoryFilter]=useState(''),[sortBy,setSortBy]=useState<{key:'name'|'files'|'size'|'modified';dir:'asc'|'desc'}>({key:'size',dir:'desc'}),[open,setOpen]=useState(new Set([''])),[selected,setSelected]=useState(''),[limit,setLimit]=useState(0);
+ const [quickLook,setQuickLook]=useState<{rootId:string;relativePath:string}|null>(null);
+ const [emptyFoldersOpen,setEmptyFoldersOpen]=useState(false);
+ const [cmdkOpen,setCmdkOpen]=useState(false);
+ const [themeMode,setThemeMode]=useState<'light'|'dark'|'system'>(()=>{try{const v=window.localStorage.getItem('fileflow.themeMode');return v==='dark'||v==='light'||v==='system'?v:'light';}catch{return 'light';}});
+ const [resolvedTheme,setResolvedTheme]=useState<'light'|'dark'>('light');
+ const startRef=useRef<()=>Promise<void>>(async()=>{});
+ useEffect(()=>{
+  try{window.localStorage.setItem('fileflow.themeMode',themeMode);}catch{}
+  const apply=()=>{
+   const resolved=themeMode==='system'?(window.matchMedia?.('(prefers-color-scheme: dark)').matches?'dark':'light'):themeMode;
+   document.documentElement.dataset.theme=resolved;
+   setResolvedTheme(resolved);
+   if(isTauri())void emit('fileflow:theme-changed',resolved).catch(()=>{});
+  };
+  apply();
+  if(themeMode!=='system'||!window.matchMedia)return;
+  const mq=window.matchMedia('(prefers-color-scheme: dark)');
+  mq.addEventListener?.('change',apply);
+  return()=>mq.removeEventListener?.('change',apply);
+ },[themeMode]);
+ useEffect(()=>{
+  const POPOVER_SEL='details.panel-more-menu[open], details.lh-split-dropdown[open], details.monitor-card-more[open], details.scan-record-options[open], details.settings-header-more[open]';
+  const onGlobalKey=(e:KeyboardEvent)=>{
+   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
+    if(setupOpen||welcomeOpen||tourOpen)return;
+    if(!cmdkOpen&&document.querySelector('dialog[open]'))return;
+    e.preventDefault();
+    setCmdkOpen(v=>!v);
+    return;
+   }
+   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){
+    if(setupOpen||welcomeOpen||tourOpen||document.querySelector('dialog[open]'))return;
+    const input=document.querySelector<HTMLInputElement>('section:not([hidden]) input[placeholder*="搜索"], section:not([hidden]) input[placeholder*="筛选"], .table-options input');
+    if(input){e.preventDefault();input.focus();input.select();}
+    return;
+   }
+   if(e.key==='F5'&&page==='scanner'&&rootId&&!busy&&!taskBusy&&configuration&&!document.querySelector('dialog[open]')){
+    e.preventDefault();
+    void startRef.current();
+    return;
+   }
+   if(e.key==='Escape'){
+    document.querySelectorAll<HTMLDetailsElement>(POPOVER_SEL).forEach(d=>d.removeAttribute('open'));
+   }
+  };
+  const onPointerDown=(e:MouseEvent)=>{
+   const target=e.target as Node|null;
+   document.querySelectorAll<HTMLDetailsElement>(POPOVER_SEL).forEach(d=>{
+    if(!target||!d.contains(target))d.removeAttribute('open');
+   });
+  };
+  window.addEventListener('keydown',onGlobalKey);
+  window.addEventListener('mousedown',onPointerDown);
+  return()=>{window.removeEventListener('keydown',onGlobalKey);window.removeEventListener('mousedown',onPointerDown);};
+ },[page,rootId,busy,taskBusy,configuration,cmdkOpen,setupOpen,welcomeOpen,tourOpen]);
+ const selectedEntry=useMemo(()=>selected&&scan?scan.entries.find(e=>e.path===selected)||null:null,[selected,scan]);
+ useEffect(()=>{
+  if(page!=='scanner'||!selectedEntry||selectedEntry.directory||!rootId||quickLook)return;
+  const onKey=(e:KeyboardEvent)=>{
+   if(e.key!==' '||e.ctrlKey||e.metaKey||e.altKey)return;
+   const el=document.activeElement as HTMLElement|null;
+   if(el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA'||el.tagName==='SELECT'||el.tagName==='BUTTON'||el.isContentEditable))return;
+   if(document.querySelector('dialog[open]'))return;
+   e.preventDefault();
+   setQuickLook({rootId,relativePath:selectedEntry.path});
+  };
+  window.addEventListener('keydown',onKey);
+  return()=>window.removeEventListener('keydown',onKey);
+ },[page,selectedEntry,rootId,quickLook]);
+ function toggleSort(key:'name'|'files'|'size'|'modified'){setSortBy(cur=>cur.key===key?{key,dir:cur.dir==='desc'?'asc':'desc'}:{key,dir:key==='name'?'asc':'desc'});}
  const scanViews=useRef(new Map<string,{query:string;selected:string;open:Set<string>;limit:number}>()),scanView=useRef({query,selected,open,limit});scanView.current={query,selected,open,limit};
  useLayoutEffect(()=>{const id=rootId;return()=>{if(id)scanViews.current.set(id,{...scanView.current,open:new Set(scanView.current.open)});};},[rootId]);
  function applyConfiguration(value:SettingsSnapshot){configurationRef.current=value;setConfiguration(value);setIncludeSpecial(value.values.includeSpecial);setLimit(value.values.scanPageSize);}
- function navigate(target:string){userNavigated.current=true;if(page==='settings'&&settingsWorking){setMessage('请等待设置或维护操作完成');return;}if(page==='settings'&&settingsDirty&&target!=='settings'){setPendingNavigation(target);return;}setPage(target);}
- function openPreview(p:Preview,label:string){if(page!=='organizer')setPreviewOrigin({page,label,rootId,profileId,scroll:captureScroll()});setRootId(p.batch.rootId);setProfileId(p.batch.profileId);setInitialPreview(p);navigate('organizer');}
+ function navigate(target:string){userNavigated.current=true;if(page==='settings'&&settingsWorking){setMessage('请等待设置或维护操作完成');return false;}if(page==='settings'&&settingsDirty&&target!=='settings'){setPendingNavigation(target);return false;}setPage(target);return true;}
+ function openPreview(p:Preview,label:string){const fromPage=page;if(!navigate('organizer'))return;if(fromPage!=='organizer')setPreviewOrigin({page:fromPage,label,rootId,profileId,scroll:captureScroll()});setRootId(p.batch.rootId);setProfileId(p.batch.profileId);setInitialPreview(p);}
  function returnToSource(){if(!previewOrigin||taskBusy)return;const source=previewOrigin;setRootId(source.rootId);setProfileId(source.profileId);setPage(source.page);restoreScroll(source.scroll);setPreviewOrigin(null);}
- function viewHistory(id:string){setHistoryOpenRequest(v=>({id,revision:(v?.revision||0)+1}));navigate('history');}
- async function previewScanned(){if(!rootId||taskBusy)return;setTaskBusy(true);setError('');try{openPreview(await call<Preview>('preview_create',{rootId,profileId}),'文件扫描');}catch(e){setError(String(e));}finally{setTaskBusy(false);}}
+ function viewHistory(id:string){if(!navigate('history'))return;setHistoryOpenRequest(v=>({id,revision:(v?.revision||0)+1}));}
+ async function previewScanned(targetRootId?:string,label='文件扫描'){const target=targetRootId||rootId;if(!target||taskBusy)return;setTaskBusy(true);setError('');try{openPreview(await call<Preview>('preview_create',{rootId:target,profileId}),label);}catch(e){setError(String(e));}finally{setTaskBusy(false);}}
  async function finishNavigation(save:boolean){if(!pendingNavigation)return;setLeaving(true);try{if(save&&!(await settingsActions.current?.save())){setPendingNavigation(null);return;}if(!save)settingsActions.current?.discard();const target=pendingNavigation;setPendingNavigation(null);if(target==='__close__')await closeDesktop(false);else if(target==='__exit__')setExitConfirm(true);else setPage(target);}catch(e){setError(String(e));}finally{setLeaving(false);}}
  useEffect(()=>{if(!isTauri())return;let live=true;void call<SettingsSnapshot>('settings_get').then(value=>{if(!live)return;applyConfiguration(value);if(!userNavigated.current)setPage(value.values.startupPage);void call<Profile[]>('profiles_list').then(profiles=>{if(live&&!userNavigated.current)setProfileId(profiles.find(p=>p.id===value.values.defaultProfileId&&p.enabled!==false)?.id||profiles.find(p=>p.enabled!==false)?.id||'default');});}).catch(e=>{if(live)setError(`全局设置加载失败：${String(e)}`);});let stop:(()=>void)|undefined;void listen<SettingsSnapshot>('fileflow:settings-changed',event=>{if(live)applyConfiguration(event.payload);}).then(fn=>{if(!live)fn();else stop=fn;}).catch(()=>{});return()=>{live=false;stop?.();};},[]);
  async function closeDesktop(exit:boolean,confirmed=false){try{const result=await call<string>('desktop_close',{exit,confirmed});if(result==='confirmExit')setExitConfirm(true);if(result==='quitting'){setQuitting(true);setExitConfirm(false);}if(result==='hidden')setMessage('已转入系统托盘，监控在后台继续运行');}catch(e){setError(String(e));}}
@@ -93,10 +210,10 @@ export function App(){
  const desktopRequest=useRef(requestDesktop);desktopRequest.current=requestDesktop;
  useEffect(()=>{if(!isTauri())return;let live=true;let stop:(()=>void)|undefined;void listen<string>('fileflow:desktop-request',event=>desktopRequest.current(event.payload==='exit')).then(fn=>{if(live)stop=fn;else fn();}).catch(()=>{});return()=>{live=false;stop?.();};},[]);
 
- useEffect(()=>{if(!isTauri())return;let disposed=false;let stop:(()=>void)|undefined;void listen('fileflow:files-changed',()=>{setScan(null);setInitialPreview(null);setPlanRevision(v=>v+1);setHistoryRefresh(v=>v+1);setFileRevision(v=>v+1);setMessage('自动整理已记录，可在监控与历史查看；浏览文件请重新扫描');}).then(fn=>{if(disposed)fn();else stop=fn;}).catch(()=>{});return()=>{disposed=true;stop?.();};},[]);
+ useEffect(()=>{if(!isTauri())return;let disposed=false;let stop:(()=>void)|undefined;void listen('fileflow:files-changed',()=>{setRestoredScan(true);setInitialPreview(null);setPlanRevision(v=>v+1);setHistoryRefresh(v=>v+1);setFileRevision(v=>v+1);setMessage('后台文件已变化，当前扫描列表已标为旧快照；如需最新状态请刷新扫描');}).then(fn=>{if(disposed)fn();else stop=fn;}).catch(()=>{});return()=>{disposed=true;stop?.();};},[]);
  const bookmarkNavigation=useRef(async (_event:{bookmarkId:string;requestId:string|null;previewIds:string[];historyBatchId?:string|null})=>{});
- bookmarkNavigation.current=async event=>{if(taskBusy||settingsWorking||(editSessions.some(s=>s.busy)||!!document.querySelector('dialog[open]'))||page==='settings'&&settingsDirty){setMessage('请先完成当前操作或保存设置，再查看书签结果');return;}try{if(event.historyBatchId){setBookmarkPreviewIds([]);navigate('history');setHistoryOpenRequest(current=>({id:event.historyBatchId!,revision:(current?.revision||0)+1}));setMessage('已打开本次书签整理记录，可随时核对或撤销');}else if(event.previewIds.length>1){setBookmarkPreviewIds(event.previewIds);navigate('tasks');setMessage('已筛选此书签本次投递的多目录预览');}else if(event.previewIds.length){setBookmarkPreviewIds([]);const p=await call<Preview>('preview_resume',{id:event.previewIds[0]});openPreview(p,'投递书签');setMessage(event.previewIds.length>1?`本次投递含 ${event.previewIds.length} 份预览，其余可在待确认任务查看`:'已打开此书签本次投递的预览');}else navigate('tasks');await call('dropzone_viewed',{bookmarkId:event.bookmarkId,requestId:event.requestId});}catch(e){navigate('tasks');setMessage('此预览已失效或已处理，请在待确认任务查看或重新生成');await call('dropzone_viewed',{bookmarkId:event.bookmarkId,requestId:event.requestId}).catch(()=>{});}};
- const bookmarkSettingsNavigation=useRef(()=>{});bookmarkSettingsNavigation.current=()=>{if(settingsWorking||taskBusy){setMessage('请等待当前操作完成后管理书签');return;}navigate('settings');setBookmarkRequest(v=>v+1);};
+ bookmarkNavigation.current=async event=>{if(taskBusy||settingsWorking||(editSessions.some(s=>s.busy)||!!document.querySelector('dialog[open]'))||page==='settings'&&settingsDirty){setMessage('请先完成当前操作或保存设置，再查看书签结果');return;}try{if(event.historyBatchId){setBookmarkPreviewIds([]);if(navigate('history')){setHistoryOpenRequest(current=>({id:event.historyBatchId!,revision:(current?.revision||0)+1}));setMessage('已打开本次书签整理记录，可随时核对或撤销');}}else if(event.previewIds.length>1){if(navigate('tasks')){setBookmarkPreviewIds(event.previewIds);setMessage('已筛选此书签本次投递的多目录预览');}}else if(event.previewIds.length){setBookmarkPreviewIds([]);const p=await call<Preview>('preview_resume',{id:event.previewIds[0]});openPreview(p,'投递书签');setMessage('已打开此书签本次投递的预览');}else navigate('tasks');await call('dropzone_viewed',{bookmarkId:event.bookmarkId,requestId:event.requestId});}catch(e){navigate('tasks');setMessage('此预览已失效或已处理，请在待确认任务查看或重新生成');await call('dropzone_viewed',{bookmarkId:event.bookmarkId,requestId:event.requestId}).catch(()=>{});}};
+ const bookmarkSettingsNavigation=useRef(()=>{});bookmarkSettingsNavigation.current=()=>{if(settingsWorking||taskBusy){setMessage('请等待当前操作完成后管理书签');return;}if(!navigate('settings'))return;setBookmarkRequest(v=>v+1);};
  useEffect(()=>{if(!isTauri())return;let live=true;const stops:(()=>void)[]=[];void listen<{bookmarkId:string;requestId:string|null;previewIds:string[];historyBatchId?:string|null}>('fileflow:bookmark-open',e=>void bookmarkNavigation.current(e.payload)).then(fn=>live?stops.push(fn):fn());void listen('fileflow:bookmark-settings',()=>bookmarkSettingsNavigation.current()).then(fn=>live?stops.push(fn):fn());void listen('fileflow:open-attention',()=>navigate('exceptions')).then(fn=>live?stops.push(fn):fn());return()=>{live=false;stops.forEach(fn=>fn());};},[]);
  useRecordLease(call,'scans',scan?.id,page==='scanner');
  const generation=useRef(0);const root=roots.find(r=>r.id===rootId);const total=scan?.entries[0];
@@ -107,8 +224,8 @@ export function App(){
  },[]);
  const navigationStatus=useNavigationStatus(call,historyRefresh);
  async function action(fn:()=>Promise<void>){setError('');try{await fn();}catch(e){setError(String(e));}}
- useEffect(()=>{if(isTauri())void action(async()=>{const [roots,rules,profiles]=await Promise.all([call<Root[]>('root_list'),call<Rule[]>('rules_list'),call<Profile[]>('profiles_list')]);setRoots(roots);setRules(rules);setProfiles(profiles);setWorkspaceReady(true);});},[]);
- useEffect(()=>{const g=++generation.current;setScan(null);setRestoredScan(false);setPlanRevision(v=>v+1);const view=scanViews.current.get(rootId);setQuery(view?.query||'');setSelected(view?.selected||'');setOpen(view?.open||new Set(['']));setLimit(view?.limit||configurationRef.current?.values.scanPageSize||0);if(rootId&&configuration&&configuration.values.restoreSnapshot)void action(async()=>{const s=await call<Scan|null>('scan_latest',{rootId});if(g===generation.current){setScan(s);setRestoredScan(!!s);if(s)setMessage(s.cancelled?'已恢复未完成的扫描结果 · 请重新扫描':'已恢复历史扫描快照 · 文件可能已变化');}});},[rootId,!!configuration]);
+ useEffect(()=>{if(isTauri())void action(async()=>{const [roots,rules,profiles,monitors]=await Promise.all([call<Root[]>('root_list'),call<Rule[]>('rules_list'),call<Profile[]>('profiles_list'),call<{rootId:string;state?:string}[]>('folder_monitor_list').catch(()=>[])]);setRoots(roots);setRules(rules);setProfiles(profiles);setMonitoredRootIds(new Set((monitors||[]).filter(m=>m.state==='running').map(m=>m.rootId)));setWorkspaceReady(true);});},[]);
+ useEffect(()=>{const g=++generation.current;setScan(null);setRestoredScan(false);setCategoryFilter('');setPlanRevision(v=>v+1);const view=scanViews.current.get(rootId);setQuery(view?.query||'');setSelected(view?.selected||'');setOpen(view?.open||new Set(['']));setLimit(view?.limit||configurationRef.current?.values.scanPageSize||0);if(rootId&&configuration&&configuration.values.restoreSnapshot)void action(async()=>{const s=await call<Scan|null>('scan_latest',{rootId});if(g===generation.current){setScan(s);setRestoredScan(!!s);if(s)setMessage(s.cancelled?'已恢复未完成的扫描结果 · 请重新扫描':'已恢复历史扫描快照 · 文件可能已变化');}});},[rootId,!!configuration]);
  async function pick(){await action(async()=>{const r=await call<Root|null>('select_directory');if(r){setRoots(await call('root_list'));setRootId(r.id);setMessage('目录已授权 · 只读');}});}
  async function start(){
   if(!rootId||busy||taskBusy||!configuration)return;
@@ -123,40 +240,106 @@ export function App(){
   catch(e){if(g===generation.current){if(scan)setRestoredScan(true);setError(String(e));setMessage('扫描失败 · 如有列表则仍为上次结果，请重试');}}
   finally{active=false;clearInterval(timer);setBusy(false);setProgress(null);}
  }
+ startRef.current=start;
  useEffect(()=>{if(setupScan&&rootId===setupScan&&configuration&&!busy&&!taskBusy){setSetupScan(null);void start();}},[setupScan,rootId,configuration]);
  async function cancelScan(){setMessage('正在取消…');await action(async()=>{await call('scan_cancel');});}
- // Build and sort once per snapshot, rather than again on every expand/filter.
- const children=useMemo(()=>{const map=new Map<string,Entry[]>();if(!scan)return map;for(let i=1;i<scan.entries.length;i++){const e=scan.entries[i];let list=map.get(e.parent);if(!list){list=[];map.set(e.parent,list);}list.push(e);}const collator=new Intl.Collator('zh-CN');for(const list of map.values())list.sort((a,b)=>Number(b.directory)-Number(a.directory)||b.size-a.size||collator.compare(a.name,b.name));return map;},[scan]);
+ // Build and sort once per snapshot / sort change, rather than again on every expand/filter.
+ const compareEntries=useCallback((a:Entry,b:Entry)=>{
+  const dirDiff=Number(b.directory)-Number(a.directory);
+  if(dirDiff!==0)return dirDiff;
+  const mult=sortBy.dir==='asc'?1:-1;
+  let cmp=0;
+  if(sortBy.key==='name')cmp=zhCollator.compare(a.name,b.name);
+  else if(sortBy.key==='files')cmp=a.files-b.files;
+  else if(sortBy.key==='modified')cmp=(a.modified||0)-(b.modified||0);
+  else cmp=a.size-b.size;
+  return cmp!==0?cmp*mult:zhCollator.compare(a.name,b.name);
+ },[sortBy]);
+ const children=useMemo(()=>{const map=new Map<string,Entry[]>();if(!scan)return map;for(let i=1;i<scan.entries.length;i++){const e=scan.entries[i];let list=map.get(e.parent);if(!list){list=[];map.set(e.parent,list);}list.push(e);}for(const list of map.values())list.sort(compareEntries);return map;},[scan,compareEntries]);
  const directoryCount=useMemo(()=>scan?.entries.reduce((n,e)=>n+Number(e.directory),0)||0,[scan]);
- const rows=useMemo(()=>{if(!scan)return [];const out:{entry:Entry;depth:number}[]=[];function walk(p:string,d:number){for(const e of children.get(p)||[]){out.push({entry:e,depth:d});if(e.directory&&open.has(e.path))walk(e.path,d+1);}}if(query){const needle=query.toLowerCase();for(let i=1;i<scan.entries.length;i++){const e=scan.entries[i];if(e.path.toLowerCase().includes(needle))out.push({entry:e,depth:0});}}else walk('',0);return out;},[scan,children,open,query]);
+ const rows=useMemo(()=>{if(!scan)return [];const out:{entry:Entry;depth:number}[]=[];function walk(p:string,d:number){for(const e of children.get(p)||[]){out.push({entry:e,depth:d});if(e.directory&&open.has(e.path))walk(e.path,d+1);}}if(query||categoryFilter){const needle=query.toLowerCase();const matched:Entry[]=[];for(let i=1;i<scan.entries.length;i++){const e=scan.entries[i];if(categoryFilter&&(e.directory||e.category!==categoryFilter))continue;if(needle&&!e.path.toLowerCase().includes(needle))continue;matched.push(e);}matched.sort(compareEntries);for(const e of matched)out.push({entry:e,depth:0});}else walk('',0);return out;},[scan,children,open,query,categoryFilter,compareEntries]);
+ const scannerFiles=useMemo(()=>rows.filter(r=>!r.entry.directory).map(r=>r.entry.path),[rows]);
+ const quickLookIdx=quickLook&&page==='scanner'&&quickLook.rootId===rootId?scannerFiles.indexOf(quickLook.relativePath):-1;
+ function stepQuickLook(delta:-1|1){
+  if(quickLookIdx<0||!rootId)return;
+  const nextPath=scannerFiles[quickLookIdx+delta];
+  if(!nextPath)return;
+  setSelected(nextPath);
+  setQuickLook({rootId,relativePath:nextPath});
+ }
  async function saveRule(rule:Rule){await call('rule_save',{rule});setRules(await call<Rule[]>('rules_list'));setInitialPreview(null);setMessage('规则已保存');setPlanRevision(v=>v+1);}
  async function deleteRule(id:string){await call('rule_delete',{id});setRules(await call<Rule[]>('rules_list'));setInitialPreview(null);setMessage('规则已删除');setPlanRevision(v=>v+1);}
  async function toggleRule(id:string,enabled:boolean){const updated=await call<Rule>('rule_set_enabled',{id,enabled});setRules(current=>current.map(r=>r.id===id?updated:r));setInitialPreview(null);setPlanRevision(v=>v+1);setMessage(enabled?'规则已启用 · 下次预览生效':'规则已停用 · 下次预览生效');return updated;}
- return <div className="app"><Sidebar page={page} onNavigate={navigate} onHelp={openHelp} pending={queueCount} {...navigationStatus}/>
- <main>{setupStatus?.showUpgrade&&<div className="upgrade-strip"><strong>欢迎升级 FileFlow {setupStatus.version}</strong><span>配置与历史已保留。投递不打断编辑，预览可返回来源，执行前核对完整清单。</span><button onClick={()=>setUpgradeOpen(true)}>了解本次更新</button><button onClick={()=>void dismissUpgrade()}>知道了</button></div>}{availableUpdate&&!setupStatus?.showUpgrade&&<div className="upgrade-strip" role="status"><strong>发现新版本 FileFlow v{availableUpdate.latestVersion}</strong><span>{availableUpdate.notes||'包含体验优化与安全修复，建议升级。'}</span><button className="button-accent" onClick={()=>void call('update_open_download',{channel:'gitee',url:availableUpdate.giteeUrl})}>国内镜像下载（Gitee）</button><button onClick={()=>void call('update_open_download',{channel:'github',url:availableUpdate.githubUrl})}>GitHub 下载</button><button onClick={()=>setAvailableUpdate(null)}>暂不提醒</button></div>}{['scanner','organizer','duplicates'].includes(page)&&<header><label>文件夹：</label><Select data-tour="folder-select" aria-label="扫描目录" value={rootId} disabled={busy||taskBusy} onChange={e=>{setInitialPreview(null);setRootId(e.target.value);}}><option value="">选择已授权目录</option>{roots.map(r=><option key={r.id} value={r.id}>{r.path.replace(/^\\\\\?\\/,'')}</option>)}</Select><label>方案：</label><Select aria-label="当前规则方案" className="global-profile-select" value={profileId} disabled={taskBusy} onChange={e=>{setInitialPreview(null);setProfileId(e.target.value);}}>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</Select><button data-tour="folder-pick" title="选择文件夹" disabled={busy||taskBusy} onClick={pick}><FolderOpen/></button><button title="设置" onClick={()=>navigate('settings')}><Settings/></button></header>}
- {page==='scanner'&&<section className="summary">{Object.keys(colors).map((cat,i)=>{const Icon=categoryIcons[i];return <div key={cat}><Icon color={colors[cat]} size={31} strokeWidth={1.6}/><span>{cat}<small>{bytes(total?.categories[cat]||0)}</small></span></div>})}<div className="total"><Folder size={31}/><span>总计使用<small>{bytes(total?.size||0)}</small></span></div></section>}
- {(page==='scanner'||busy)&&<div className="toolbar"><div className="tools"><button title="刷新扫描" disabled={!rootId||busy||taskBusy||!configuration} onClick={start}><RefreshCw size={18}/></button><button title="展开全部" onClick={()=>setOpen(new Set(scan?.entries.filter(e=>e.directory).map(e=>e.path)||[]))}><ListFilter size={18}/></button><button title="折叠全部" onClick={()=>setOpen(new Set(['']))}><Files size={18}/></button><span className="divider"/><span className="readonly"><ShieldCheck size={15}/> 只读</span></div><label className="scan-extra"><input type="checkbox" checked={includeSpecial} disabled={busy||taskBusy} onChange={e=>setIncludeSpecial(e.target.checked)}/>包含隐藏/系统项</label><div className="scan-total"><strong>{bytes(total?.size||0)}</strong> <span>（{total?.files.toLocaleString()||0} 个文件，{directoryCount} 个文件夹）</span></div>{busy?<button className="primary" onClick={()=>void cancelScan()}>取消扫描</button>:<button data-tour="scan-btn" className="primary" disabled={!rootId||taskBusy} onClick={start}><Play size={21}/> 扫描</button>}</div>}
- {scan&&!busy&&scan.durationMs!==undefined&&page==='scanner'&&<details className="scan-timing"><summary>扫描耗时详情</summary><span>遍历与汇总约 {Math.max(0,scan.durationMs-(scan.metadataMs||0))} 毫秒 · 元数据读取约 {scan.metadataMs||0} 毫秒 · 保存准备约 {scan.storageMs||0} 毫秒</span><small>本机分阶段测量；保存准备含序列化、等待数据库和写入，最终提交及界面显示耗时另计。</small></details>}
+ const isFolderWorkspace=['scanner','rules','organizer','duplicates'].includes(page);
+ const selectFolderFromSidebar=(id:string)=>{if(busy||taskBusy)return;setInitialPreview(null);setRootId(id);if(!isFolderWorkspace)navigate('rules');};
+ const openProfileManager=(tab:'settings'|'templates'|'backups'='settings')=>{if(!navigate('rules'))return;setProfileManagerRequest({tab,revision:Date.now()});};
+ const activeFolderName=root?(root.name||displayPath(root.path).split(/[\\/]/).filter(Boolean).pop()||displayPath(root.path)):'';
+ return <div className="app"><WindowControls onClose={()=>requestDesktop(false)}/><Sidebar page={page} onNavigate={navigate} onHelp={openHelp} onCommandPalette={()=>setCmdkOpen(true)} pending={queueCount} {...navigationStatus} roots={roots} rootId={rootId} onSelectRoot={selectFolderFromSidebar} onPickFolder={pick} monitoredRootIds={monitoredRootIds} resolvedTheme={resolvedTheme} onToggleTheme={()=>setThemeMode(resolvedTheme==='dark'?'light':'dark')}/>
+ <main>{setupStatus?.showUpgrade&&<div className="upgrade-strip"><strong>欢迎升级 FileFlow {setupStatus.version}</strong><span>配置与历史已保留。投递不打断编辑，预览可返回来源，执行前核对完整清单。</span><button onClick={()=>setUpgradeOpen(true)}>了解本次更新</button><button onClick={()=>void dismissUpgrade()}>知道了</button></div>}{availableUpdate&&!setupStatus?.showUpgrade&&<div className="upgrade-strip" role="status"><strong>发现新版本 FileFlow v{availableUpdate.latestVersion}</strong><span>{availableUpdate.notes||'包含体验优化与安全修复，建议升级。'}</span><button className="button-accent" onClick={()=>void call('update_open_download',{channel:'gitee',url:availableUpdate.giteeUrl})}>国内镜像下载（Gitee）</button><button onClick={()=>void call('update_open_download',{channel:'github',url:availableUpdate.githubUrl})}>GitHub 下载</button><button onClick={()=>setAvailableUpdate(null)}>暂不提醒</button></div>}{isFolderWorkspace&&<div className="lh-workspace-bar" data-tauri-drag-region role="region" aria-label="当前目录工作区">
+  <div className="lh-folder-crumb" data-tauri-drag-region title={root?displayPath(root.path):'点击左侧添加或选择文件夹'}>
+   <FolderOpen size={14}/>
+   {root?<><strong data-tauri-drag-region>{activeFolderName}</strong>{root.access!=='readWrite'&&<span className="lh-crumb-ro" data-tauri-drag-region>只读</span>}</>
+   :<button type="button" className="lh-ghost-btn" disabled={busy||taskBusy} onClick={pick}>+ 选择目录</button>}
+  </div>
+  {page!=='duplicates'&&<><span className="lh-crumb-dot" aria-hidden="true">·</span><div className="lh-profile-inline"><Select aria-label="当前规则方案" className="global-profile-select" value={profileId} disabled={taskBusy} onChange={e=>{setInitialPreview(null);setProfileId(e.target.value);}}>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</Select><button type="button" className="lh-icon-btn" title="管理规则方案与模板" aria-label="管理规则方案" onClick={()=>openProfileManager('settings')}><SlidersHorizontal size={12}/></button></div></>}
+  <span className="lh-bar-sep" aria-hidden="true"/>
+  <div className="lh-workspace-tabs" role="tablist" aria-label="目录工作视图">
+   <button type="button" role="tab" data-tour="nav-rules" aria-selected={page==='rules'} className={page==='rules'?'is-active':''} onClick={()=>navigate('rules')}>规则流</button>
+   <button type="button" role="tab" data-tour="nav-scanner" aria-selected={page==='scanner'} className={page==='scanner'?'is-active':''} onClick={()=>navigate('scanner')}>文件</button>
+   <button type="button" role="tab" aria-selected={page==='organizer'} className={page==='organizer'?'is-active':''} onClick={()=>navigate('organizer')}>预览</button>
+   <button type="button" role="tab" data-tour="nav-duplicates" aria-selected={page==='duplicates'} className={page==='duplicates'?'is-active':''} onClick={()=>navigate('duplicates')}>查重</button>
+  </div>
+  <div className="lh-drag-spacer" data-tauri-drag-region/>
+ </div>}
+ {(page==='scanner'&&(rootId||busy)||busy)&&<div className="lh-sub-bar lh-scanner-bar">
+  <label className="lh-search-wrap"><Search size={13}/><input className="lh-flat-search" placeholder="筛选文件名或路径…" value={query} onChange={e=>{setQuery(e.target.value);setLimit(configuration?.values.scanPageSize||0);}}/></label>
+  {categoryFilter&&<button type="button" className="lh-filter-tag" onClick={()=>setCategoryFilter('')}>{categoryFilter} ×</button>}
+  {selected&&rootId&&<span className="lh-inline-selection">{selectedEntry&&!selectedEntry.directory&&<button type="button" className="lh-ghost-btn" disabled={busy||taskBusy} title="快速预览文件（空格）" onClick={()=>setQuickLook({rootId,relativePath:selected})}>预览</button>}<button type="button" className="lh-ghost-btn" disabled={busy||taskBusy} onClick={()=>void action(async()=>{await call('reveal_in_explorer',{rootId,relativePath:selected});})}>定位</button><details className="panel-more-menu scan-rule-menu"><summary className="lh-ghost-btn">按此建规则</summary><div className="panel-more-popover">{selectedEntry?.directory?<button type="button" disabled={busy||taskBusy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');createRuleFromSelected('dir');}}>整理此目录及子目录</button>:<>{selectedEntry?.extension&&<button type="button" disabled={busy||taskBusy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');createRuleFromSelected('ext');}}>按同类扩展名（.{selectedEntry.extension.toLowerCase()}）</button>}<button type="button" disabled={busy||taskBusy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');createRuleFromSelected('keyword');}}>按文件名关键词建规则</button><button type="button" disabled={busy||taskBusy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');createRuleFromSelected('exact');}}>仅匹配此单个文件</button>{selectedEntry?.parent&&<button type="button" disabled={busy||taskBusy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');createRuleFromSelected('dir');}}>按所在子目录建规则</button>}</>}</div></details></span>}
+  <div className="lh-sub-bar-right">
+   {scan&&<><button type="button" className="lh-icon-btn" title="展开全部文件夹" aria-label="展开全部文件夹" onClick={()=>setOpen(new Set(scan.entries.filter(e=>e.directory).map(e=>e.path)))}><ChevronsUpDown size={14}/></button>
+   <button type="button" className="lh-icon-btn" title="折叠全部文件夹" aria-label="折叠全部文件夹" onClick={()=>setOpen(new Set(['']))}><ChevronsDownUp size={14}/></button></>}
+   <button type="button" className="lh-ghost-btn" title="扫描并安全清理当前目录下的空子文件夹" disabled={!rootId||busy||taskBusy} onClick={()=>setEmptyFoldersOpen(true)}>清理空目录</button>
+   <label className="lh-inline-check" title="包含隐藏与系统文件"><input type="checkbox" checked={includeSpecial} disabled={busy||taskBusy} onChange={e=>setIncludeSpecial(e.target.checked)}/>隐藏项</label>
+   {busy?<button type="button" className="primary lh-compact-primary" onClick={()=>void cancelScan()}>取消扫描</button>:<button type="button" data-tour="scan-btn" className="primary lh-compact-primary" disabled={!rootId||taskBusy} onClick={start}><Play size={12}/>扫描</button>}
+  </div>
+ </div>}
+ {page==='scanner'&&scan&&<section className="lh-storage-strip" aria-label="存储分类占比">
+  <div className="lh-storage-head">
+   <span className="lh-storage-total"><strong>{bytes(total?.size||0)}</strong><span>{total?.files.toLocaleString()||0} 文件 · {directoryCount} 文件夹</span></span>
+   <div className="lh-storage-legend">
+    {Object.keys(colors).map(cat=>{const val=total?.categories[cat]||0;if(!val&&categoryFilter!==cat)return null;const activeCat=categoryFilter===cat;return <button key={cat} type="button" className={`lh-legend-item${activeCat?' is-active':''}`} onClick={()=>{setCategoryFilter(activeCat?'':cat);setLimit(configuration?.values.scanPageSize||500);}}><i style={{background:colors[cat]}}/><span>{cat}</span><small>{bytes(val)}</small></button>;})}
+   </div>
+   <div className="lh-storage-meta">
+    <SnapshotStatus timestamp={scan.timestamp} restored={restoredScan} cancelled={scan.cancelled} scanning={busy}/>
+    <details className="scan-record-options"><summary>快照</summary><div className="scan-record-popover"><button disabled={busy||taskBusy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');void action(async()=>{await call('retention_pin',{kind:'scans',id:scan.id,value:true});setMessage('已固定这份快照；只保留应用记录，不代表源文件不会变化');});}}>固定这份快照</button><button disabled={busy||taskBusy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');void action(async()=>{await call('retention_pin',{kind:'scans',id:scan.id,value:false});setMessage('已解除固定；仍有任务引用时继续保留');});}}>解除固定</button></div></details>
+   </div>
+  </div>
+  <div className="lh-storage-bar" role="presentation">{Object.keys(colors).map(cat=>{const val=total?.categories[cat]||0;const pct=total?.size?(val/total.size)*100:0;if(pct<0.2)return null;return <i key={cat} title={`${cat}：${bytes(val)}`} style={{width:`${pct}%`,background:colors[cat],opacity:!categoryFilter||categoryFilter===cat?1:0.25}} onClick={()=>{setCategoryFilter(categoryFilter===cat?'':cat);setLimit(configuration?.values.scanPageSize||500);}}/>;})}</div>
+ </section>}
  {busy&&<div className="scan-progress" role="status"><span className="scan-spinner"/><span>{progress?.stage==='saving'?'正在保存扫描结果':'正在扫描'} · 已发现 {(progress?.entries||0).toLocaleString()} 项，{(progress?.files||0).toLocaleString()} 个文件 · {bytes(progress?.bytes||0)}</span><span>{elapsed.toFixed(1)} 秒</span></div>}
  {error&&<div role="alert" className="error">{error}</div>}
- {page==='scanner'&&<><div className="table-options"><div className="scan-heading"><span>{root?.name||'文件扫描'}</span>{scan&&<SnapshotStatus timestamp={scan.timestamp} restored={restoredScan} cancelled={scan.cancelled} scanning={busy}/>} {scan&&<details className="scan-record-options"><summary>快照选项</summary><button disabled={busy||taskBusy} onClick={()=>void action(async()=>{await call('retention_pin',{kind:'scans',id:scan.id,value:true});setMessage('已固定这份快照；只保留应用记录，不代表源文件不会变化');})}>固定这份快照</button><button disabled={busy||taskBusy} onClick={()=>void action(async()=>{await call('retention_pin',{kind:'scans',id:scan.id,value:false});setMessage('已解除固定；仍有任务引用时继续保留');})}>解除固定</button></details>}{selected&&rootId&&<span className="scan-row-quick-actions"><button disabled={busy||taskBusy} title="在资源管理器中定位所选项" onClick={()=>void action(async()=>{await call('reveal_in_explorer',{rootId,relativePath:selected});})}>定位文件</button><button className="button-accent" disabled={busy||taskBusy} title="根据所选文件类型或目录快速新建规则" onClick={createRuleFromSelected}>按此建规则</button></span>}</div><label><Search size={14}/><input placeholder="筛选文件名或路径" value={query} onChange={e=>{setQuery(e.target.value);setLimit(configuration?.values.scanPageSize||0);}}/></label></div><div className="table-scroll"><table className="file-table"><thead><tr><th>名称</th><th>文件数</th><th>大小</th><th>占比</th><th>修改时间</th></tr></thead><tbody>{rows.slice(0,limit).map(({entry:e,depth})=><tr key={e.path} title={e.path} className={selected===e.path?'selected':''} onClick={()=>setSelected(e.path)}><td colSpan={5} className="row-cell"><div className="capacity" style={{width:`${total?.size?Math.max(.15,e.size/total.size*100):0}%`}}>{Object.keys(colors).map(c=><i key={c} style={{background:colors[c],width:`${e.size?(e.categories[c]||0)/e.size*100:0}%`}}/>)}</div><div className="file-row"><div style={{paddingLeft:12+depth*18}}><button className="expander" disabled={!e.directory} aria-label={open.has(e.path)?'折叠':'展开'} onClick={ev=>{ev.stopPropagation();const next=new Set(open);next.has(e.path)?next.delete(e.path):next.add(e.path);setOpen(next);}}>{e.directory&&(open.has(e.path)?<ChevronDown size={13}/>:<ChevronRight size={13}/>)}</button>{e.directory?<Folder size={17} className="folder-icon"/>:<File size={15} className="file-icon"/>}<span>{e.name}</span></div><span>{e.directory?e.files:'—'}</span><span>{bytes(e.size)}</span><span>{total?.size?(e.size/total.size*100).toFixed(2):'0'} %</span><span>{e.modified?new Date(e.modified*1000).toLocaleString('zh-CN',{hour12:false}):'—'}</span></div></td></tr>)}</tbody></table>{!scan&&<div className="empty"><ScanLine size={48}/><h3>{rootId?'准备扫描所选文件夹':'从一个文件夹开始'}</h3><p>选择目录，分析文件类型、容量和层级结构。</p>{rootId?<button className="button-accent" disabled={busy||taskBusy||!configuration} onClick={start}>立即扫描当前目录</button>:<button onClick={pick}>选择本地文件夹</button>}<small>不读取文件正文，不修改源文件</small></div>}{scan&&rows.length===0&&<div className="empty">没有符合条件的文件</div>}{rows.length>limit&&<button className="load-more" onClick={()=>setLimit(limit+(configuration?.values.scanPageSize||0))}>显示更多（已显示 {limit} / {rows.length} 项）</button>}</div></>}
- {page==='scanner'&&scan&&!scan.cancelled&&!busy&&<div className="scan-next-step"><span>已读取 {root?.name}，下一步可配置规则或检查整理计划</span><button disabled={taskBusy} onClick={()=>navigate('rules')}>编辑整理规则</button><button className="button-accent" disabled={taskBusy||!profiles.some(p=>p.id===profileId&&p.enabled!==false)} onClick={()=>void previewScanned()}>生成整理预览</button></div>}
- <RulesPanel draftSeed={ruleDraftSeed} onDraftSeedHandled={()=>setRuleDraftSeed(undefined)} openRequest={ruleOpenRequest} returnTaskLabel={returnTask?.profileName} onReturnTask={returnToTask} onRootsChange={inlineRoots} defaults={configuration?.values} active={page==='rules'} rules={rules} roots={roots} rootId={rootId} profiles={profiles} profileId={profileId} call={call} onProfileChange={id=>{setInitialPreview(null);setProfileId(id);}} onRefresh={refreshRules} onSave={saveRule} onDelete={deleteRule} onToggle={toggleRule} onDuplicate={async id=>{await call('rule_duplicate',{id});await refreshRules();}}/>
+ {page==='scanner'&&<div className="table-scroll lh-edge-table-scroll">{scan&&<table className="file-table lh-file-table"><thead><tr><th className="sortable-th" onClick={()=>toggleSort('name')}>名称 {sortBy.key==='name'?(sortBy.dir==='asc'?'↑':'↓'):''}</th><th className="sortable-th" onClick={()=>toggleSort('files')}>文件数 {sortBy.key==='files'?(sortBy.dir==='asc'?'↑':'↓'):''}</th><th className="sortable-th" onClick={()=>toggleSort('size')}>大小 {sortBy.key==='size'?(sortBy.dir==='asc'?'↑':'↓'):''}</th><th>占比</th><th className="sortable-th" onClick={()=>toggleSort('modified')}>修改时间 {sortBy.key==='modified'?(sortBy.dir==='asc'?'↑':'↓'):''}</th></tr></thead><tbody>{rows.slice(0,limit).map(({entry:e,depth})=><tr key={e.path} title={e.path} className={selected===e.path?'selected':''} onClick={()=>setSelected(e.path)}><td colSpan={5} className="row-cell"><div className="capacity" style={{width:`${total?.size?Math.max(.15,e.size/total.size*100):0}%`}}>{Object.keys(colors).map(c=><i key={c} style={{background:colors[c],width:`${e.size?(e.categories[c]||0)/e.size*100:0}%`}}/>)}</div><div className="file-row"><div style={{paddingLeft:12+depth*18}}><button className="expander" disabled={!e.directory} aria-label={open.has(e.path)?'折叠':'展开'} onClick={ev=>{ev.stopPropagation();const next=new Set(open);next.has(e.path)?next.delete(e.path):next.add(e.path);setOpen(next);}}>{e.directory&&(open.has(e.path)?<ChevronDown size={13}/>:<ChevronRight size={13}/>)}</button>{e.directory?<Folder size={15} className="folder-icon"/>:<File size={14} className="file-icon"/>}<span className="file-row-name">{e.name}{(query||categoryFilter)&&e.parent&&<small className="file-row-parent" title={e.parent}>{e.parent}</small>}</span></div><span>{e.directory?e.files:'—'}</span><span>{bytes(e.size)}</span><span>{total?.size?(e.size/total.size*100).toFixed(1):'0'}%</span><span>{e.modified?new Date(e.modified*1000).toLocaleString('zh-CN',{hour12:false}):'—'}</span></div></td></tr>)}</tbody></table>}{!scan&&<div className="empty"><ScanLine size={36}/><h3>{rootId?'准备扫描':roots.length?'选择文件夹开始':'从一个文件夹开始'}</h3><p>{rootId?'只读分析目录结构与存储占比。':roots.length?'点击左侧目录查看，或添加新的本地文件夹。':'分析文件类型、容量与目录结构。'}</p>{rootId?<button className="primary lh-compact-primary" disabled={busy||taskBusy||!configuration} onClick={start}><Play size={12}/>立即扫描当前目录</button>:<button className="lh-subtle-btn" onClick={pick}>选择本地文件夹</button>}</div>}{scan&&rows.length===0&&<div className="empty">没有符合条件的文件</div>}{rows.length>limit&&<button className="load-more" onClick={()=>setLimit(limit+(configuration?.values.scanPageSize||0))}>显示更多（已显示 {limit} / {rows.length} 项）</button>}</div>}
+ {page==='scanner'&&scan&&!scan.cancelled&&!busy&&<div className="lh-scan-foot"><span>{root?.name||(root?displayPath(root.path):'')}</span><div className="lh-scan-foot-actions"><button type="button" className="lh-ghost-btn" disabled={taskBusy} onClick={()=>navigate('duplicates')}>查重</button><button type="button" className="lh-ghost-btn" disabled={taskBusy} onClick={()=>openMonitorFor(rootId,profileId)}>监控此目录</button><button type="button" className="lh-ghost-btn" disabled={taskBusy} onClick={()=>navigate('rules')}>编辑规则</button><button type="button" className="lh-subtle-btn" disabled={taskBusy||!profiles.some(p=>p.id===profileId&&p.enabled!==false)} onClick={()=>void previewScanned()}>生成整理预览</button></div></div>}
+ <RulesPanel profileManagerRequest={profileManagerRequest} onPreviewProfile={targetRootId=>{if(targetRootId)setRootId(targetRootId);void previewScanned(targetRootId,'规则管理');}} draftSeed={ruleDraftSeed} onDraftSeedHandled={()=>setRuleDraftSeed(undefined)} openRequest={ruleOpenRequest} returnTaskLabel={returnTask?.profileName} onReturnTask={returnToTask} onRootsChange={inlineRoots} defaults={configuration?.values} active={page==='rules'} rules={rules} roots={roots} rootId={rootId} profiles={profiles} profileId={profileId} call={call} onProfileChange={id=>{setInitialPreview(null);setProfileId(id);}} onRefresh={refreshRules} onSave={saveRule} onDelete={deleteRule} onToggle={toggleRule} onDuplicate={async id=>{await call('rule_duplicate',{id});await refreshRules();}}/>
  {page==='organizer'&&previewOrigin&&<div className="preview-origin"><span>{previewOrigin.label} / 整理预览</span><button disabled={taskBusy} onClick={returnToSource}>返回{previewOrigin.label}</button></div>}
- <OrganizerPanel onHistory={viewHistory} roots={roots} permissionUpdate={permissionUpdate} onRootsChange={inlineRoots} onEditRule={editTaskRule} onEditRules={()=>navigate('rules')} rootPath={roots.find(r=>r.id===rootId)?.path} pageSize={configuration?.values.previewPageSize||0} active={page==='organizer'} rootId={rootId} profileId={profileId} profileEnabled={profiles.find(p=>p.id===profileId)?.enabled!==false} contextKey={`${rootId}|${profileId}|${scan?.id}|${planRevision}`} call={call} onBusy={setTaskBusy} onFinished={filesChanged} initialPreview={initialPreview}/>
+ <OrganizerPanel onCreateRuleFromFile={(op,preview,mode)=>createRuleFromFilePath(op.source,mode,preview.batch)} onMonitor={openMonitorFor} onQuickLook={(rId,rel)=>setQuickLook({rootId:rId,relativePath:rel})} onHistory={viewHistory} roots={roots} permissionUpdate={permissionUpdate} onRootsChange={inlineRoots} onEditRule={editTaskRule} onEditRules={()=>navigate('rules')} rootPath={roots.find(r=>r.id===rootId)?.path} pageSize={configuration?.values.previewPageSize||200} active={page==='organizer'} rootId={rootId} profileId={profileId} profileEnabled={profiles.find(p=>p.id===profileId)?.enabled!==false} contextKey={`${rootId}|${profileId}|${scan?.id}|${planRevision}`} call={call} onBusy={setTaskBusy} onFinished={filesChanged} initialPreview={initialPreview}/>
  <TasksPanel deferInput={setupOpen||welcomeOpen||setupChecking} focusIds={bookmarkPreviewIds} onClearFocus={()=>setBookmarkPreviewIds([])} active={page==='tasks'} roots={roots} call={call} profiles={profiles} profileId={profileId} onProfile={setProfileId} onCount={setQueueCount} onAccepted={async()=>{setRoots(await call<Root[]>('root_list'));}} onPreview={p=>{openPreview(p,'待处理');setMessage('所选内容的预览已生成；其他目录预览保留在待处理');}}/>
- <FolderMonitorPanel onDefaults={()=>{setMonitorDefaultsRequest(v=>v+1);navigate('settings');}} defaults={configuration?.values} active={page==='monitor'} call={call} roots={roots} profiles={profiles} onPick={pick} onRootsChange={inlineRoots} onPreview={p=>openPreview(p,'监控记录 · '+(roots.find(r=>r.id===p.batch.rootId)?.name||'目录'))} onHistory={batchId=>{if(batchId)viewHistory(batchId);else{setHistoryRefresh(v=>v+1);navigate('history');}}}/>
- <HistoryPanel onOpenRequestHandled={()=>setHistoryOpenRequest(undefined)} openRequest={historyOpenRequest} pageSize={configuration?.values.previewPageSize||0} active={page==='history'||page==='exceptions'} exceptions={page==='exceptions'} onPreview={p=>openPreview(p,page==='exceptions'?'异常中心':'历史记录')} refreshKey={historyRefresh} call={call} onBusy={setTaskBusy} onChanged={filesChanged}/>
- <DuplicatesPanel fileRevision={fileRevision} active={page==='duplicates'} rootId={rootId} profileId={profileId} call={call} onBusy={setTaskBusy} onPreview={p=>openPreview(p,'重复文件检测')}/>
- <SettingsPanel monitorDefaultsRequest={monitorDefaultsRequest} helpRequest={helpRequest} onSetup={()=>setSetupOpen(true)} onReplayGuide={replayGuide} onOpenHistory={()=>navigate('history')} onOpenPage={navigate} bookmarkRequest={bookmarkRequest} snapshot={configuration} onSaved={applyConfiguration} profiles={profiles} profileId={profileId} onProfileChange={setProfileId} onRefreshProfiles={refreshRules} onStatus={(dirty,working,localDirty)=>{setSettingsDirty(dirty);setSettingsWorking(working);setSettingsLocalDirty(localDirty);}} onActions={actions=>{settingsActions.current=actions;}} active={page==='settings'} roots={roots} busy={busy||taskBusy} call={call} onPick={pick} onRootsChange={value=>{setRoots(value);setRootId(id=>value.some(r=>r.id===id)?id:'');setPlanRevision(v=>v+1);}}/>
+ <FolderMonitorPanel currentRootId={rootId} currentProfileId={profileId} createRequest={monitorCreateRequest} onCreateRequestHandled={()=>setMonitorCreateRequest(undefined)} onDefaults={()=>{setMonitorDefaultsRequest(v=>v+1);navigate('settings');}} defaults={configuration?.values} active={page==='monitor'} call={call} roots={roots} profiles={profiles} onPick={pick} onRootsChange={inlineRoots} onPreview={p=>openPreview(p,'监控记录 · '+(roots.find(r=>r.id===p.batch.rootId)?.name||'目录'))} onHistory={batchId=>{if(batchId)viewHistory(batchId);else{setHistoryRefresh(v=>v+1);navigate('history');}}}/>
+ {(page==='history'||page==='exceptions')&&<div className="lh-workspace-bar" data-tauri-drag-region role="region" aria-label="历史与恢复视图"><div className="lh-folder-crumb" data-tauri-drag-region><strong data-tauri-drag-region>历史与恢复</strong></div><span className="lh-bar-sep" aria-hidden="true"/><div className="lh-workspace-tabs" role="tablist" aria-label="历史与异常视图"><button type="button" role="tab" aria-selected={page==='history'} className={page==='history'?'is-active':''} onClick={()=>navigate('history')}>全部历史</button><button type="button" role="tab" aria-selected={page==='exceptions'} className={page==='exceptions'?'is-active':''} onClick={()=>navigate('exceptions')}>异常中心{!!navigationStatus.attention?.total&&<span className="lh-tab-count">{navigationStatus.attention.total>999?'999+':navigationStatus.attention.total}</span>}</button></div><div className="lh-drag-spacer" data-tauri-drag-region/></div>}
+ <HistoryPanel onOpenRequestHandled={()=>setHistoryOpenRequest(undefined)} openRequest={historyOpenRequest} pageSize={configuration?.values.previewPageSize||200} active={page==='history'||page==='exceptions'} exceptions={page==='exceptions'} onPreview={p=>openPreview(p,page==='exceptions'?'异常中心':'历史记录')} refreshKey={historyRefresh} call={call} onBusy={setTaskBusy} onChanged={filesChanged}/>
+ <DuplicatesPanel onQuickLook={(rId,rel)=>setQuickLook({rootId:rId,relativePath:rel})} fileRevision={fileRevision} active={page==='duplicates'} rootId={rootId} profileId={profileId} call={call} onBusy={setTaskBusy} onPreview={p=>openPreview(p,'重复文件检测')}/>
+ <SettingsPanel themeMode={themeMode} onThemeModeChange={setThemeMode} monitorDefaultsRequest={monitorDefaultsRequest} helpRequest={helpRequest} onSetup={()=>setSetupOpen(true)} onReplayGuide={replayGuide} onOpenHistory={()=>navigate('history')} onOpenPage={navigate} bookmarkRequest={bookmarkRequest} snapshot={configuration} onSaved={applyConfiguration} profiles={profiles} profileId={profileId} onProfileChange={setProfileId} onRefreshProfiles={refreshRules} onStatus={(dirty,working,localDirty)=>{setSettingsDirty(dirty);setSettingsWorking(working);setSettingsLocalDirty(localDirty);}} onActions={actions=>{settingsActions.current=actions;}} active={page==='settings'} roots={roots} busy={busy||taskBusy} call={call} onPick={pick} onRootsChange={value=>{setRoots(value);setRootId(id=>value.some(r=>r.id===id)?id:'');setPlanRevision(v=>v+1);}}/>
  {scan&&scan.warnings.length>0&&page==='scanner'&&<details className="warnings"><summary>{scan.warnings.length} 条扫描异常（最多保留 500 条）</summary>{scan.warnings.map((w,i)=><div key={i}>{w}</div>)}</details>}
- <Modal open={editorExit!==null} title="编辑内容尚未保存" description="草稿保留在本次会话，退出前请选择继续编辑或明确放弃" onClose={()=>setEditorExit(null)} actions={<><button onClick={()=>setEditorExit(null)}>继续使用</button><button className="button-danger-quiet" onClick={()=>{const exit=editorExit;editSessions.filter(s=>s.dirty).forEach(s=>s.discard());setEditorExit(null);if(settingsState.current.dirty)setPendingNavigation(exit?'__exit__':'__close__');else if(exit)setExitConfirm(true);else void closeDesktop(false);}}>放弃这些草稿并关闭</button></>}><ul>{editSessions.filter(s=>s.dirty).map(s=><li key={s.id}><span>{s.label}</span><button onClick={()=>{setEditorExit(null);setPage(s.page);requestAnimationFrame(s.show);}}>返回编辑</button></li>)}</ul><p>已保存的规则和文件保持原样；设置中若另有未保存偏好，仍会单独询问。</p></Modal>
- <Modal open={!!pendingNavigation} title={settingsLocalDirty?'编辑内容尚未保存':'全局设置尚未保存'} description="离开设置前处理当前草稿" tone="warning" busy={leaving||settingsWorking} onClose={()=>setPendingNavigation(null)} actions={<><button disabled={leaving||settingsWorking} onClick={()=>setPendingNavigation(null)}>留在设置</button><button disabled={leaving||settingsWorking} onClick={()=>void finishNavigation(false)}>{['__close__','__exit__'].includes(pendingNavigation||'')?'放弃并关闭':'放弃并离开'}</button>{!settingsLocalDirty&&<button className="primary" disabled={leaving||settingsWorking} onClick={()=>void finishNavigation(true)}>{['__close__','__exit__'].includes(pendingNavigation||'')?'保存并关闭':'保存并离开'}</button>}</>}><p>{settingsLocalDirty?'书签或保留策略的修改尚未保存，请返回原面板保存；放弃将同时丢弃普通偏好草稿。':'未保存的全局默认值仍保留在设置草稿中。'}已确认的权限变更、备份和恢复操作不受放弃草稿影响。</p></Modal>
- <Modal open={exitConfirm||quitting} title={quitting?'正在安全退出':'确认退出 FileFlow'} description={quitting?'停止新监控轮次，等待当前操作安全结束':'退出会停止全部监控，待确认预览与历史仍保留'} tone="warning" busy={quitting} onClose={()=>setExitConfirm(false)} actions={!quitting&&<><button onClick={()=>setExitConfirm(false)}>继续运行</button><button className="button-danger-quiet" onClick={()=>void closeDesktop(true,true)}>确认退出</button></>}><p>{quitting?'正在保存当前操作结果，请等待；不会强行中断正在写入的文件。':'若只想关闭主窗口，请在基础与启动中选择“转入托盘，继续监控”。当前文件操作在安全边界结束后才退出。'}</p></Modal>
+ <Modal open={editorExit!==null} title="编辑内容尚未保存" onClose={()=>setEditorExit(null)} actions={<><button onClick={()=>setEditorExit(null)}>继续使用</button><button className="button-danger-quiet" onClick={()=>{const exit=editorExit;editSessions.filter(s=>s.dirty).forEach(s=>s.discard());setEditorExit(null);if(settingsState.current.dirty)setPendingNavigation(exit?'__exit__':'__close__');else if(exit)setExitConfirm(true);else void closeDesktop(false);}}>放弃这些草稿并关闭</button></>}><ul>{editSessions.filter(s=>s.dirty).map(s=><li key={s.id}><span>{s.label}</span><button onClick={()=>{setEditorExit(null);setPage(s.page);requestAnimationFrame(s.show);}}>返回编辑</button></li>)}</ul><p>放弃草稿不影响已保存的规则与文件。</p></Modal>
+ <Modal open={!!pendingNavigation} title={settingsLocalDirty?'编辑内容尚未保存':'全局设置尚未保存'} tone="warning" busy={leaving||settingsWorking} onClose={()=>setPendingNavigation(null)} actions={<><button disabled={leaving||settingsWorking} onClick={()=>setPendingNavigation(null)}>留在设置</button><button disabled={leaving||settingsWorking} onClick={()=>void finishNavigation(false)}>{['__close__','__exit__'].includes(pendingNavigation||'')?'放弃并关闭':'放弃并离开'}</button>{!settingsLocalDirty&&<button className="primary" disabled={leaving||settingsWorking} onClick={()=>void finishNavigation(true)}>{['__close__','__exit__'].includes(pendingNavigation||'')?'保存并关闭':'保存并离开'}</button>}</>}><p>{settingsLocalDirty?'书签或保留策略有未保存修改，请先保存或放弃。':'当前偏好有未保存修改；已确认的权限与备份不受影响。'}</p></Modal>
+ <Modal open={exitConfirm||quitting} title={quitting?'正在安全退出':'确认退出 FileFlow'} tone="warning" busy={quitting} onClose={()=>setExitConfirm(false)} actions={!quitting&&<><button onClick={()=>setExitConfirm(false)}>继续运行</button><button className="button-danger-quiet" onClick={()=>void closeDesktop(true,true)}>确认退出</button></>}><p>{quitting?'等待当前文件操作安全结束，请稍候…':'退出将停止全部后台监控，未执行的预览与历史记录会保留。'}</p></Modal>
  <FirstRunWelcome open={welcomeOpen&&workspaceReady&&!!configuration} onStart={()=>{setWelcomeOpen(false);setSetupOpen(true);}} onLater={async()=>{if(!setupStatus)throw Error('首次使用状态尚未载入，请稍后重试');const value=await call<SetupStatus>('onboarding_dismiss',{revision:setupStatus.revision});setSetupStatus(value);setWelcomeOpen(false);}}/>
  {setupOpen&&<React.Suspense fallback={<div className="upgrade-strip" role="status">正在打开配置向导…</div>}><SetupWizard closeRequest={setupCloseRequest} onWorking={setSetupWorking} onStay={()=>{pendingSetupClose.current=null;}} open={setupOpen} call={call} onClose={value=>{setSetupStatus(value);setSetupOpen(false);if(pendingSetupClose.current!==null){const exit=pendingSetupClose.current;pendingSetupClose.current=null;if(exit)setExitConfirm(true);else void closeDesktop(false);}}} onComplete={completeSetup}/></React.Suspense>}
- <Modal open={upgradeOpen} title={`FileFlow ${setupStatus?.version||navigationStatus.version} · 更新说明`} description="升级保留原有配置，不自动增加目录或开启监控" onClose={()=>setUpgradeOpen(false)} actions={<><button onClick={()=>setUpgradeOpen(false)}>稍后查看</button><button className="primary" onClick={()=>void dismissUpgrade()}>知道了</button></>}><section className="dialog-section"><h3>更顺手的规则与高频模板</h3><p>新增微信/QQ 文件按月归档、发票/合同/报销模板与兜底条件；支持扫描列表一键建规则、全列表资源管理器定位、批量授予写入权限与规则快捷调序。</p></section><section className="dialog-section"><h3>更丝滑的侧边投递书签</h3><p>书签支持单帧无闪烁抽屉动效、全屏应用自动避让、独立轻量化加载，右键可直接快速切换方案或放弃待处理投递。</p></section><section className="dialog-section"><h3>清爽护眼界面与安全底线</h3><p>升级浅暖灰分层视觉并精简设置信息密度；原有配置、授权目录与操作历史保持原样，一切文件变动仍需独立确认。</p></section><p className="dialog-note">已有方案、授权与监控状态保持原样，升级不执行文件整理。</p></Modal>
- <SpotlightTour open={tourOpen&&!welcomeOpen&&!setupOpen&&!upgradeOpen} page={page} onNavigate={p=>setPage(p)} onClose={()=>{setTourOpen(false);setPage('scanner');}}/>
- <footer><span className={busy?'status-dot busy':'status-dot'}/><span>{message}</span><span className="footer-right">{selected||'文件操作仅在明确授权后执行'}<span>Windows · FileFlow V{navigationStatus.version}</span></span></footer></main></div>;
+ <Modal open={upgradeOpen} title={`FileFlow ${setupStatus?.version||navigationStatus.version} · 更新说明`} description="升级保留原有配置，不自动增加目录或开启监控" onClose={()=>setUpgradeOpen(false)} actions={<><button onClick={()=>setUpgradeOpen(false)}>稍后查看</button><button className="primary" onClick={()=>void dismissUpgrade()}>知道了</button></>}><section className="dialog-section"><h3>Linear × Hazel 6 全新无边框界面与深色模式</h3><p>升级一体化 44px 无边框顶栏与以文件夹为中心的工作区导航；重构居中式「如果 → 则」规则编辑器与双栏方案管理；补齐浅色／深色／跟随系统主题与全站文案瘦身。</p></section><section className="dialog-section"><h3>智能规则、快速预览、命令面板与空目录清理</h3><p>新增 JPEG EXIF 拍摄日期/相机、文本正文关键词与浏览器下载来源条件；支持空格快速预览（QuickLook）、Ctrl+K 命令面板、安全空文件夹清理与全方案只读试跑。</p></section><section className="dialog-section"><h3>安全底线与底层性能全面加固</h3><p>恢复全量 SHA-256 完整性校验与规则三值逻辑（防读取失败误命中否定条件），默认跳过云盘未下载占位文件，加固应用内校验下载与空目录一次性清理凭据。</p></section><p className="dialog-note">已有方案、授权与监控状态保持原样，升级不执行文件整理。</p></Modal>
+ <SpotlightTour open={tourOpen&&!welcomeOpen&&!setupOpen&&!upgradeOpen} page={page} onNavigate={p=>{navigate(p);}} onClose={()=>{setTourOpen(false);}}/>
+ <QuickLookModal target={quickLook} call={call} onClose={()=>setQuickLook(null)} onStep={quickLookIdx>=0?stepQuickLook:undefined} canPrev={quickLookIdx>0} canNext={quickLookIdx>=0&&quickLookIdx<scannerFiles.length-1}/>
+ <EmptyFoldersModal open={emptyFoldersOpen} root={root} call={call} onClose={()=>setEmptyFoldersOpen(false)} onCleaned={n=>{setScan(null);setMessage(`已安全清理 ${n} 个空文件夹`);}}/>
+ <CommandPalette open={cmdkOpen} onClose={()=>setCmdkOpen(false)} onNavigate={p=>{navigate(p);}} roots={roots} rootId={rootId} onRootChange={id=>{if(busy||taskBusy||settingsWorking||editSessions.some(s=>s.busy))return;if(!navigate('scanner'))return;setInitialPreview(null);setRootId(id);}} profiles={profiles} profileId={profileId} onProfileChange={id=>{if(busy||taskBusy||settingsWorking||editSessions.some(s=>s.busy))return;if(page==='settings'&&settingsDirty){setMessage('请先保存或放弃当前设置草稿后再切换方案');return;}setInitialPreview(null);setProfileId(id);}} themeMode={themeMode} resolvedTheme={resolvedTheme} busy={busy||taskBusy||settingsWorking||editSessions.some(s=>s.busy)} onToggleTheme={()=>setThemeMode(resolvedTheme==='dark'?'light':'dark')} onScan={()=>{if(!navigate('scanner'))return;void startRef.current();}} onEmptyFolders={()=>{if(!navigate('scanner'))return;setEmptyFoldersOpen(true);}} onReplayGuide={replayGuide} onOpenHelp={openHelp}/>
+ <footer><span className={busy?'status-dot busy':'status-dot'}/><span>{message}</span><span className="footer-right">{selected&&<span>{selected}</span>}<span>FileFlow V{navigationStatus.version}</span></span></footer></main></div>;
 }
 

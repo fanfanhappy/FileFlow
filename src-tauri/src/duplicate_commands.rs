@@ -87,12 +87,21 @@ pub async fn duplicates_latest(
 pub async fn duplicates_page(
     id: String,
     offset: u64,
+    min_size: Option<u64>,
+    category: Option<String>,
+    sort: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<duplicates::Page, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        Ok(duplicates::page(
+        let filter = duplicates::PageFilter {
+            min_size,
+            category,
+            sort,
+        };
+        Ok(duplicates::page_filtered(
             &report(&commands::open_db(&app)?, &id)?,
             offset,
+            &filter,
         ))
     })
     .await

@@ -1,5 +1,11 @@
 # 本次交付与验收记录
 
+## FileFlow 4.3.0 · Linear × Hazel 6 无边框重构、深色模式、智能规则与安全加固（2026-12-18）
+
+- 完成 Linear × Hazel 6 桌面端视觉与布局重构：主窗口切换无边框一体化 44px 顶栏（`decorations: false` + 原生投影 + 可拖动区 + `─ □ ×` 安全窗口按钮）；左侧文件夹列表独立滚动 + 底部固定全局导航；顶部通栏下划线标签切换工作区，设置页 5 组标签固定吸顶；重构居中式「如果 → 则」规则编辑器、双栏方案管理弹窗与全站文案瘦身；完成浅色／深色／跟随系统三态主题全模块无白斑闭环（含侧边书签与批次详情表）。
+- 新增并加固多项核心能力：JPEG EXIF 拍摄日期/相机条件与变量、纯文本前 512 KB 正文关键词、浏览器下载来源条件，规则引擎与整理匹配器统一三值判断（匹配／不匹配／无法判断）；新增空格快速预览（QuickLook）、`Ctrl+K` 全局命令面板、安全空文件夹清理（一次性清理凭据 + 目录身份复核）与全方案只读试跑；恢复全量 SHA-256 完整性校验、默认跳过云盘占位文件、加固应用内更新下载与启动前句柄锁定，并清零多处前端 P0 交互、样式变量与响应式缺陷。
+- 主程序、原生 Shell 扩展、前端锁文件、安装注册、更新清单与许可清单全部同步至 **4.3.0**，核心数据库 schema 保持 10；已全绿通过 `cargo fmt -- --check`、`cargo clippy --all-targets --features custom-protocol -- -D warnings`、**152 项 Rust 单元与集成测试**（119 lib + 22 bin + 7 freshness + 4 target_location）、**2 项原生 Shell 扩展测试**、`npm run build`、`npm run licenses:check`（296 条依赖）与 **111 项 Playwright 端到端测试**。
+
 ## FileFlow 4.2.0 · 侧边书签 2.0、全站体验重构与场景化帮助中心（2026-12-10）
 
 - 完成「侧边书签 2.0」架构升级：弃用 `SetWindowRgn` 改为 Win32 子类钩子（`WM_NCCALCSIZE`/`WM_NCPAINT`/`WM_NCACTIVATE`/`WM_STYLECHANGING`）+ 20ms 光标热区动态穿透，根除 4K↔1K 跨屏经典蓝标题栏与淡蓝框；新增两阶段物理落位与 45ms `ScaleFactorChanged` 即时重排；固定最大画布实现 1% 无极 60fps GPU `transform: scale()` 缩放；支持鼠标自由拖动 + 跨屏跨边（左/右/顶）自动磁吸与同边多书签同步跟随；补齐抽屉内「立即执行 / 撤销」与可选「松手即整理」（含安全熔断与旧版本兼容旁路存储 `entry.bookmark-modes`）。

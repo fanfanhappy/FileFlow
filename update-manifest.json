@@ -1,10 +1,10 @@
 {
-  "version": "4.2.0",
-  "publishedAt": "2026-12-10",
-  "notes": "侧边书签 2.0（零蓝框无边框子类、4K↔1K 跨屏磁吸、60fps GPU 无极缩放、抽屉一键执行/撤销与松手自动整理）、监控极简通栏行卡、设置 5 组扁平自动保存、全站下拉框与方案列表抛光、场景化帮助中心",
-  "sha256": "7B73C45222D1D7262FB9BC7CE6BF4218B16E897D36396EB4AAF0265C43554098",
+  "version": "4.3.0",
+  "publishedAt": "2026-12-18",
+  "notes": "Linear × Hazel 6 无边框一体化顶栏重构、全站深色模式与文案瘦身、居中式「如果 → 则」规则编辑器、智能规则（JPEG EXIF/正文关键词/下载来源 + 三值逻辑）、空格快速预览、Ctrl+K 命令面板、安全空目录清理及全量 SHA-256 校验加固",
+  "sha256": "A8E4F589C109FE0BDC0E9758880DE49F5D43A323068A2A2739791C7BEBCDD810",
   "downloads": {
-    "gitee": "https://gitee.com/iwhat-does-jiaran-eat-today/file-flow/releases/tag/v4.2.0",
-    "github": "https://github.com/fanfanhappy/FileFlow/releases/tag/v4.2.0"
+    "gitee": "https://gitee.com/iwhat-does-jiaran-eat-today/file-flow/releases/tag/v4.3.0",
+    "github": "https://github.com/fanfanhappy/FileFlow/releases/tag/v4.3.0"
   }
 }

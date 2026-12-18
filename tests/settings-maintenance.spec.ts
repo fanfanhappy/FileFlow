@@ -54,7 +54,7 @@ test('search locates settings, drafts survive groups and navigation requires a d
 
 test('invalid and conflicting saves preserve the draft and reload needs explicit discard',async({page})=>{
  await openPreferences(page);const ttl=page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true});await ttl.fill('4');
- await page.getByRole('button',{name:'历史记录 扫描记录与操作日志',exact:true}).click();await page.getByRole('dialog',{name:'全局设置尚未保存',exact:true}).getByRole('button',{name:'保存并离开',exact:true}).click();
+ await page.locator('aside').getByRole('button',{name:/^历史与恢复/}).click();await page.getByRole('dialog',{name:'全局设置尚未保存',exact:true}).getByRole('button',{name:'保存并离开',exact:true}).click();
  await expect(page.getByRole('alert')).toContainText('5至60');await expect(ttl).toHaveValue('4');await ttl.fill('10');
  await page.evaluate(()=>(window as any).externalSettingsUpdate());await page.getByRole('button',{name:'立即保存',exact:true}).click();await expect(page.getByRole('alert')).toContainText('重新加载');await expect(ttl).toHaveValue('10');
  await page.locator('.settings-header-more>summary').click();await page.getByRole('button',{name:'重新加载设置',exact:true}).click();const confirm=page.getByRole('dialog',{name:'重新加载已保存设置',exact:true});await confirm.getByRole('button',{name:'保留当前',exact:true}).click();await expect(ttl).toHaveValue('10');
@@ -65,10 +65,10 @@ test('saved defaults are consumed by scan, new rule and new monitor without modi
  await openPreferences(page);await page.getByRole('checkbox',{name:'默认包含隐藏和系统项',exact:true}).check();await page.getByRole('checkbox',{name:'恢复上次扫描快照',exact:true}).uncheck();
  await page.getByRole('combobox',{name:'新规则默认冲突策略',exact:true}).selectOption('autoRename');
  await page.getByRole('spinbutton',{name:'新监控默认扫描间隔（秒）',exact:true}).fill('80');await page.getByRole('textbox',{name:'新监控默认排除目录',exact:true}).fill('临时\n备份');await page.getByRole('textbox',{name:'新监控默认排除目录',exact:true}).blur();await expect(page.locator('.settings-savebar')).not.toBeVisible();
- await page.getByRole('button',{name:'文件扫描 分析目录与存储空间',exact:true}).click();await page.getByRole('combobox',{name:'扫描目录',exact:true}).selectOption('r');await page.getByRole('button',{name:'扫描',exact:true}).click();
+ await page.locator('aside').getByRole('button',{name:/^测试资料/}).click();await page.getByRole('tab',{name:'文件'}).click();await page.getByRole('button',{name:'扫描',exact:true}).click();
  const calls=await page.evaluate(()=>(window as any).settingsCalls);expect(calls.find((c:any)=>c.cmd==='scan_start').args.includeSpecial).toBe(true);expect(calls.some((c:any)=>c.cmd==='scan_latest')).toBe(false);
- await page.getByRole('button',{name:'规则管理 自定义文件整理规则',exact:true}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();const rule=page.getByRole('dialog',{name:'编辑规则',exact:true});await expect(rule.getByRole('combobox',{name:'目标冲突',exact:true})).toHaveValue('autoRename');await rule.getByRole('button',{name:'关闭编辑',exact:true}).click();
- await page.getByRole('button',{name:'文件夹监控 稳定检测与自动整理',exact:true}).click();await page.getByRole('button',{name:'新建监控',exact:true}).click();const monitor=page.getByRole('dialog',{name:'设置文件夹监控',exact:true});await expect(monitor.getByRole('spinbutton',{name:'定期扫描间隔（秒）',exact:true})).toHaveValue('80');await expect(monitor.getByRole('textbox',{name:/排除目录/})).toHaveValue('临时\n备份');
+ await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();const rule=page.getByRole('dialog',{name:'编辑规则',exact:true});await expect(rule.getByRole('combobox',{name:'目标冲突',exact:true})).toHaveValue('autoRename');await rule.getByRole('button',{name:'关闭编辑',exact:true}).click();
+ await page.locator('aside').getByRole('button',{name:/^文件夹监控/}).click();await page.getByRole('button',{name:'新建监控',exact:true}).click();const monitor=page.getByRole('dialog',{name:'设置文件夹监控',exact:true});await expect(monitor.getByRole('spinbutton',{name:'定期扫描间隔（秒）',exact:true})).toHaveValue('80');await expect(monitor.getByRole('textbox',{name:/排除目录/})).toHaveValue('临时\n备份');
 });
 
 test('maintenance backup, safe restore, draft defaults and area statistics are separate from execution',async({page})=>{
@@ -101,7 +101,7 @@ test('settings landing pages prioritize tasks, expose six honest destinations an
  const nav=page.getByRole('navigation',{name:'设置分组',exact:true});await expect(nav.getByRole('button')).toHaveText(['常规与默认','目录与权限','桌面与右键入口','备份与数据空间','帮助与关于']);
  await expect(page.locator('.settings-main-head').getByRole('button',{name:/添加目录|重新加载/})).toHaveCount(0);
  for(const [size,width,height] of [['wide',1440,1000],['compact',1000,650]] as const){
-  await page.setViewportSize({width,height});await page.getByRole('button',{name:'设置分组：常规与默认',exact:true}).click();await expect(page.locator('.global-setting-row:visible')).toHaveCount(7);await expect(page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）'})).not.toBeVisible();await page.screenshot({path:`work/settings-center/general-home-${size}.png`});
+  await page.setViewportSize({width,height});await page.getByRole('button',{name:'设置分组：常规与默认',exact:true}).click();await expect(page.locator('.global-setting-row:visible')).toHaveCount(8);await expect(page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）'})).not.toBeVisible();await page.screenshot({path:`work/settings-center/general-home-${size}.png`});
   await page.getByRole('button',{name:'设置分组：备份与数据空间',exact:true}).click();await expect(page.getByRole('button',{name:'立即备份配置',exact:true})).toBeInViewport();await expect(page.getByRole('button',{name:'保存保留规则'})).not.toBeVisible();await expect(page.locator('.workflow-pager:visible')).toHaveCount(0);await page.screenshot({path:`work/settings-center/maintenance-home-${size}.png`});
   await page.getByRole('button',{name:'设置分组：桌面与右键入口',exact:true}).click();await expect(page.getByRole('button',{name:'配置投递书签',exact:true})).toBeInViewport();await expect(page.getByRole('button',{name:'更新已安装入口…',exact:true})).toHaveCount(0);await page.screenshot({path:`work/settings-center/entries-home-${size}.png`});
   await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();await expect(page.getByRole('checkbox',{name:/选择授权目录：/})).toHaveCount(0);await expect(page.locator('.auth-access')).toBeVisible();await expect(page.getByRole('button',{name:'添加目录',exact:true})).toBeInViewport();

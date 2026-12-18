@@ -19,12 +19,12 @@ const faqs:FaqItem[]=[
  {
   group:'start',
   q:'规则建好了，为什么预览里显示“未命中”？',
-  a:'通常有 4 个原因：① 顶部选中的「方案」不是你刚编辑的那个方案；② 规则卡片右上角开关未开启；③ 多条件设成了“满足全部（且）”导致条件互相冲突（例如同时要求后缀为 pdf 和 jpg）；④ 排在上面的另一条规则已经先把文件匹配走了。建议在规则编辑器底部直接点「试跑测试」快速定位。',
+  a:'通常有 4 个原因：① 顶部选中的「方案」不是你刚编辑的那个方案；② 规则卡片右上角开关未开启；③ 多条件设成了“满足全部（且）”导致条件互相冲突（例如同时要求后缀为 pdf 和 jpg）；④ 排在上面的另一条规则已经先把文件匹配走了。建议在规则编辑器底部直接点「试算所选目录」快速定位。',
  },
  {
   group:'start',
   q:'为什么预览里显示“被阻止”或“执行”按钮无法点击？',
-  a:'FileFlow 默认以安全只读模式添加目录，防止误改文件。预览中出现“被阻止”时，点击顶部「授予写入权限以解锁」并确认，即可刷新预览并勾选执行。',
+  a:'FileFlow 默认以安全只读模式添加目录，防止误改文件。预览中出现“被阻止”时，点击顶部「授予写入权限」并确认，即可刷新预览并勾选执行。',
  },
  {
   group:'start',
@@ -39,7 +39,7 @@ const faqs:FaqItem[]=[
  {
   group:'auto',
   q:'侧边书签怎么调整位置、大小，或设为拖入后直接自动整理？',
-  a:'直接上下拖动书签标签即可调停靠位置；在「设置与授权 → 桌面与右键入口」中可统一调整书签尺寸（紧凑/标准/大号）和停靠边。默认拖入文件后在抽屉里点一下「立即执行」即可整理；如熟悉规则后希望松手即整理，可在对应书签配置中开启「拖入后直接自动执行」。',
+  a:'直接按住书签标签即可在桌面上自由拖动换边或跨屏磁吸；在「设置与授权 → 桌面与右键入口」中也可统一调整书签尺寸（紧凑/标准/宽松或 80%～140% 无极缩放）和停靠边。默认拖入文件后在抽屉里点一下「立即执行」即可整理；熟悉规则后可在书签配置中开启「松手即整理」。',
  },
  {
   group:'auto',
@@ -49,17 +49,17 @@ const faqs:FaqItem[]=[
  {
   group:'auto',
   q:'怎么让 FileFlow 开机自启并安静待在右下角托盘？',
-  a:'打开「设置与授权 → 常规与默认」，开启「开机自启（静默最小化到托盘）」，并将“点击关闭按钮时”设为「最小化到系统托盘」即可。平时后台低占用运行，需要时点右下角托盘图标呼出。',
+  a:'打开「设置与授权 → 常规与默认」，开启「开机自动启动（静默到托盘）」，并将「关闭主窗口」设为「转入托盘，继续监控」即可。平时后台低占用运行，需要时点右下角托盘图标呼出。',
  },
  {
   group:'safety',
   q:'整理错了怎么撤回？撤回后原文件还在吗？',
-  a:'打开左侧「历史记录」，点开对应批次即可使用「撤销本次操作」（通过侧边书签刚执行完的批次也可以在绿色完成卡上直接点「撤销」）。FileFlow 会基于 SHA-256 校验和事务日志把文件安全还原回原路径。',
+  a:'打开左侧「历史与恢复」，点开对应批次即可使用「撤销本批次」（通过侧边书签刚执行完的批次也可以在绿色完成卡上直接点「撤销」）。FileFlow 会基于 SHA-256 校验和事务日志把文件安全还原回原路径。',
  },
  {
   group:'safety',
   q:'为什么有时提示“预览已过期”？',
-  a:'为避免目录内文件在等待期间发生变化导致误操作，预览默认 15 分钟有效（可在「常规与默认 → 更多高级选项」中调为 5–60 分钟）。过期后重新点击「生成预览」即可。',
+  a:'为避免目录内文件在等待期间发生变化导致误操作，预览默认 15 分钟有效（可在「常规与默认 → 更多默认参数」中调为 5–60 分钟）。过期后重新点击「生成预览」即可。',
  },
  {
   group:'safety',
@@ -171,18 +171,18 @@ export function HelpCenter({
     <article className="help-scenario-card">
      <div className="help-scenario-head"><span className="help-scenario-icon tone-blue"><SlidersHorizontal size={16}/></span><div><strong>一次性整理杂乱文件夹</strong><small>适合桌面、下载目录大扫除</small></div></div>
      <ol>
-      <li>顶部选择或添加要整理的文件夹</li>
-      <li>到「规则管理」套用内置模板（下载 / 发票 / 微信等）</li>
-      <li>到「文件整理」生成预览，核对无误后执行</li>
+      <li>在左侧选择或添加要整理的文件夹</li>
+      <li>到「规则流」套用内置模板（下载 / 发票 / 微信等）</li>
+      <li>到「预览」生成预览，核对无误后执行</li>
      </ol>
-     {onOpenPage&&<button type="button" className="help-scenario-link" disabled={locked} onClick={()=>onOpenPage('rules')}>去规则管理套模板<ArrowRight size={13}/></button>}
+     {onOpenPage&&<button type="button" className="help-scenario-link" disabled={locked} onClick={()=>onOpenPage('rules')}>去规则流套模板<ArrowRight size={13}/></button>}
     </article>
     <article className="help-scenario-card">
      <div className="help-scenario-head"><span className="help-scenario-icon tone-violet"><Bookmark size={16}/></span><div><strong>屏幕边缘「一拖即归档」</strong><small>适合日常随手归档单个或少量文件</small></div></div>
      <ol>
       <li>在「桌面与右键入口」开启侧边投递书签并绑定方案</li>
       <li>把文件拖到屏幕边书签上，点「立即执行」秒整理</li>
-      <li>熟悉后可在书签设置里开启「松手自动执行」</li>
+      <li>熟悉后可在书签设置里开启「松手即整理」</li>
      </ol>
      {onOpenIntegration&&<button type="button" className="help-scenario-link" disabled={locked} onClick={onOpenIntegration}>去开启侧边书签<ArrowRight size={13}/></button>}
     </article>
@@ -198,7 +198,7 @@ export function HelpCenter({
     <article className="help-scenario-card">
      <div className="help-scenario-head"><span className="help-scenario-icon tone-amber"><Files size={16}/></span><div><strong>清理重复大文件</strong><small>按真实内容校验，只清副本不伤原件</small></div></div>
      <ol>
-      <li>到「重复文件」选择目录并发起内容校验扫描</li>
+      <li>切到顶部「查重」标签并发起内容校验扫描</li>
       <li>点击「一键选副本」，每组自动保留一份原件</li>
       <li>生成隔离预览并移入隔离区，确认无误后再释放空间</li>
      </ol>
@@ -225,7 +225,7 @@ export function HelpCenter({
        {variableRows.map(([token,desc,example])=><tr key={token}><td><code>{token}</code></td><td>{desc}</td><td className="help-var-example">{example}</td></tr>)}
       </tbody>
      </table>
-     <p className="help-cheatsheet-tip">小技巧：在规则编辑器底部可直接点「试跑测试」，不改动任何文件就能立刻看到当前目录哪些文件会命中、将移去哪里。</p>
+     <p className="help-cheatsheet-tip">小技巧：在规则编辑器底部可直接点「试算所选目录」，不改动任何文件就能立刻看到当前目录哪些文件会命中、将移去哪里。</p>
     </div>
    </details>
   </section>

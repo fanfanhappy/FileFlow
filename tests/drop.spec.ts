@@ -23,7 +23,7 @@ test('native drop proposal needs explicit read permission and opens a scoped rea
   }}});
  });
  await page.goto('/');await expect.poll(()=>page.evaluate(()=>(window as any).emitNativeDrop())).toBe(true);
- await expect(page.getByRole('dialog',{name:'选择整理方案',exact:true})).not.toBeVisible();await page.getByRole('button',{name:/^待处理/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();
+ await expect(page.getByRole('dialog',{name:'选择整理方案',exact:true})).not.toBeVisible();await page.locator('aside').getByRole('button',{name:/^待处理队列/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();
  const modal=page.getByRole('dialog',{name:'选择整理方案',exact:true});
  await expect(modal).toContainText('D:\\Temporary');
  await expect(modal.getByRole('button',{name:'生成整理预览'})).toBeEnabled();
@@ -31,5 +31,5 @@ test('native drop proposal needs explicit read permission and opens a scoped rea
  await modal.getByRole('button',{name:'生成整理预览'}).click();
  await expect(modal).toHaveCount(0);await expect(page.getByRole('button',{name:'执行所选 0 项',exact:true})).toBeDisabled();await expect(page.getByText('only.pdf',{exact:true})).toBeVisible();
  expect(await page.evaluate(()=>(window as any).acceptedDrops())).toBe(1);
- await page.getByRole('button',{name:'待处理 拖入文件与目录监听',exact:true}).click();await expect(page.getByRole('button',{name:/待检查执行/})).toBeVisible();
+ await page.locator('aside').getByRole('button',{name:/^待处理队列/}).click();await expect(page.getByRole('button',{name:/待检查执行/})).toBeVisible();
 });
