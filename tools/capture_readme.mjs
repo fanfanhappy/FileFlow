@@ -90,6 +90,10 @@ try{
    if(cmd==='dropzone_status')return{visible:false,profileId:'default',profiles,state:'idle',message:'拖入文件，先生成预览',count:0,requestId:null};
    if(cmd==='sendto_status')return{installed:false,needsUpdate:false,conflict:false,directory:'示例发送到'};
    if(cmd==='modern_menu_status')return{supported:true,extensionReady:true,packageReady:false,installed:false,needsUpdate:false,message:'等待受信任的签名身份包'};
+   if(cmd==='shell_status')return{installed:false,needsUpdate:false,conflict:false};
+   if(cmd==='autostart_status')return false;
+   if(cmd==='maintenance_overview')return{databaseBytes:262144,databaseWalBytes:0,schemaVersion:10,historyBatches:1,pendingPreviews:1,scanSnapshots:1,profiles:3,rules:8,profileBackups:0,monitors:2,backups:[],backupIssues:0,backupListLimited:false,backupTotal:0};
+   if(cmd==='retention_inventory')return{databaseBytes:262144,reclaimableBytes:0,reclaimableRecords:0,archiveRecords:0,warning:false,policy:{automatic:false,scanDays:30,previewDays:7,monitorDays:30,archiveDays:90}};
    window.readmeUnknown.push(cmd);throw Error('Documentation fixture refuses '+cmd);
   }}});
  },JSON.parse(await fs.readFile(path.join(root,'package.json'),'utf8')).version);
@@ -112,15 +116,20 @@ try{
  await page.locator('aside').getByRole('button',{name:'文件夹监控',exact:true}).click();
  await page.locator('.monitor-card').nth(1).waitFor();
  await page.screenshot({path:path.join(output,'monitor.png'),fullPage:true});
+ await page.locator('aside').getByRole('button',{name:'设置与授权',exact:true}).click();
+ await page.getByRole('button',{name:'设置分组：帮助与关于',exact:true}).click();
+ await page.getByRole('button',{name:'重新打开首次配置向导',exact:true}).click();
+ await page.locator('dialog.setup-dialog[open] .setup-purpose').nth(5).waitFor();
+ await page.screenshot({path:path.join(output,'first-use.png'),fullPage:true});
  const calls=await page.evaluate(()=>window.readmeCalls),unknown=await page.evaluate(()=>window.readmeUnknown);
  assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);
  assert.ok(!calls.some(c=>/^(plan_execute|batch_undo|root_permissions|rule_save|folder_monitor_save|shell_install|retention_execute)$/.test(c)));
  if(process.argv.includes('--write-docs')){
   const destination=path.join(root,'docs','images');await fs.mkdir(destination,{recursive:true});
-  for(const name of ['overview.png','rules.png','preview.png','monitor.png'])await fs.copyFile(path.join(output,name),path.join(destination,name));
+  for(const name of ['overview.png','rules.png','preview.png','monitor.png','first-use.png'])await fs.copyFile(path.join(output,name),path.join(destination,name));
   await fs.copyFile(path.join(root,'src-tauri/icons/icon.png'),path.join(destination,'icon.png'));
  }
- console.log(JSON.stringify({screenshots:4,source:'real frontend with synthetic in-memory data',nativeAppAccess:false,fileMutations:false,unexpectedCommands:unknown,pageErrors:errors,output},null,2));
+ console.log(JSON.stringify({screenshots:5,source:'real frontend with synthetic in-memory data',nativeAppAccess:false,fileMutations:false,unexpectedCommands:unknown,pageErrors:errors,output},null,2));
 }finally{
  if(browser)await browser.close();
  if(server.exitCode===null){server.kill();await new Promise(resolve=>{server.once('exit',resolve);setTimeout(resolve,3000);});}
