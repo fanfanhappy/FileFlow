@@ -2,6 +2,7 @@ pub mod action_chain;
 pub mod advanced;
 pub mod attention;
 pub mod authorization;
+pub mod compact_json;
 pub mod core;
 pub mod duplicates;
 pub mod external;

@@ -1,13 +1,14 @@
-export type SettingsValues={startupPage:string;closeBehavior:"tray"|"exit";defaultProfileId:string;includeSpecial:boolean;scanPageSize:number;previewPageSize:number;previewTtlMinutes:number;restoreSnapshot:boolean;defaultConflict:'skip'|'autoRename'|'backupReplace';monitorIntervalSeconds:number;monitorStableSeconds:number;monitorRecursive:boolean;monitorExcluded:string[]};
+export type SettingsValues={startupPage:string;closeBehavior:"tray"|"exit";defaultProfileId:string;includeSpecial:boolean;scanPageSize:number;previewPageSize:number;previewTtlMinutes:number;restoreSnapshot:boolean;defaultConflict:'skip'|'autoRename'|'backupReplace';monitorIntervalSeconds:number;monitorStableSeconds:number;monitorRecursive:boolean;monitorExcluded:string[];desktopNotifications?:boolean};
 export type SettingsSnapshot={schemaVersion:number;revision:number;values:SettingsValues;defaults:SettingsValues};
 export type SettingsActions={save:()=>Promise<boolean>;discard:()=>void};
-export const settingsGroups=[['general','常规与默认'],['directories','目录与权限'],['integration','桌面与右键入口'],['maintenance','备份与数据空间'],['help','帮助与关于']] as const;
+export const settingsGroups=[['general','常规与默认'],['directories','目录与权限'],['integration','系统右键与入口'],['maintenance','备份与数据空间'],['help','帮助与关于']] as const;
 export const settingsCatalog=[
  {key:'themeMode',group:'general',title:'界面外观（浅色 / 深色模式）',aliases:'深色 浅色 暗黑 夜间 主题 外观 dark light theme'},
  {key:'startupPage',group:'general',title:'启动页面',aliases:'启动 首页 打开软件'},
  {key:'closeBehavior',group:'general',title:'关闭主窗口',aliases:'托盘 后台 常驻 退出 关闭窗口'},
  {key:'defaultProfileId',group:'general',title:'默认方案',aliases:'默认 配置方案 profile'},
  {key:'autostart-toggle',group:'general',title:'开机自动启动（静默到托盘）',aliases:'开机 自启 启动项 托盘 后台'},
+ {key:'desktopNotifications',group:'general',title:'后台监控系统通知',aliases:'通知 弹窗 提醒 Toast 系统消息 监控 后台'},
  {key:'defaultConflict',group:'general',title:'新规则默认冲突策略',aliases:'重名 覆盖 跳过 自动改名 备份替换'},
  {key:'includeSpecial',group:'general',title:'默认包含隐藏和系统项',aliases:'隐藏文件 系统文件 扫描 hidden'},
  {key:'restoreSnapshot',group:'general',title:'恢复上次扫描快照',aliases:'启动恢复 历史扫描'},
@@ -20,7 +21,6 @@ export const settingsCatalog=[
  {key:'previewTtlMinutes',group:'general',title:'新预览有效期',aliases:'过期 时效 分钟 15'},
  {key:'startup-update-toggle',group:'general',title:'启动时检查新版本',aliases:'更新 检查 新版本 离线'},
  {key:'directories',group:'directories',title:'授权目录与权限管理',aliases:'文件夹 目录 读写 只读 磁盘 空间'},
- {key:'dropzone',group:'integration',title:'侧边投递书签',aliases:'桌面 悬浮 球 拖放 投递 方案 书签 颜色 左侧 右侧 顶部 自动整理'},
  {key:'integration',group:'integration',title:'资源管理器右键菜单与命令行',aliases:'右键 shell SendTo CLI 菜单'},
  {key:'sendto',group:'integration',title:'Windows 发送到',aliases:'SendTo 多选 发送到 快捷方式'},
  {key:'configurationBackups',group:'maintenance',title:'配置备份与恢复',aliases:'备份 恢复 导入 导出 backup'},

@@ -217,7 +217,7 @@ test('configuration, record and confirmation dialogs preserve hierarchy and fixe
   await page.getByRole('button',{name:'设置分组：目录与权限',exact:true}).click();
   await page.getByRole('button',{name:'授予写入权限…',exact:true}).click();
   dialog=await inspect('确认目录权限变更','permissions');await expect(dialog.getByRole('button',{name:'确认变更',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();
-  await page.getByRole('button',{name:'设置分组：桌面与右键入口',exact:true}).click();
+  await page.getByRole('button',{name:'设置分组：系统右键与入口',exact:true}).click();
   await page.getByRole('button',{name:'更新右键菜单',exact:true}).click();
   dialog=await inspect('安装或更新右键菜单','shell-update');await dialog.getByRole('button',{name:'取消',exact:true}).click();
   await page.getByRole('button',{name:'移除右键菜单',exact:true}).click();

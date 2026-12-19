@@ -416,9 +416,7 @@ pub fn start(app: tauri::AppHandle, initial: Option<Request>) {
                             }
                         }
                     } else {
-                        if request.paths.is_empty() {
-                            focus(&app);
-                        }
+                        focus(&app);
                         let result = if request.paths.is_empty() {
                             Ok(())
                         } else {

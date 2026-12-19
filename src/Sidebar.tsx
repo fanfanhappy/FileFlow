@@ -1,4 +1,4 @@
-import {Folder,FolderOpen,Inbox,History,Settings,RefreshCw,ShieldCheck,HelpCircle,Search,Plus,Sun,Moon} from 'lucide-react';
+import {Folder,FolderOpen,Inbox,History,Settings,Settings2,RefreshCw,ShieldCheck,HelpCircle,Search,Plus,Sun,Moon} from 'lucide-react';
 import type {AttentionSummary} from './useNavigationStatus';
 import type {Root} from './domain';
 import {displayPath} from './Presentation';
@@ -24,6 +24,7 @@ export function Sidebar({
  rootId='',
  onSelectRoot,
  onPickFolder,
+ onManageDirectories,
  monitoredRootIds,
  resolvedTheme='light',
  onToggleTheme,
@@ -40,6 +41,7 @@ export function Sidebar({
  rootId?:string;
  onSelectRoot?:(id:string)=>void;
  onPickFolder?:()=>void;
+ onManageDirectories?:()=>void;
  monitoredRootIds?:Set<string>;
  resolvedTheme?:'light'|'dark';
  onToggleTheme?:()=>void;
@@ -66,7 +68,10 @@ export function Sidebar({
    <section className="lh-side-section lh-folder-section" data-tour="folder-select" aria-label="文件夹列表">
     <div className="lh-side-heading">
      <span>文件夹</span>
-     {onPickFolder&&<button type="button" className="lh-side-heading-action" data-tour="folder-pick" title="添加文件夹" aria-label="添加文件夹" onClick={onPickFolder}><Plus size={13}/></button>}
+     <span className="lh-side-heading-actions">
+      {onManageDirectories&&roots.length>0&&<button type="button" className="lh-side-heading-action" title="管理授权目录与权限" aria-label="管理授权目录与权限" onClick={onManageDirectories}><Settings2 size={12}/></button>}
+      {onPickFolder&&<button type="button" className="lh-side-heading-action" data-tour="folder-pick" title="添加文件夹" aria-label="添加文件夹" onClick={onPickFolder}><Plus size={13}/></button>}
+     </span>
     </div>
     <div className="lh-folder-scroll">
      {roots.length>0?roots.map(r=>{

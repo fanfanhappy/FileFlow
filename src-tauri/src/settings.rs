@@ -20,6 +20,11 @@ pub struct Settings {
     pub monitor_stable_seconds: u64,
     pub monitor_recursive: bool,
     pub monitor_excluded: Vec<String>,
+    #[serde(default = "default_notifications")]
+    pub desktop_notifications: bool,
+}
+fn default_notifications() -> bool {
+    true
 }
 fn legacy_close() -> String {
     "exit".into()
@@ -43,6 +48,7 @@ impl Default for Settings {
             monitor_stable_seconds: 30,
             monitor_recursive: true,
             monitor_excluded: vec![],
+            desktop_notifications: true,
         }
     }
 }
@@ -175,7 +181,12 @@ pub(crate) fn set_in(c: &Connection, values: Settings, expected: u64) -> Result<
 /// Reset is a draft transformation, never a persistence or permission operation.
 pub fn reset(mut values: serde_json::Value, group: &str) -> Result<serde_json::Value> {
     let fields: &[&str] = match group {
-        "general" => &["startupPage", "defaultProfileId", "closeBehavior"],
+        "general" => &[
+            "startupPage",
+            "defaultProfileId",
+            "closeBehavior",
+            "desktopNotifications",
+        ],
         "behavior" => &[
             "includeSpecial",
             "scanPageSize",

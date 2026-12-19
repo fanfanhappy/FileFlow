@@ -1,6 +1,11 @@
 use super::{commands, BusyGuard, State};
 use fileflow::{core, folder_monitor as fm, organizer};
-use std::{collections::HashMap, path::Path, sync::atomic::Ordering, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::atomic::Ordering,
+    time::Duration,
+};
 use tauri::{Emitter, Manager};
 #[tauri::command]
 pub fn folder_monitor_list(s: tauri::State<State>) -> Result<Vec<fm::Monitor>, String> {
@@ -122,6 +127,12 @@ mod win_watch {
     pub(super) struct ChangeState {
         paths: Vec<String>,
         overflow: bool,
+    }
+
+    pub enum ChangeDelta {
+        None,
+        Paths(Vec<String>),
+        FullScan,
     }
 
     pub enum Watch {
@@ -372,29 +383,38 @@ mod win_watch {
             }
         }
 
-        pub fn changed(&self, excluded: &[String]) -> bool {
+        pub fn drain_changes(&self, excluded: &[String]) -> ChangeDelta {
             match self {
                 Self::Incremental { state, .. } => {
                     let Ok(mut st) = state.lock() else {
-                        return false;
+                        return ChangeDelta::None;
                     };
                     if st.overflow {
                         st.overflow = false;
                         st.paths.clear();
-                        return true;
+                        return ChangeDelta::FullScan;
                     }
                     if st.paths.is_empty() {
-                        return false;
+                        return ChangeDelta::None;
                     }
                     let paths = std::mem::take(&mut st.paths);
-                    paths.iter().any(|p| !is_noise_path(p, excluded))
+                    let relevant: Vec<String> = paths
+                        .into_iter()
+                        .filter(|p| !is_noise_path(p, excluded))
+                        .map(|p| p.replace('\\', "/"))
+                        .collect();
+                    if relevant.is_empty() {
+                        ChangeDelta::None
+                    } else {
+                        ChangeDelta::Paths(relevant)
+                    }
                 }
                 Self::Fallback(handle) => {
                     if unsafe { WaitForSingleObject(*handle, 0) } == WAIT_OBJECT_0 {
                         unsafe { FindNextChangeNotification(*handle) };
-                        true
+                        ChangeDelta::FullScan
                     } else {
-                        false
+                        ChangeDelta::None
                     }
                 }
             }
@@ -432,7 +452,13 @@ mod win_watch {
     }
 }
 #[cfg(windows)]
-use win_watch::Watch;
+use win_watch::{ChangeDelta, Watch};
+#[cfg(not(windows))]
+enum ChangeDelta {
+    None,
+    Paths(Vec<String>),
+    FullScan,
+}
 #[cfg(not(windows))]
 struct Watch;
 #[cfg(not(windows))]
@@ -443,17 +469,20 @@ impl Watch {
     fn is_alive(&self) -> bool {
         false
     }
-    fn changed(&self, _: &[String]) -> bool {
-        false
+    fn drain_changes(&self, _: &[String]) -> ChangeDelta {
+        ChangeDelta::None
     }
 }
 struct Runtime {
     revision: String,
     watch: Option<Watch>,
     last: u64,
-    changed: bool,
+    last_full_scan: u64,
+    needs_full_scan: bool,
+    pending_paths: HashSet<String>,
     retry_after: u64,
     watch_retry_after: u64,
+    last_notified_run_id: String,
 }
 pub fn start(app: tauri::AppHandle) {
     std::thread::spawn(move || {
@@ -509,15 +538,25 @@ pub fn start(app: tauri::AppHandle) {
                             None,
                         );
                     }
+                    let initial_run_id: String = c
+                        .query_row(
+                            "SELECT id FROM folder_runs WHERE monitor_id=?1 ORDER BY created DESC,rowid DESC LIMIT 1",
+                            [&m.id],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or_default();
                     states.insert(
                         m.id.clone(),
                         Runtime {
                             revision,
                             watch,
                             last: 0,
-                            changed: false,
+                            last_full_scan: 0,
+                            needs_full_scan: true,
+                            pending_paths: HashSet::new(),
                             retry_after: 0,
                             watch_retry_after: 0,
+                            last_notified_run_id: initial_run_id,
                         },
                     );
                 }
@@ -532,7 +571,7 @@ pub fn start(app: tauri::AppHandle) {
                         .and_then(|r| Watch::new(Path::new(&r.path), m.recursive));
                     if rebuilt.is_some() {
                         runtime.watch = rebuilt;
-                        runtime.changed = true;
+                        runtime.needs_full_scan = true;
                         runtime.watch_retry_after = 0;
                     } else {
                         if watch_dead {
@@ -549,19 +588,36 @@ pub fn start(app: tauri::AppHandle) {
                         runtime.watch_retry_after = now + 30;
                     }
                 }
-                runtime.changed |= runtime
-                    .watch
-                    .as_ref()
-                    .is_some_and(|w| w.changed(&m.excluded));
+                if let Some(w) = runtime.watch.as_ref() {
+                    match w.drain_changes(&m.excluded) {
+                        ChangeDelta::None => {}
+                        ChangeDelta::FullScan => {
+                            runtime.needs_full_scan = true;
+                            runtime.pending_paths.clear();
+                        }
+                        ChangeDelta::Paths(paths) => {
+                            if runtime.pending_paths.len() + paths.len() > 256 {
+                                runtime.needs_full_scan = true;
+                                runtime.pending_paths.clear();
+                            } else {
+                                runtime.pending_paths.extend(paths);
+                            }
+                        }
+                    }
+                }
                 let stable_due:Option<u64>=c.query_row("SELECT MIN(since) FROM folder_observations WHERE monitor_id=?1 AND handled=0",[&m.id],|r|r.get(0)).ok().flatten();
                 if now < runtime.retry_after {
                     continue;
                 }
-                let due = now >= runtime.last + m.interval_seconds
-                    || ((runtime.changed
-                        || stable_due.is_some_and(|t| now >= t + m.stable_seconds))
-                        && now >= runtime.last + 5);
-                if !due {
+                let full_sweep_interval = m.interval_seconds.saturating_mul(5).clamp(300, 1800);
+                let periodic_full_due = runtime.last_full_scan == 0
+                    || now >= runtime.last_full_scan.saturating_add(full_sweep_interval)
+                    || (runtime.watch.is_none() && now >= runtime.last + m.interval_seconds);
+                let incremental_due = (!runtime.pending_paths.is_empty()
+                    || runtime.needs_full_scan
+                    || stable_due.is_some_and(|t| now >= t + m.stable_seconds))
+                    && now >= runtime.last + 5;
+                if !periodic_full_due && !incremental_due {
                     continue;
                 }
                 let s = app.state::<State>();
@@ -582,17 +638,80 @@ pub fn start(app: tauri::AppHandle) {
                     continue;
                 }
                 runtime.last = now;
-                runtime.changed = false;
-                if let Err(error) = fm::process(&mut c, m, &s.cancel) {
+                let mut candidates: Vec<String> = Vec::new();
+                let mut do_full = runtime.needs_full_scan || periodic_full_due;
+                if !do_full {
+                    candidates.extend(runtime.pending_paths.drain());
+                    if let Ok(mut stmt) = c.prepare(
+                        "SELECT path FROM folder_observations WHERE monitor_id=?1 AND handled=0 LIMIT 257",
+                    ) {
+                        if let Ok(rows) = stmt.query_map([&m.id], |r| r.get::<_, String>(0)) {
+                            for p in rows.flatten() {
+                                candidates.push(p);
+                            }
+                        }
+                    }
+                    candidates.sort();
+                    candidates.dedup();
+                    if candidates.len() > 256 {
+                        do_full = true;
+                        candidates.clear();
+                    }
+                }
+                let run_res = if do_full {
+                    runtime.needs_full_scan = false;
+                    runtime.pending_paths.clear();
+                    runtime.last_full_scan = now;
+                    fm::process(&mut c, m, &s.cancel)
+                } else if !candidates.is_empty() {
+                    fm::process_incremental(&mut c, m, &candidates, &s.cancel)
+                } else {
+                    Ok(())
+                };
+                if let Err(error) = run_res {
                     runtime.retry_after = now + m.interval_seconds;
                     let _ = fm::record(&c, m, "error", &error, 0, None);
                 }
-                let last_status:Option<String>=c.query_row("SELECT json_extract(payload,'$.status') FROM folder_runs WHERE monitor_id=?1 ORDER BY created DESC,rowid DESC LIMIT 1",[&m.id],|r|r.get(0)).ok();
-                if last_status
-                    .as_deref()
-                    .is_some_and(|s| ["completed", "failed", "cancelled"].contains(&s))
-                {
-                    let _ = app.emit("fileflow:files-changed", ());
+                let latest_run: Option<(String, String, String, String)> = c
+                    .query_row(
+                        "SELECT id, COALESCE(json_extract(payload,'$.status'),''), COALESCE(json_extract(payload,'$.message'),''), COALESCE(json_extract(payload,'$.rootName'),'') FROM folder_runs WHERE monitor_id=?1 ORDER BY created DESC,rowid DESC LIMIT 1",
+                        [&m.id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .ok();
+                if let Some((run_id, status, msg, root_name)) = latest_run {
+                    if ["completed", "failed", "cancelled"].contains(&status.as_str()) {
+                        let _ = app.emit("fileflow:files-changed", ());
+                    }
+                    if !run_id.is_empty() && run_id != runtime.last_notified_run_id {
+                        runtime.last_notified_run_id = run_id;
+                        let label = if root_name.is_empty() {
+                            "监控目录"
+                        } else {
+                            &root_name
+                        };
+                        match status.as_str() {
+                            "completed" => super::desktop::notify_monitor(
+                                &app,
+                                &format!("FileFlow · 已自动整理「{label}」"),
+                                &msg,
+                                false,
+                            ),
+                            "preview" => super::desktop::notify_monitor(
+                                &app,
+                                &format!("FileFlow · 「{label}」有待确认预览"),
+                                &msg,
+                                false,
+                            ),
+                            "failed" | "error" | "review" => super::desktop::notify_monitor(
+                                &app,
+                                &format!("FileFlow · 「{label}」需要关注"),
+                                &msg,
+                                true,
+                            ),
+                            _ => {}
+                        }
+                    }
                 }
                 let _ = app.emit("fileflow:queue-updated", ());
             }

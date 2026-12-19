@@ -30,7 +30,7 @@ export function MaintenancePanel({active,roots,call,busy,onLoadDefaults,onRestor
  const areaNames:Record<string,string>={overwrite:'覆盖备份',recycle:'回收暂存',duplicates:'重复隔离'};
  const totalBackups=backupPage?.total??overview?.backupTotal??overview?.backups.length??0;
  return <div className="maintenance-panel" hidden={!active}>
-  {error&&<div className="workflow-dialog-error" role="alert">{error}</div>}{notice&&<div className="settings-success" role="status">{notice}</div>}
+  {error&&<div className="workflow-dialog-error" role="alert">{error}</div>}{notice&&<div className="settings-success" role="status"><span>{notice}</span><button type="button" className="settings-banner-close" aria-label="关闭提示" onClick={()=>setNotice('')}>×</button></div>}
   <section className="settings-section" id="setting-configurationBackups">
    <div className="settings-card-title"><div><h3><Archive size={17}/>配置备份与恢复</h3><p className="settings-scope">备份方案与设置；恢复生成停用副本，不覆盖现有配置。</p></div><span className="settings-backup-latest">{loading?'正在读取…':overview?.backups[0]?`最近备份 ${new Date(overview.backups[0].createdAt*1000).toLocaleString('zh-CN',{hour12:false})}`:'尚无本地备份'}</span></div>
    <div className="settings-inline-actions">

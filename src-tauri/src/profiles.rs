@@ -113,6 +113,10 @@ pub fn delete(c: &mut Connection, id: &str, confirmed: bool) -> Result<(), Strin
             .map_err(|e| e.to_string())?;
     }
     tx.execute("UPDATE batches SET status='discarded',payload=CASE WHEN json_valid(payload) THEN json_set(payload,'$.status','discarded') ELSE payload END WHERE status='preview' AND json_valid(payload) AND json_extract(payload,'$.profileId')=?1",[id]).map_err(|e|e.to_string())?;
+    let _ = tx.execute(
+        "DELETE FROM operations WHERE state='unmatched' AND batch_id IN (SELECT id FROM batches WHERE status IN ('discarded','superseded'))",
+        [],
+    );
     tx.execute("UPDATE folder_monitors SET payload=json_set(payload,'$.state','stopped','$.automatic',json('false')) WHERE json_valid(payload) AND json_extract(payload,'$.profileId')=?1",[id]).map_err(|e|e.to_string())?;
     if tx
         .query_row(

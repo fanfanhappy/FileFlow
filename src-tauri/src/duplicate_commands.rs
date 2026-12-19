@@ -11,7 +11,7 @@ fn report(c: &rusqlite::Connection, id: &str) -> Result<duplicates::Report, Stri
             |r| r.get(0),
         )
         .map_err(|_| "检测结果不存在或目录已撤销授权")?;
-    serde_json::from_str(&payload).map_err(|e| e.to_string())
+    fileflow::compact_json::decode(&payload)
 }
 #[tauri::command]
 pub async fn duplicates_start(
@@ -46,7 +46,7 @@ pub async fn duplicates_start(
             params![
                 scan.id,
                 scan.root_id,
-                serde_json::to_string(&scan).map_err(|e| e.to_string())?,
+                fileflow::compact_json::encode_scan(&scan)?,
                 scan.timestamp
             ],
         )
@@ -57,7 +57,7 @@ pub async fn duplicates_start(
             params![
                 result.id,
                 result.root_id,
-                serde_json::to_string(&result).map_err(|e| e.to_string())?,
+                fileflow::compact_json::encode_duplicate_report(&result)?,
                 result.created_at
             ],
         )

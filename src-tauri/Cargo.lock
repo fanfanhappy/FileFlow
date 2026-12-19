@@ -1059,7 +1059,9 @@ dependencies = [
 name = "fileflow"
 version = "4.3.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
+ "flate2",
  "regex",
  "rfd",
  "rusqlite",

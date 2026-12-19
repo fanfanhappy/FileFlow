@@ -4989,11 +4989,8 @@ dialog.cmdk-dialog::backdrop {
   color: var(--ff-ink) !important;
 }
 
-/* Settings -> 桌面与右键入口 (EntryPoints + BookmarkManager) */
-[data-theme="dark"] .entry-card,
-[data-theme="dark"] .bookmark-config,
-[data-theme="dark"] .bookmark-color-options label,
-[data-theme="dark"] .bookmark-size-presets button {
+/* Settings -> 系统右键与入口 (EntryPoints) */
+[data-theme="dark"] .entry-card {
   background: var(--ff-surface) !important;
   border-color: var(--ff-line) !important;
   color: var(--ff-ink) !important;
@@ -5019,50 +5016,13 @@ dialog.cmdk-dialog::backdrop {
   border-color: var(--ff-violet-border) !important;
   color: #d4c4ff !important;
 }
-[data-theme="dark"] .bookmark-config-form,
 [data-theme="dark"] .background-metrics > div {
   background: var(--ff-surface-subtle) !important;
   border-color: var(--ff-line) !important;
   color: var(--ff-ink-body) !important;
 }
-[data-theme="dark"] .bookmark-mini {
-  background: color-mix(in srgb, var(--bookmark-color) 20%, #151b28) !important;
-}
-[data-theme="dark"] .bookmark-color-options label.is-selected {
-  background: color-mix(in srgb, var(--bookmark-color) 18%, #151b28) !important;
-  border-color: var(--bookmark-color) !important;
-}
-[data-theme="dark"] .bookmark-global-head strong,
-[data-theme="dark"] .bookmark-config-head strong,
-[data-theme="dark"] .bookmark-manager-heading,
 [data-theme="dark"] .background-metrics strong {
   color: var(--ff-ink) !important;
-}
-[data-theme="dark"] .bookmark-manager-heading b {
-  background: var(--ff-surface-hover) !important;
-  color: var(--ff-ink) !important;
-}
-[data-theme="dark"] .bookmark-slider-label,
-[data-theme="dark"] .bookmark-global-head small,
-[data-theme="dark"] .bookmark-fields label,
-[data-theme="dark"] .bookmark-color-options legend,
-[data-theme="dark"] .bookmark-offset,
-[data-theme="dark"] .bookmark-show {
-  color: var(--ff-ink-secondary) !important;
-}
-[data-theme="dark"] .bookmark-range {
-  background: #2b3850 !important;
-}
-[data-theme="dark"] .bookmark-slider-val,
-[data-theme="dark"] .bookmark-size-presets button.is-active {
-  background: var(--ff-accent-soft) !important;
-  border-color: var(--ff-accent-border) !important;
-  color: var(--ff-accent-ink) !important;
-}
-[data-theme="dark"] .bookmark-remove-confirm {
-  background: var(--ff-amber-soft) !important;
-  border-color: var(--ff-amber-border) !important;
-  color: var(--ff-amber) !important;
 }
 
 /* Settings -> 备份与数据空间 (Maintenance + Retention) */

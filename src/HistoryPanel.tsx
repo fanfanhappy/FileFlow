@@ -1,11 +1,11 @@
 import {Select} from './Select';
-import {Search} from 'lucide-react';
+import {Search,History,CheckCircle2} from 'lucide-react';
 import {useEffect,useRef,useState,useLayoutEffect} from 'react';
 import {useRecordLease} from './RecordLease';
 import {Modal} from './Modal';
 import {StatusTag,displayPath,humanizeReason} from './Presentation';
 import {actionLabels,type Call,type HistoryItem,type Preview} from './domain';
-export function HistoryPanel({pageSize,active,refreshKey,call,onBusy,onChanged,exceptions=false,onPreview,openRequest,onOpenRequestHandled}:{onOpenRequestHandled?:()=>void;openRequest?:{id:string;revision:number};pageSize:number;active:boolean;refreshKey:number;call:Call;onBusy:(busy:boolean)=>void;onChanged:()=>void;exceptions?:boolean;onPreview?:(p:Preview)=>void}){
+export function HistoryPanel({pageSize,active,refreshKey,call,onBusy,onChanged,exceptions=false,onPreview,openRequest,onOpenRequestHandled}:{onOpenRequestHandled?:()=>void;openRequest?:{id:string;undo?:boolean;revision:number};pageSize:number;active:boolean;refreshKey:number;call:Call;onBusy:(busy:boolean)=>void;onChanged:()=>void;exceptions?:boolean;onPreview?:(p:Preview)=>void}){
  type Review={revision:number;reviewed:boolean;allowed:boolean;retryOf:string|null};
  const [review,setReview]=useState<Review|null>(null),[reviewOpen,setReviewOpen]=useState(false);
  async function openReview(){if(!details||busy||detailLoading)return;const request=detailRequest.current;setBusy(true);setError('');try{const next=await call<Review>('attention_review_state',{id:details.batch.id});if(request!==detailRequest.current)return;setReview(next);setChecked(false);setReviewOpen(true);}catch(e){if(request===detailRequest.current)setError(String(e));}finally{setBusy(false);}}
@@ -24,16 +24,16 @@ export function HistoryPanel({pageSize,active,refreshKey,call,onBusy,onChanged,e
  const modeViews=useRef(new Map<boolean,{search:string;stateFilter:string;archiveFilter:string;from:string;until:string;offset:number;details:Preview|null}>()),previousMode=useRef(exceptions),modeView=useRef({search,stateFilter,archiveFilter,from,until,offset,details});modeView.current={search,stateFilter,archiveFilter,from,until,offset,details};
  useLayoutEffect(()=>{if(previousMode.current===exceptions)return;detailRequest.current++;setDetailLoading(false);setDetailFilter('all');setConfirmation(false);setResuming(false);setArchiveConfirm(false);setReviewOpen(false);modeViews.current.set(previousMode.current,modeView.current);const v=modeViews.current.get(exceptions);setSearch(v?.search||'');setStateFilter(v?.stateFilter||'');setArchiveFilter(v?.archiveFilter||'');setFrom(v?.from||'');setUntil(v?.until||'');setOffset(v?.offset||0);setDetails(v?.details||null);previousMode.current=exceptions;},[exceptions]);
  useEffect(()=>{if(active&&details&&!openRequest)void view(details.batch.id,details.offset);},[active]);
- useEffect(()=>{if(active&&openRequest){void view(openRequest.id);onOpenRequestHandled?.();}},[active,openRequest?.revision]);
+ useEffect(()=>{if(active&&openRequest){void view(openRequest.id,0,'all',!!openRequest.undo);onOpenRequestHandled?.();}},[active,openRequest?.revision]);
  useRecordLease(call,'batches',details?.batch.id,active);
  async function refresh(){const id=++request.current;try{const result=await call<HistoryItem[]|{items:HistoryItem[];total:number}>(exceptions?'exception_list':'history_list',{query:{search,status:stateFilter,profileId:'',archive:archiveFilter,after:from?Math.floor(new Date(from+'T00:00:00').getTime()/1000):null,before:until?Math.floor(new Date(until+'T23:59:59').getTime()/1000):null,offset,limit:50}});if(id!==request.current)return;setItems(Array.isArray(result)?result:result.items);setTotal(Array.isArray(result)?result.length:result.total);setError('');if(!Array.isArray(result)&&offset>=result.total&&offset>0)setOffset(Math.max(0,Math.floor((result.total-1)/50)*50));}catch(e){if(id===request.current)setError(String(e));}}
  useEffect(()=>{if(!active)return;const timer=setTimeout(()=>void refresh(),180);return()=>{clearTimeout(timer);request.current++;};},[active,refreshKey,exceptions,search,stateFilter,archiveFilter,from,until,offset]);
- async function view(id:string,offset=0,filter:'all'|'attention'|'done'|'unmatched'=detailFilter){
+ async function view(id:string,offset=0,filter:'all'|'attention'|'done'|'unmatched'=detailFilter,autoUndo=false){
   const request=++detailRequest.current;
   setDetailFilter(filter);
   const backendFilter=filter==='all'?'all':filter==='attention'?'history_attention':filter==='done'?'history_done':'history_unmatched';
   setDetailLoading(true);setError('');
-  try{const result=await call<Preview>('preview_page',{id,offset,filter:backendFilter});if(request===detailRequest.current)setDetails(result);}
+  try{const result=await call<Preview>('preview_page',{id,offset,filter:backendFilter});if(request===detailRequest.current){setDetails(result);if(autoUndo&&['completed','cancelled','paused','interrupted','partialUndo'].includes(result.batch.status)){setChecked(false);setConfirmation(true);}}}
   catch(e){if(request===detailRequest.current)setError(String(e));}
   finally{if(request===detailRequest.current)setDetailLoading(false);}
  }
@@ -48,14 +48,14 @@ export function HistoryPanel({pageSize,active,refreshKey,call,onBusy,onChanged,e
    <div className="lh-sub-bar-right"><button type="button" className="lh-ghost-btn" disabled={busy} onClick={()=>void refresh()}>刷新记录</button></div>
   </div>
   {error&&<div className="error" role="alert">{error}</div>}
-  <div className="workflow-body workspace-content">
+  <div className={`workflow-body workspace-content${items.length===0?' is-empty-body':''}`}>
    <section className="surface-section">
     {items.length>0?<div className="record-table-wrap"><table className="record-table history-table batch-history-table"><colgroup><col className="history-meta-col"/><col/><col className="history-state-col"/><col className="history-actions-col"/></colgroup><thead><tr><th>方案 / 时间</th><th>逐项结果</th><th>批次状态</th><th>操作</th></tr></thead><tbody>{items.map(item=><tr key={item.batch.id} data-state={item.counts.failed?'failed':item.batch.status}>
      <td><strong className="record-title">{item.batch.profileName}</strong><span className="record-secondary record-timestamp">{new Date(item.batch.createdAt*1000).toLocaleString('zh-CN',{hour12:false})}</span></td>
      <td><span className="batch-count-summary">{item.counts.undone?`已撤销 ${item.counts.undone} 项`:`完成 ${item.counts.done||0} 项`}{!!item.counts.failed&&`，失败 ${item.counts.failed} 项`}{!!item.counts.blocked&&`，阻止 ${item.counts.blocked} 项`}{!!item.counts.conflict&&`，冲突 ${item.counts.conflict} 项`}</span>{(item.counts.copied||0)>0&&<small className="record-secondary">源文件保留副本 {item.counts.copied}</small>}</td>
      <td><StatusTag state={item.batch.status==='completed'&&item.counts.failed?'failed':item.batch.status} label={item.batch.status==='completed'&&item.counts.failed?'处理结束 · 含失败项':undefined}/></td>
      <td><div className="record-actions"><button className="button-accent" disabled={busy} onClick={()=>void view(item.batch.id,0,'all')}>查看详情</button>{['interrupted','partialUndo'].includes(item.batch.status)&&<button disabled={busy} onClick={()=>void recover(item.batch.id)}>核对中断状态</button>}</div></td>
-    </tr>)}</tbody></table></div>:<div className="workspace-empty"><strong>{search||stateFilter||from||until||archiveFilter?'没有符合筛选条件的记录':exceptions?'暂无需要关注的批次':'还没有执行记录'}</strong><p>{search||stateFilter||from||until||archiveFilter?'可调整关键词、状态、日期或归档范围。':exceptions?'冲突、失败、暂停和中断批次会在这里保留处理入口。':'实际执行后，每个文件的结果都会记录在这里。'}</p></div>}
+    </tr>)}</tbody></table></div>:<div className="workspace-empty"><span className="lh-empty-icon is-lg" aria-hidden="true">{exceptions?<CheckCircle2 size={22} strokeWidth={1.6}/>:<History size={22} strokeWidth={1.6}/>}</span><strong>{search||stateFilter||from||until||archiveFilter?'没有符合筛选条件的记录':exceptions?'暂无需要关注的批次':'还没有执行记录'}</strong><p>{search||stateFilter||from||until||archiveFilter?'可调整关键词、状态、日期或归档范围。':exceptions?'冲突、失败、暂停和中断批次会在这里保留处理入口。':'实际执行后，每个文件的结果都会记录在这里。'}</p></div>}
    </section>
   </div>{(total>items.length||offset>0)&&<div className="workflow-pager"><span>{total?offset+1:0}–{Math.min(offset+items.length,total)} / {total} 批</span><button disabled={busy||!offset} onClick={()=>setOffset(Math.max(0,offset-50))}>上一页</button><button disabled={busy||offset+items.length>=total} onClick={()=>setOffset(offset+50)}>下一页</button></div>}
   <Modal className="history-detail-dialog" open={active&&!!details&&!confirmation&&!resuming&&!archiveConfirm&&!reviewOpen} title="操作批次详情" layout="workspace" description="核对逐项操作结果，再决定重试或撤销" busy={busy||detailLoading} onClose={closeDetails} actions={<><div className="detail-actions-left"><button className="detail-quiet-btn" disabled={busy||detailLoading} onClick={()=>void openReview()}>关注状态…</button><button className="detail-quiet-btn" disabled={busy||detailLoading||!details||!['completed','cancelled','undone'].includes(details.batch.status)} onClick={()=>{setChecked(false);setArchiveConfirm(true);}}>归档管理…</button></div><button disabled={busy||detailLoading||!details||!['completed','cancelled','paused','interrupted','partialUndo'].includes(details.batch.status)} onClick={()=>{setChecked(false);setConfirmation(true);}}>撤销本批次…</button>{details?.batch.status==='paused'&&<button className="primary" disabled={busy} onClick={()=>{setChecked(false);setResuming(true);}}>继续任务…</button>}{details&&onPreview&&<button className={details.batch.status==='preview'||details.counts.failed||details.counts.ready?'primary':''} disabled={busy||detailLoading||!(details.batch.status==='preview'||details.counts.failed||details.counts.ready)} onClick={()=>void (async()=>{if(busy||detailLoading)return;setBusy(true);onBusy(true);setError('');try{const p=details.batch.status==='preview'?details:await call<Preview>('batch_retry',{id:details.batch.id});onPreview(p);}catch(e){setError(String(e));}finally{setBusy(false);onBusy(false);}})()}>检查 / 重试未完成项</button>}<button disabled={busy} onClick={closeDetails}>关闭</button></>}>

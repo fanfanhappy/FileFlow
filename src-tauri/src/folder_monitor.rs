@@ -231,6 +231,24 @@ fn temporary(e: &core::Entry) -> bool {
         || name.starts_with("~$")
 }
 pub fn observe(c: &mut Connection, m: &Monitor, scan: &core::Scan, now: u64) -> Result<core::Scan> {
+    observe_inner(c, m, scan, now, None)
+}
+pub fn observe_incremental(
+    c: &mut Connection,
+    m: &Monitor,
+    scan: &core::Scan,
+    checked_paths: &[String],
+    now: u64,
+) -> Result<core::Scan> {
+    observe_inner(c, m, scan, now, Some(checked_paths))
+}
+fn observe_inner(
+    c: &mut Connection,
+    m: &Monitor,
+    scan: &core::Scan,
+    now: u64,
+    incremental_checked: Option<&[String]>,
+) -> Result<core::Scan> {
     let mut eligible = scan.clone();
     eligible.entries.clear();
     let root = organizer::roots(c)?
@@ -268,17 +286,32 @@ pub fn observe(c: &mut Connection, m: &Monitor, scan: &core::Scan, now: u64) -> 
             eligible.entries.push(e.clone());
         }
     }
-    let paths = {
-        let mut q = sql(tx.prepare("SELECT path FROM folder_observations WHERE monitor_id=?1"))?;
-        let rows = sql(q.query_map([&m.id], |r| r.get::<_, String>(0)))?;
-        sql(rows.collect::<rusqlite::Result<Vec<_>>>())?
-    };
-    for path in paths {
-        if !seen.contains(&path) {
-            sql(tx.execute(
-                "DELETE FROM folder_observations WHERE monitor_id=?1 AND path=?2",
-                params![m.id, path],
-            ))?;
+    match incremental_checked {
+        None => {
+            let paths = {
+                let mut q =
+                    sql(tx.prepare("SELECT path FROM folder_observations WHERE monitor_id=?1"))?;
+                let rows = sql(q.query_map([&m.id], |r| r.get::<_, String>(0)))?;
+                sql(rows.collect::<rusqlite::Result<Vec<_>>>())?
+            };
+            for path in paths {
+                if !seen.contains(&path) {
+                    sql(tx.execute(
+                        "DELETE FROM folder_observations WHERE monitor_id=?1 AND path=?2",
+                        params![m.id, path],
+                    ))?;
+                }
+            }
+        }
+        Some(checked) => {
+            for rel in checked {
+                if !seen.contains(rel) {
+                    sql(tx.execute(
+                        "DELETE FROM folder_observations WHERE monitor_id=?1 AND path=?2",
+                        params![m.id, rel],
+                    ))?;
+                }
+            }
         }
     }
     sql(tx.commit())?;
@@ -413,8 +446,7 @@ fn mark_handled(c: &Connection, m: &Monitor, scan: &core::Scan) -> Result<()> {
     }
     Ok(())
 }
-// Uses the ordinary durable preview/execution engine; automatic authority is checked anew on every run.
-pub fn process(c: &mut Connection, m: &Monitor, cancel: &AtomicBool) -> Result<()> {
+fn validate_monitor_run(c: &Connection, m: &Monitor) -> Result<organizer::Root> {
     let current = list(c)?
         .into_iter()
         .find(|v| v.id == m.id)
@@ -432,10 +464,38 @@ pub fn process(c: &mut Connection, m: &Monitor, cancel: &AtomicBool) -> Result<(
     if !profile.enabled {
         return Err("绑定方案已停用".into());
     }
-    let root = organizer::roots(c)?
+    organizer::roots(c)?
         .into_iter()
         .find(|r| r.id == m.root_id)
-        .ok_or("目录授权已撤销")?;
+        .ok_or_else(|| "目录授权已撤销".into())
+}
+fn rel_excluded(rel: &str, recursive: bool, excluded: &[String]) -> bool {
+    let norm = rel.replace('\\', "/");
+    if norm.is_empty()
+        || norm.starts_with('/')
+        || norm
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.contains(':'))
+    {
+        return true;
+    }
+    if !recursive && norm.contains('/') {
+        return true;
+    }
+    let lower = norm.to_lowercase();
+    if lower
+        .split('/')
+        .any(|seg| seg.starts_with(".fileflow_") || seg == ".git")
+    {
+        return true;
+    }
+    excluded
+        .iter()
+        .any(|ex| lower == *ex || lower.starts_with(&format!("{ex}/")))
+}
+// Uses the ordinary durable preview/execution engine; automatic authority is checked anew on every run.
+pub fn process(c: &mut Connection, m: &Monitor, cancel: &AtomicBool) -> Result<()> {
+    let root = validate_monitor_run(c, m)?;
     let scan = core::scan_monitor(
         Path::new(&root.path),
         m.root_id.clone(),
@@ -447,6 +507,54 @@ pub fn process(c: &mut Connection, m: &Monitor, cancel: &AtomicBool) -> Result<(
         return Err("扫描被取消或部分目录无法读取，本轮不处理文件".into());
     }
     let eligible = observe(c, m, &scan, core::now())?;
+    finish_eligible(c, m, eligible, cancel)
+}
+/// Incremental monitor pass: inspects only concrete changed relative paths plus pending observations,
+/// preserving identical stability, authorization, and preview/execution safety guarantees.
+pub fn process_incremental(
+    c: &mut Connection,
+    m: &Monitor,
+    candidate_paths: &[String],
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let root = validate_monitor_run(c, m)?;
+    let root_path = core::authorized(Path::new(&root.path))?;
+    let mut checked_rel: Vec<String> = candidate_paths
+        .iter()
+        .map(|p| p.trim().replace('\\', "/"))
+        .filter(|p| !rel_excluded(p, m.recursive, &m.excluded))
+        .collect();
+    checked_rel.sort();
+    checked_rel.dedup();
+    if checked_rel.is_empty() {
+        return Ok(());
+    }
+    let abs_paths: Vec<std::path::PathBuf> = checked_rel
+        .iter()
+        .map(|rel| {
+            let mut full = root_path.clone();
+            for seg in rel.split('/') {
+                full.push(seg);
+            }
+            full
+        })
+        .collect();
+    let mut scan = core::scan_selected(&root_path, m.root_id.clone(), &abs_paths, cancel)?;
+    if scan.cancelled || !scan.warnings.is_empty() {
+        return Err("增量检查被取消或部分路径无法读取，本轮不处理文件".into());
+    }
+    // Enforce recursive & excluded scope on any expanded subdirectories.
+    scan.entries
+        .retain(|e| e.directory || !rel_excluded(&e.path, m.recursive, &m.excluded));
+    let eligible = observe_incremental(c, m, &scan, &checked_rel, core::now())?;
+    finish_eligible(c, m, eligible, cancel)
+}
+fn finish_eligible(
+    c: &mut Connection,
+    m: &Monitor,
+    eligible: core::Scan,
+    cancel: &AtomicBool,
+) -> Result<()> {
     if eligible.entries.is_empty() {
         return record(c, m, "observing", "未发现新的稳定文件，继续观察", 0, None);
     }
@@ -972,6 +1080,57 @@ mod tests {
         process(&mut c, &m, &cancel).unwrap();
         assert!(dir.path().join("恢复.pdf").exists());
         assert_eq!(organizer::history(&c).unwrap().len(), 1);
+    }
+    #[test]
+    fn incremental_processing_handles_only_changed_paths_and_preserves_siblings() {
+        let (dir, mut c, m) = fixture();
+        save(&mut c, m, false).unwrap();
+        let m = list(&c).unwrap().remove(0);
+        old_file(&dir.path().join("已有.pdf"));
+        let cancel = AtomicBool::new(false);
+        // Baseline full pass records 已有.pdf and marks it handled after stability.
+        process(&mut c, &m, &cancel).unwrap();
+        age(&c);
+        process(&mut c, &m, &cancel).unwrap();
+        let preview_count = |conn: &Connection| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM batches WHERE status='preview'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(preview_count(&c), 1);
+
+        // Add a brand-new file and run incremental pass ONLY for that path.
+        old_file(&dir.path().join("新增.pdf"));
+        process_incremental(&mut c, &m, &["新增.pdf".into()], &cancel).unwrap();
+        // Existing observation for 已有.pdf must remain intact (not deleted).
+        let obs_count: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM folder_observations WHERE monitor_id=?1",
+                [&m.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(obs_count, 2);
+
+        // After stability window, incremental pass creates preview only for 新增.pdf.
+        age(&c);
+        process_incremental(&mut c, &m, &["新增.pdf".into()], &cancel).unwrap();
+        assert_eq!(preview_count(&c), 2);
+
+        // Removing a tracked file and checking it incrementally clears its observation cleanly.
+        fs::remove_file(dir.path().join("新增.pdf")).unwrap();
+        process_incremental(&mut c, &m, &["新增.pdf".into()], &cancel).unwrap();
+        let obs_after_del: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM folder_observations WHERE monitor_id=?1",
+                [&m.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(obs_after_del, 1);
     }
 }
 

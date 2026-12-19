@@ -125,7 +125,7 @@ pub fn init(c: &Connection) -> Result<()> {
     if schema > 10 {
         return Err("数据库由更新版本创建，请使用更新版本的软件".into());
     }
-    sql(c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+    sql(c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=16777216; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY,payload TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS root_permissions(root_id TEXT PRIMARY KEY REFERENCES roots(id) ON DELETE CASCADE,access TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY,payload TEXT NOT NULL,status TEXT NOT NULL,created INTEGER NOT NULL);
@@ -882,6 +882,10 @@ pub fn discard_preview(c: &Connection, id: &str) -> Result<()> {
     {
         return Err("任务已执行或不再是待确认预览".into());
     }
+    let _ = c.execute(
+        "DELETE FROM operations WHERE batch_id=?1 AND state='unmatched'",
+        [id],
+    );
     Ok(())
 }
 pub fn regenerate_preview(c: &mut Connection, id: &str) -> Result<Page> {
@@ -902,7 +906,7 @@ pub fn rebuild_preview(c: &mut Connection, id: &str, token: Option<&str>) -> Res
         [&b.scan_id],
         |r| r.get(0),
     ))?;
-    let old: Scan = decode(&payload)?;
+    let old: Scan = crate::compact_json::decode(&payload)?;
     let custom: Option<String> = sql(c.query_row(
         "SELECT (SELECT rules FROM preview_sources WHERE batch_id=?1)",
         [id],
@@ -923,6 +927,10 @@ pub fn rebuild_preview(c: &mut Connection, id: &str, token: Option<&str>) -> Res
         "UPDATE batches SET status='superseded' WHERE id=?1 AND status='preview'",
         [id],
     ))?;
+    let _ = c.execute(
+        "DELETE FROM operations WHERE batch_id=?1 AND state='unmatched'",
+        [id],
+    );
     Ok(result)
 }
 fn write_receipt(c: &Connection, id: &str, receipt: &Receipt, undo: bool) -> Result<()> {

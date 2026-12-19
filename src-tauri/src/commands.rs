@@ -12,8 +12,10 @@ pub(super) fn open_db(app: &tauri::AppHandle) -> Result<Connection, String> {
     let c = Connection::open(path).map_err(|e| e.to_string())?;
     c.busy_timeout(Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
-    c.execute_batch("PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;")
-        .map_err(|e| e.to_string())?;
+    c.execute_batch(
+        "PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA journal_size_limit=16777216;",
+    )
+    .map_err(|e| e.to_string())?;
     Ok(c)
 }
 #[tauri::command]
@@ -245,6 +247,31 @@ pub async fn rule_test(
             filter.as_deref().unwrap_or("all"),
         );
         result
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn rule_sample_files(
+    root_id: String,
+    limit: Option<usize>,
+    app: tauri::AppHandle,
+) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fileflow::rule_testing::sample_files(&open_db(&app)?, &root_id, limit.unwrap_or(40))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn rule_inspect_sample(
+    root_id: String,
+    relative_path: String,
+    rule: core::Rule,
+    app: tauri::AppHandle,
+) -> Result<fileflow::advanced::Explanation, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fileflow::rule_testing::inspect_sample(&open_db(&app)?, &root_id, &relative_path, &rule)
     })
     .await
     .map_err(|e| e.to_string())?

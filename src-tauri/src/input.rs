@@ -4,7 +4,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -142,7 +142,7 @@ fn prepare_request(
     let result =
         fileflow::external::prepare(&mut commands::open_db(app)?, &paths, profile, &s.cancel);
     match &result {
-        Ok(pages) => {
+        Ok(_) => {
             if let Err(error) = retire_request(app, id) {
                 if let Some(mut p) = s
                     .pending_proposals
@@ -157,7 +157,6 @@ fn prepare_request(
                 }
                 return Err(format!("预览已生成，但请求记录未更新：{error}"));
             }
-            super::dropzone::preview_ready(app, id, pages);
         }
         Err(error) => {
             if let Some(mut p) = s
@@ -169,7 +168,6 @@ fn prepare_request(
                 p.error = Some(error.clone());
                 let _ = update_request(app, &p);
             }
-            super::dropzone::request_feedback(app, id, "error", error);
         }
     }
     result
@@ -183,104 +181,28 @@ pub fn drop_list(s: tauri::State<State>) -> Result<Vec<DropProposal>, String> {
         .cloned()
         .collect())
 }
-/// Background bookmark previews never depend on a visible or unthrottled webview.
 pub fn start_requests(app: tauri::AppHandle) -> Result<(), String> {
-    {
-        let s = app.state::<State>();
-        let c = s.db.lock().map_err(|e| e.to_string())?;
-        init_requests(&c)?;
-        let mut stmt = c
-            .prepare("SELECT payload FROM external_requests ORDER BY created,id LIMIT 32")
-            .map_err(|e| e.to_string())?;
-        let values = stmt
-            .query_map([], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?;
-        for value in values {
-            let p: DropProposal = serde_json::from_str(&value.map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
-            s.pending_drops
-                .lock()
-                .map_err(|e| e.to_string())?
-                .insert(p.id.clone(), p.paths.iter().map(PathBuf::from).collect());
-            s.pending_proposals
-                .lock()
-                .map_err(|e| e.to_string())?
-                .push_back(p);
-        }
+    let s = app.state::<State>();
+    let c = s.db.lock().map_err(|e| e.to_string())?;
+    init_requests(&c)?;
+    let mut stmt = c
+        .prepare("SELECT payload FROM external_requests ORDER BY created,id LIMIT 32")
+        .map_err(|e| e.to_string())?;
+    let values = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    for value in values {
+        let p: DropProposal =
+            serde_json::from_str(&value.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        s.pending_drops
+            .lock()
+            .map_err(|e| e.to_string())?
+            .insert(p.id.clone(), p.paths.iter().map(PathBuf::from).collect());
+        s.pending_proposals
+            .lock()
+            .map_err(|e| e.to_string())?
+            .push_back(p);
     }
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(400));
-        let s = app.state::<State>();
-        if app
-            .state::<super::desktop::Desktop>()
-            .quitting
-            .load(Ordering::SeqCst)
-        {
-            continue;
-        }
-        let proposal = s.pending_proposals.lock().ok().and_then(|q| {
-            q.iter()
-                .find(|p| {
-                    p.origin == "floatingDrop"
-                        && !p.requires_authorization
-                        && p.error.is_none()
-                        && p.profile_id.is_some()
-                })
-                .cloned()
-        });
-        let Some(mut proposal) = proposal else {
-            continue;
-        };
-        if s.busy.swap(true, Ordering::SeqCst) {
-            continue;
-        }
-        let _guard = BusyGuard(&s.busy);
-        s.cancel.store(false, Ordering::SeqCst);
-        let known = (|| {
-            let c = commands::open_db(&app)?;
-            let roots = organizer::roots(&c)?;
-            let paths = proposal.paths.iter().map(PathBuf::from).collect::<Vec<_>>();
-            Ok::<bool, String>(authorization_roots(&paths)?.iter().all(|p| {
-                roots.iter().any(|r| {
-                    core::authorized(Path::new(&r.path)).is_ok_and(|root| p.starts_with(root))
-                })
-            }))
-        })();
-        match known {
-            Ok(true) => {
-                let _ = prepare_request(
-                    &app,
-                    &proposal.id,
-                    proposal.profile_id.as_deref().unwrap_or(""),
-                );
-            }
-            Ok(false) => {
-                proposal.requires_authorization = true;
-                if let Err(error) = update_request(&app, &proposal) {
-                    let _ = app.emit(
-                        "fileflow:input-error",
-                        format!("外部请求状态尚未保存：{error}"),
-                    );
-                }
-                super::dropzone::request_feedback(
-                    &app,
-                    &proposal.id,
-                    "authorization",
-                    "需要确认只读访问 · 点击处理",
-                );
-            }
-            Err(e) => {
-                proposal.error = Some(e.clone());
-                if let Err(error) = update_request(&app, &proposal) {
-                    let _ = app.emit(
-                        "fileflow:input-error",
-                        format!("外部请求状态尚未保存：{error}"),
-                    );
-                }
-                super::dropzone::request_feedback(&app, &proposal.id, "error", &e);
-            }
-        }
-    });
     Ok(())
 }
 #[tauri::command]
@@ -317,97 +239,7 @@ pub async fn drop_preview(
 #[tauri::command]
 pub fn drop_dismiss(id: String, app: tauri::AppHandle) -> Result<(), String> {
     retire_request(&app, &id)?;
-    super::dropzone::request_feedback(&app, &id, "cancelled", "本次投递已取消");
     Ok(())
-}
-#[tauri::command]
-pub async fn drop_accept(
-    id: String,
-    profile_id: String,
-    confirmed: bool,
-    app: tauri::AppHandle,
-) -> Result<usize, String> {
-    if !confirmed {
-        return Err("请先确认只读访问拖入的目录".into());
-    }
-    let s = app.state::<State>();
-    if s.busy.swap(true, Ordering::SeqCst) {
-        return Err("已有任务进行中".into());
-    }
-    s.cancel.store(false, Ordering::SeqCst);
-    let paths = match s
-        .pending_drops
-        .lock()
-        .map_err(|e| {
-            s.busy.store(false, Ordering::SeqCst);
-            e.to_string()
-        })?
-        .remove(&id)
-    {
-        Some(paths) => paths,
-        None => {
-            s.busy.store(false, Ordering::SeqCst);
-            return Err("拖入请求已失效，请重新拖入".into());
-        }
-    };
-    if let Ok(mut queue) = s.pending_proposals.lock() {
-        queue.retain(|p| p.id != id);
-    }
-    if let Err(e) = retire_request(&app, &id) {
-        s.busy.store(false, Ordering::SeqCst);
-        return Err(e);
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let s = app.state::<State>();
-        let _guard = BusyGuard(&s.busy);
-        let mut c = commands::open_db(&app)?;
-        let profile = organizer::profiles(&c)?
-            .into_iter()
-            .find(|p| p.id == profile_id)
-            .ok_or("方案不存在")?;
-        let authorized = authorization_roots(&paths)?;
-        for path in authorized {
-            let known = organizer::roots(&c)?;
-            if known
-                .iter()
-                .any(|r| Path::new(&r.path) == path || path.starts_with(Path::new(&r.path)))
-            {
-                continue;
-            }
-            let new_id = uuid::Uuid::new_v4().to_string();
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            c.execute(
-                "INSERT OR IGNORE INTO roots VALUES(?1,?2,?3)",
-                params![new_id, path.to_string_lossy(), name],
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        let roots = organizer::roots(&c)?;
-        let mut groups: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
-        for path in paths {
-            let p = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
-            let root = roots
-                .iter()
-                .filter(|r| p.starts_with(&r.path))
-                .max_by_key(|r| r.path.len())
-                .ok_or("拖入路径未授权")?;
-            groups.entry(root.id.clone()).or_default().push(path);
-        }
-        let count = groups.len();
-        for (root_id, paths) in groups {
-            let root = roots
-                .iter()
-                .find(|r| r.id == root_id)
-                .ok_or("根目录不存在")?;
-            let scan =
-                core::scan_selected(Path::new(&root.path), root_id.clone(), &paths, &s.cancel)?;
-            store_scan(&mut c, &scan, "selected")?;
-            enqueue(&c, &root_id, &profile.id, &scan.id)?;
-        }
-        Ok(count)
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 fn store_scan(
     c: &mut rusqlite::Connection,
@@ -419,7 +251,7 @@ fn store_scan(
         params![
             scan.id,
             scan.root_id,
-            serde_json::to_string(scan).map_err(|e| e.to_string())?,
+            fileflow::compact_json::encode_scan(scan)?,
             scan.timestamp
         ],
     )
@@ -551,7 +383,7 @@ pub async fn queue_preview(id: String, app: tauri::AppHandle) -> Result<organize
                 r.get(0)
             })
             .map_err(|_| "扫描记录已失效，请重新扫描")?;
-        let old = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let old: core::Scan = fileflow::compact_json::decode(&payload)?;
         let (scan, full) = fileflow::freshness::refresh(&c, &old, &AtomicBool::new(false))?;
         fileflow::freshness::complete(&scan)?;
         fileflow::freshness::store(&c, &scan, full)?;
@@ -688,7 +520,7 @@ mod tests {
             id: "request-one".into(),
             paths: vec!["D:\\样本\\甲.txt".into()],
             authorization_roots: vec!["D:\\样本".into()],
-            origin: "floatingDrop".into(),
+            origin: "contextMenu".into(),
             profile_id: Some("office".into()),
             requires_authorization: true,
             error: Some("等待只读授权".into()),

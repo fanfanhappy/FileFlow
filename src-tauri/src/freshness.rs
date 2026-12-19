@@ -24,7 +24,7 @@ pub fn full_scan(c: &Connection, root_id: &str, cancel: &AtomicBool) -> Result<c
 }
 
 pub fn store(c: &Connection, scan: &core::Scan, full: bool) -> Result<(), String> {
-    let payload = serde_json::to_string(scan).map_err(|e| e.to_string())?;
+    let payload = crate::compact_json::encode_scan(scan)?;
     if full {
         c.execute(
             "INSERT INTO scans VALUES(?1,?2,?3,?4)",

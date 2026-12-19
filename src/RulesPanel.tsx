@@ -2,11 +2,11 @@ import {useEditSession} from './EditSessions';
 import {TargetLocation} from './TargetLocation';
 import {TemplatePreview} from './TemplatePreview';
 import {Select} from './Select';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {AlertTriangle,ArrowDown,ArrowRight,ArrowUp,Check,ChevronDown,GripVertical,LoaderCircle,MoreHorizontal,Play,Plus,Search,Sparkles,Trash2,X} from 'lucide-react';
 import {Modal} from './Modal';
 import {displayPath} from './Presentation';
-import {RuleTestResults,type RuleTestResult} from './RuleTestResults';
+import {RuleTestResults,type RuleTestResult,type ConditionExplanation} from './RuleTestResults';
 import {ActionChainEditor,type ActionStep} from './ActionChainEditor';
 import {ConditionEditor} from './ConditionEditor';
 import {ProfilesManager} from './ProfilesManager';
@@ -23,7 +23,7 @@ type DraftSeed={name:string;condition:Record<string,unknown>;targetFolder:string
 type RuleHitSummary={ruleId:string;ruleName:string;enabled:boolean;matched:number;sampleFiles:string[]};
 type ProfileSimulation={rootId:string;rootName:string;totalFiles:number;matchedFiles:number;unmatchedFiles:number;skipped:number;scannedAt:number;byRule:RuleHitSummary[];unmatchedSamples:string[]};
 type RuleWarning={kind:'catchall'|'shadowed'|'duplicate';message:string;fix?:'toBottom'|'above';targetRuleId?:string};
-type Props={profileManagerRequest?:{tab:'settings'|'templates'|'backups';revision:number};draftSeed?:DraftSeed;onDraftSeedHandled?:()=>void;openRequest?:{id:string|null;name:string;revision:number};returnTaskLabel?:string;onReturnTask?:()=>Promise<void>;onPreviewProfile?:(targetRootId?:string)=>void;onRootsChange?:(roots:Root[])=>void;defaults?:SettingsValues;active:boolean;rules:Rule[];roots:Root[];rootId:string;profiles:Profile[];profileId:string;call:Call;onProfileChange:(id:string)=>void;onRefresh:()=>Promise<void>;onSave:(rule:Rule)=>Promise<void>;onDelete:(id:string)=>Promise<void>;onToggle:(id:string,enabled:boolean)=>Promise<Rule>;onDuplicate:(id:string)=>Promise<void>};
+type Props={profileManagerRequest?:{tab:'settings'|'templates'|'backups';revision:number};draftSeed?:DraftSeed;onDraftSeedHandled?:()=>void;openRequest?:{id:string|null;name:string;revision:number};returnTaskLabel?:string;onReturnTask?:()=>Promise<void>;onPreviewProfile?:(targetRootId?:string)=>void;onRootsChange?:(roots:Root[])=>void;defaults?:SettingsValues;active:boolean;rules:Rule[];roots:Root[];rootId:string;activeFolderName?:string;folderUnassigned?:boolean;sharedRootNames?:string[];onCreateDedicatedProfile?:()=>Promise<void>;onReuseProfile?:(id:string)=>void;onDuplicateAsDedicated?:()=>Promise<void>;profiles:Profile[];profileId:string;call:Call;onProfileChange:(id:string)=>void;onRefresh:()=>Promise<void>;onSave:(rule:Rule)=>Promise<void>;onDelete:(id:string)=>Promise<void>;onToggle:(id:string,enabled:boolean)=>Promise<Rule>;onDuplicate:(id:string)=>Promise<void>};
 
 const FILE_TYPE_EXTS:Record<string,Set<string>>={
  image:new Set(['jpg','jpeg','png','gif','webp','svg','bmp','tif','tiff','heic']),
@@ -194,8 +194,8 @@ function summarizeCondition(c:Rule['condition']):string{
   case 'readonly':return c.value===false?'可写文件':'只读文件';
   case 'downloadUrl':return `下载来源包含「${v}」`;
   case 'contentContains':return `文本内容包含「${v}」`;
-  case 'all':{const list=(Array.isArray(c.conditions)?c.conditions as Rule['condition'][]:[]).map(summarizeCondition).filter(Boolean);return list.length?`同时满足：${list.slice(0,2).join(' 且 ')}${list.length>2?` 等 ${list.length} 项`:''}`:'同时满足多个条件';}
-  case 'any':{const list=(Array.isArray(c.conditions)?c.conditions as Rule['condition'][]:[]).map(summarizeCondition).filter(Boolean);return list.length?`任一满足：${list.slice(0,2).join(' 或 ')}${list.length>2?` 等 ${list.length} 项`:''}`:'满足任一条件';}
+  case 'all':{const list=(Array.isArray(c.conditions)?c.conditions as Rule['condition'][]:[]).map(summarizeCondition).filter(Boolean);if(!list.length)return '同时满足多个条件';if(list.length===1)return list[0];return `(${list.slice(0,3).join(' 且 ')}${list.length>3?` 等 ${list.length} 项`:''})`;}
+  case 'any':{const list=(Array.isArray(c.conditions)?c.conditions as Rule['condition'][]:[]).map(summarizeCondition).filter(Boolean);if(!list.length)return '满足任一条件';if(list.length===1)return list[0];return `(${list.slice(0,3).join(' 或 ')}${list.length>3?` 等 ${list.length} 项`:''})`;}
   case 'not':return c.condition&&typeof c.condition==='object'?`排除：${summarizeCondition(c.condition as Rule['condition'])}`:'取反条件';
   default:return '自定义组合条件';
  }
@@ -234,7 +234,24 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
  function singleAction(){const first=draft.actions?.[0];setActionUndo(draft.actions);change({...draft,...first,actions:[]});setSingleConfirm(false);}
  const [testRootId,setTestRootId]=useState(rootId);
  const [testResult,setTestResult]=useState<RuleTestResult|null>(null),[testFilter,setTestFilter]=useState('matched'),[testing,setTesting]=useState(false);
- const testGeneration=useRef(0);useEffect(()=>{setTestRootId(rootId);testGeneration.current++;setTestResult(null);},[rootId]);
+ const [sampleFiles,setSampleFiles]=useState<string[]>([]),[samplePath,setSamplePath]=useState(''),[liveExplain,setLiveExplain]=useState<ConditionExplanation|null>(null);
+ const testGeneration=useRef(0),sampleGeneration=useRef(0);
+ useEffect(()=>{setTestRootId(rootId);testGeneration.current++;setTestResult(null);setSamplePath('');setLiveExplain(null);},[rootId]);
+ useEffect(()=>{
+  if(!expanded||!testRootId||!roots.some(r=>r.id===testRootId)){setSampleFiles([]);return;}
+  let alive=true;
+  void call<string[]>('rule_sample_files',{rootId:testRootId,limit:40}).then(list=>{if(alive&&Array.isArray(list))setSampleFiles(list);}).catch(()=>{if(alive)setSampleFiles([]);});
+  return()=>{alive=false;};
+ },[expanded,testRootId,roots]);
+ const conditionSignature=useMemo(()=>{try{return JSON.stringify(draft.condition);}catch{return '';}},[draft.condition]);
+ useEffect(()=>{
+  if(!expanded||advanced||!samplePath||!testRootId||!roots.some(r=>r.id===testRootId)){setLiveExplain(null);return;}
+  const gen=++sampleGeneration.current;
+  const timer=setTimeout(()=>{
+   void call<ConditionExplanation>('rule_inspect_sample',{rootId:testRootId,relativePath:samplePath,rule:draft}).then(exp=>{if(gen===sampleGeneration.current)setLiveExplain(exp);}).catch(()=>{if(gen===sampleGeneration.current)setLiveExplain(null);});
+  },180);
+  return()=>{clearTimeout(timer);};
+ },[expanded,advanced,samplePath,testRootId,conditionSignature]);
  const change=(value:Rule)=>{testGeneration.current++;setTestResult(null);setDraft(value);setError('');setNotice('');};
  function switchMode(value:boolean){if(value===advanced)return;try{if(value){const synced=variableError?draft:{...draft,variables:parseVariables(variablesText)};setJson(JSON.stringify(synced,null,2));}else{const parsed=parseRule(json,rule.id);setDraft(parsed);setVariablesText(formatVariables(parsed.variables));setVariableError('');}setAdvanced(value);content.current?.scrollTo({top:0});setError('');}catch(e){setError(String(e));}}
  async function save(){setError('');setToggleError('');setNotice('');setPending(true);try{let value:Rule;if(advanced)value=parseRule(json,rule.id);else{const variables=parseVariables(variablesText);setVariableError('');value={...draft,variables};}await onSave(value);ruleBaseline.current=value;setDraft(value);setVariablesText(formatVariables(value.variables));if(advanced)setJson(JSON.stringify(value,null,2));setNotice('已保存');onClose();}catch(e){setError(String(e));}finally{setPending(false);}}
@@ -303,8 +320,15 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
    <fieldset className={`rule-card-fields lh-re-flow ${advanced?'is-json':''}`} disabled={working}>
     {advanced?<label className="rule-json-label">规则配置<textarea aria-label="规则JSON" spellCheck={false} value={json} onChange={e=>{testGeneration.current++;setJson(e.target.value);setTestResult(null);setError('');setNotice('');}}/><small>支持 AND / OR / NOT 组合条件；切回可视化可继续编辑</small></label>:<>
      <section className="lh-re-section rule-editor-match">
-      <div className="lh-re-sec-head"><span className="lh-re-kw is-if">如果</span><span className="lh-re-sec-label">文件满足以下条件</span></div>
-      <ConditionEditor value={draft.condition} onChange={condition=>change({...draft,condition})}/>
+      <div className="lh-re-sec-head">
+       <span className="lh-re-kw is-if">如果</span>
+       <span className="lh-re-sec-label">文件满足以下条件</span>
+       <div className="lh-re-sec-tools">
+        {samplePath&&<span className="lh-re-sample-chip" title={`实时调试样本：${samplePath}`}><span>调试样本：{samplePath.split(/[\\/]/).pop()||samplePath}</span><button type="button" aria-label="退出单样本实时调试" onClick={()=>{setSamplePath('');setLiveExplain(null);}}>×</button></span>}
+        {!['all','any','not','always'].includes(String(draft.condition?.type))&&<button type="button" className="lh-inline-link-btn" title="添加嵌套条件组（如 (A 且 (B 或 C))）" onClick={()=>{const childSeed=['extension','extensions'].includes(String(draft.condition?.type))?{type:'nameContains',value:''}:{type:'extension',value:'pdf'};change({...draft,condition:{type:'all',conditions:[draft.condition,{type:'any',conditions:[childSeed]}]}});}}>+ 条件组</button>}
+       </div>
+      </div>
+      <ConditionEditor value={draft.condition} explanation={liveExplain} onChange={condition=>change({...draft,condition})}/>
      </section>
      <section className="lh-re-section rule-editor-action" data-action={draft.action||'move'}>
       <div className="lh-re-sec-head">
@@ -357,11 +381,12 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
    <section className="rule-editor-test lh-re-test">
     <div className="lh-re-sec-head"><span className="lh-re-kw is-test"><Play size={10}/>试算</span><span className="lh-re-sec-label">选择目录验证匹配结果</span></div>
     <div className="lh-re-test-bar">
-     <Select className="lh-re-test-select" aria-label="本次试算来源" disabled={working} value={testRootId} onChange={e=>{setTestRootId(e.target.value);testGeneration.current++;setTestResult(null);}}><option value="">选择试算目录（不改规则范围）</option>{testRootId&&!roots.some(r=>r.id===testRootId)&&<option value={testRootId}>原来源授权已失效，请重新选择</option>}{roots.map(r=><option key={r.id} value={r.id}>{r.name||displayPath(r.path)}</option>)}</Select>
+     <Select className="lh-re-test-select" aria-label="本次试算来源" disabled={working} value={testRootId} onChange={e=>{setTestRootId(e.target.value);testGeneration.current++;setTestResult(null);setSamplePath('');setLiveExplain(null);}}><option value="">选择试算目录（不改规则范围）</option>{testRootId&&!roots.some(r=>r.id===testRootId)&&<option value={testRootId}>原来源授权已失效，请重新选择</option>}{roots.map(r=><option key={r.id} value={r.id}>{r.name||displayPath(r.path)}</option>)}</Select>
+     {(sampleFiles.length>0||samplePath)&&<Select className="lh-re-sample-select" aria-label="单样本实时调试文件" disabled={working||advanced} value={samplePath} onChange={e=>setSamplePath(e.target.value)}><option value="">选择单样本实时亮灯…</option>{samplePath&&!sampleFiles.includes(samplePath)&&<option value={samplePath}>{samplePath}</option>}{sampleFiles.map(f=><option key={f} value={f}>{f}</option>)}</Select>}
      <button type="button" className="rule-test-button" disabled={!roots.some(r=>r.id===testRootId)||working} onClick={()=>void testRule()}>{testing?'试算中…':'试算所选目录'}</button>
      {testing&&<button type="button" onClick={()=>void call('scan_cancel').catch(e=>setError(String(e)))}>取消试算</button>}
     </div>
-    {testResult&&<RuleTestResults result={testResult} filter={testFilter} busy={working} onPage={(offset,filter)=>void testRule(offset,filter,true)}/>}
+    {testResult&&<RuleTestResults result={testResult} filter={testFilter} busy={working} activeSample={samplePath} onPickSample={p=>setSamplePath(p)} onPage={(offset,filter)=>void testRule(offset,filter,true)}/>}
    </section>
   </article>
   <div className="rule-editor-footer lh-re-footer">
@@ -376,7 +401,7 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
   </div>
  </dialog></>;
 }
-export function RulesPanel({profileManagerRequest,draftSeed,onDraftSeedHandled,defaults,active,rules,onSave,onDelete,onToggle,roots,rootId,profiles,profileId,call,onProfileChange,onRefresh,onDuplicate,onRootsChange,openRequest,returnTaskLabel,onReturnTask,onPreviewProfile}:Props){
+export function RulesPanel({profileManagerRequest,draftSeed,onDraftSeedHandled,defaults,active,rules,onSave,onDelete,onToggle,roots,rootId,activeFolderName='',folderUnassigned:folderUnassignedProp=false,sharedRootNames=[],onCreateDedicatedProfile,onReuseProfile,onDuplicateAsDedicated,profiles,profileId,call,onProfileChange,onRefresh,onDuplicate,onRootsChange,openRequest,returnTaskLabel,onReturnTask,onPreviewProfile}:Props){
  const [newRules,setNewRules]=useState<Rule[]>([]),[openId,setOpenId]=useState<string|null>(null);
  useEffect(()=>{if(openRequest){setSearch(openRequest.id?'':openRequest.name);setOpenId(openRequest.id);}},[openRequest?.revision]);
  useEffect(()=>{if(!draftSeed||!defaults)return;setSearch('');const base=createRule(profileId,defaults);const seeded:Rule={...base,name:draftSeed.name,condition:draftSeed.condition,targetFolder:draftSeed.targetFolder};setNewRules(current=>[...current,seeded]);setOpenId(seeded.id);onDraftSeedHandled?.();},[draftSeed?.revision]);
@@ -501,6 +526,9 @@ export function RulesPanel({profileManagerRequest,draftSeed,onDraftSeedHandled,d
  const activeProfileObj=profiles.find(p=>p.id===profileId);
  const activeProfileDisabled=activeProfileObj?.enabled===false;
  const coveragePct=sim&&sim.totalFiles>0?Math.round(sim.matchedFiles/sim.totalFiles*100):0;
+ const folderUnassigned=folderUnassignedProp&&profileSaved.length>0&&!search.trim()&&newRules.length===0&&!returnTaskLabel;
+ const isSharedProfile=!folderUnassigned&&(sharedRootNames.length>=2||(!!rootId&&roots.length>1&&profileSaved.length>0&&!(activeProfileObj?.rootIds?.length===1&&activeProfileObj.rootIds[0]===rootId)));
+ const [dedicating,setDedicating]=useState(false);
  return <section className="rules rules-card-page lh-rules-page" hidden={!active}>
   <div className="lh-sub-bar" data-tour="rules-toolbar">
    <label className="lh-search-wrap"><Search size={13}/><input className="rules-search lh-flat-search" aria-label="搜索规则" placeholder="搜索规则名、扩展名或目标目录…" value={search} onChange={e=>setSearch(e.target.value)}/></label>
@@ -510,7 +538,7 @@ export function RulesPanel({profileManagerRequest,draftSeed,onDraftSeedHandled,d
    {selectionMode?<div className="lh-sub-bar-right"><button type="button" className="lh-ghost-btn" onClick={()=>setSelectedIds(new Set(visibleCards.map(r=>r.id)))}>全选</button><button type="button" className="lh-ghost-btn" disabled={!selectedVisible.length} onClick={()=>setSelectedIds(new Set())}>清空</button><span className="lh-page-stat">已选 {selectedVisible.length}</span><button type="button" className="rule-danger-button" disabled={!selectedVisible.length} onClick={()=>requestDelete(selectedVisible)}>删除所选规则</button><button type="button" className="lh-ghost-btn" onClick={()=>{setSelectionMode(false);setSelectedIds(new Set());}}>完成</button></div>
    :<div className="lh-sub-bar-right">
     <button type="button" className="lh-ghost-btn" disabled={simBusy||!roots.length||!profileSaved.some(r=>r.enabled)} title="在当前目录只读试跑整套方案，查看每条规则命中数，绝不修改文件" onClick={()=>void runSimulation()}><Play size={12}/>{simBusy?'试跑中…':'试跑'}</button>
-    {onPreviewProfile&&<button type="button" className="lh-ghost-btn" disabled={simBusy||!roots.length||activeProfileDisabled||!profileSaved.some(r=>r.enabled)} title="直接用当前方案对当前目录生成整理预览" onClick={()=>onPreviewProfile(simRootId||rootId||roots[0]?.id)}>生成预览</button>}
+    {onPreviewProfile&&<button type="button" className="button-accent lh-run-rules-btn" disabled={simBusy||!roots.length||activeProfileDisabled||!profileSaved.some(r=>r.enabled)||folderUnassigned} title="先生成只读整理预览，确认后立即执行，无需开启监控" onClick={()=>onPreviewProfile(simRootId||rootId||roots[0]?.id)}><Play size={12}/>运行规则</button>}
     <details className="panel-more-menu">
      <summary className="lh-icon-btn" aria-label="更多规则操作"><MoreHorizontal size={15}/></summary>
      <div className="panel-more-popover">
@@ -539,6 +567,7 @@ export function RulesPanel({profileManagerRequest,draftSeed,onDraftSeedHandled,d
   </div>
   {deleteNotice&&<div className="rule-delete-notice" role="status">{deleteNotice}</div>}{pageError&&<div className="error" role="alert">{pageError}</div>}
   {returnTaskLabel&&<div className="rule-return-banner"><span>正在处理：{returnTaskLabel} · 仅已保存的规则参与预览</span><button disabled={returning} onClick={()=>{setReturning(true);void onReturnTask?.().catch(e=>setPageError(String(e))).finally(()=>setReturning(false));}}>{returning?'正在生成…':'返回原任务重新预览'}</button></div>}
+  {isSharedProfile&&<div className="lh-shared-profile-strip" role="status"><span>{sharedRootNames.length>=2?`共用方案「${activeProfileObj?.name||'当前方案'}」（用于 ${sharedRootNames.slice(0,3).join('、')}${sharedRootNames.length>3?` 等 ${sharedRootNames.length} 个目录`:''}）· 修改规则将同步生效`:`当前显示通用方案「${activeProfileObj?.name||'默认方案'}」· 如只想单独整理「${activeFolderName||'此目录'}」，可一键转为专属方案`}</span>{onDuplicateAsDedicated&&<button type="button" className="lh-ghost-btn" disabled={dedicating} onClick={()=>{setDedicating(true);void onDuplicateAsDedicated().finally(()=>setDedicating(false));}}>{dedicating?'正在创建…':'复制为当前目录专属'}</button>}{onCreateDedicatedProfile&&<button type="button" className="lh-ghost-btn" disabled={dedicating} onClick={()=>{setDedicating(true);void onCreateDedicatedProfile().finally(()=>setDedicating(false));}}>新建空白专属方案</button>}</div>}
   {sim&&<div className="lh-sim-strip" role="status">
    <div className="lh-sim-top">
     <strong>试跑 · {sim.rootName||'所选目录'}</strong>
@@ -555,6 +584,15 @@ export function RulesPanel({profileManagerRequest,draftSeed,onDraftSeedHandled,d
    </div>}
   </div>}
   <div className="rules-grid-scroll lh-edge-scroll">
+   {folderUnassigned?<div className="lh-folder-unbound-card">
+    <strong>「{activeFolderName||'此目录'}」尚未绑定规则方案</strong>
+    <p>为避免误改或串台，新添加的目录不会自动套用其他目录的规则。你可以为它建立专属规则，或选择复用现有方案：</p>
+    <div className="lh-folder-unbound-actions">
+     {onCreateDedicatedProfile&&<button type="button" className="primary" disabled={dedicating} onClick={()=>{setDedicating(true);void onCreateDedicatedProfile().finally(()=>setDedicating(false));}}><Plus size={13}/>{dedicating?'正在创建…':`为「${activeFolderName||'此目录'}」新建专属方案`}</button>}
+     <button type="button" className="lh-subtle-btn" onClick={()=>{setManageTab('templates');setManageProfiles(true);}}><Sparkles size={13}/>套用内置场景模板</button>
+     {onReuseProfile&&<button type="button" className="lh-ghost-btn" onClick={()=>onReuseProfile(profileId)}>复用已有方案（{activeProfileObj?.name||'默认方案'}）</button>}
+    </div>
+   </div>:<>
    <div className="rules-grid lh-rule-list" aria-label="规则卡片网格">
     {(()=>{const savedVisible=visibleCards.filter(r=>savedIds.has(r.id));return cards.map(rule=>{const sIdx=savedVisible.findIndex(r=>r.id===rule.id);const warn=warningMap.get(rule.id);return <RuleCard key={rule.id} rule={rule} orderRank={enabledOrderMap.get(rule.id)} warning={warn} hitInfo={simHitMap.get(rule.id)} onFixWarning={warn?()=>void fixWarning(rule,warn):undefined} color={colorMap.get(rule.id)!} visible={isVisible(rule)} saved={savedIds.has(rule.id)} expanded={active&&isVisible(rule)&&openId===rule.id} roots={roots} rootId={simRootId||rootId} profiles={profiles} call={call} onRootsChange={onRootsChange} onDuplicate={onDuplicate} selectionMode={selectionMode} selected={selectionMode&&selectedIds.has(rule.id)} onSelect={()=>setSelectedIds(current=>{const next=new Set(current);next.has(rule.id)?next.delete(rule.id):next.add(rule.id);return next;})} onMovePriority={delta=>void movePriority(rule,delta)} canMoveUp={sIdx>0} canMoveDown={sIdx>=0&&sIdx<savedVisible.length-1} onDragStartCard={()=>setDragId(rule.id)} onDragOverCard={()=>{if(dragId&&dragId!==rule.id)setDragOverId(rule.id);}} onDropCard={()=>{if(dragId)void reorderByDrag(dragId,rule.id);}} onDragEndCard={()=>{setDragId(null);setDragOverId(null);}} isDragTarget={dragOverId===rule.id&&dragId!==rule.id} onOpen={()=>setOpenId(rule.id)} onRestoreOpen={()=>{onProfileChange(rule.profileId||'default');setSearch('');setOpenId(rule.id);}} onClose={()=>setOpenId(current=>current===rule.id?null:current)} onSave={async r=>{await onSave(r);setSim(null);}} onToggle={async(id,en)=>{const u=await onToggle(id,en);setSim(null);return u;}} onDelete={()=>{if(!savedIds.has(rule.id)){setNewRules(current=>current.filter(r=>r.id!==rule.id));setOpenId(null);}else requestDelete([rule]);}}/>;});})()}
     {visibleCards.length===0&&search.trim()&&<div className="lh-empty-rules"><strong>没有匹配「{search.trim()}」的规则</strong><p>可清空搜索词恢复全部规则列表。</p><div className="rules-starter-actions"><button type="button" className="lh-subtle-btn" onClick={()=>setSearch('')}>清空搜索</button></div></div>}
@@ -569,6 +607,7 @@ export function RulesPanel({profileManagerRequest,draftSeed,onDraftSeedHandled,d
     <span>按顺序自上而下首次命中即生效 · 拖拽序号调序</span>
     <button type="button" className="add-rule-tile" aria-label="添加规则卡片" onClick={add}><span><Plus size={13}/></span><b>添加规则</b></button>
    </div>
+   </>}
   </div>
   <Modal description="仅移除规则配置，确认前请核对名称" tone="danger" open={active&&deleting.length>0} title={deleting.length>1?'批量删除规则':'删除规则'} busy={deleteBusy} onClose={()=>{setDeleting([]);setDeleteError('');}} actions={<><button disabled={deleteBusy} onClick={()=>{setDeleting([]);setDeleteError('');}}>取消</button><button className="rule-danger-button" disabled={deleteBusy} onClick={()=>void confirmDelete()}>{deleteBusy?'正在删除…':'确认删除'}</button></>}><p>确定删除以下 <b>{deleting.length}</b> 条规则？</p><ul className="rule-delete-list">{deleting.map(rule=><li key={rule.id}>{rule.name||'未命名规则'}</li>)}</ul><p>仅删除规则配置，不会删除或修改任何文件。删除后无法恢复，请确认所选规则。</p>{deleteError&&<div className="workflow-dialog-error" role="alert">{deleteError}</div>}</Modal>
   <ProfilesManager open={active&&manageProfiles} initialTab={manageTab} onClose={()=>setManageProfiles(false)} profiles={profiles} roots={roots} currentId={profileId} call={call} onRefresh={onRefresh} onSelect={onProfileChange}/>

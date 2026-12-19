@@ -80,9 +80,9 @@ export const tourSteps:TourStep[]=[
   act:'第二幕 · 进阶效率',
   page:'organizer',
   selector:'[data-tour="nav-settings"]',
-  title:'开启桌面「侧边投递书签」',
-  body:'在「桌面与右键入口」开启桌面边缘书签，以后拖文件到屏幕边就能一键整理，还可自由拖到任意屏幕边缘。',
-  tip:'✨ 还支持一键安装 Windows 右键菜单快捷投递',
+  title:'安装 Windows 右键快捷入口',
+  body:'在「系统右键与入口」可一键安装资源管理器右键菜单与「发送到」，选中文件右键即可直接预览整理。',
+  tip:'✨ 也可直接把文件拖进主窗口快速生成整理预览',
   prefer:'right',
  },
  {

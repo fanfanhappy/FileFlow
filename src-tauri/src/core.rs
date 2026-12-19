@@ -3,7 +3,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     time::{Instant, UNIX_EPOCH},
 };
 
@@ -373,9 +373,11 @@ pub fn scan_selected(
         report: &mut report,
         started,
         last_report: started,
-        metadata_ns: 0,
         files: 0,
         bytes: 0,
+        shared_entries: None,
+        shared_files: None,
+        shared_bytes: None,
     };
     for path in selected {
         #[cfg(windows)]
@@ -449,7 +451,7 @@ fn scan_scoped(
     let _root_guard = crate::secure::pin_root(&root)?;
     let mut s = Scan {
         id: uuid::Uuid::new_v4().to_string(),
-        root_id,
+        root_id: root_id.clone(),
         entries: vec![],
         warnings: vec![],
         skipped: 0,
@@ -459,25 +461,294 @@ fn scan_scoped(
         metadata_ms: 0,
         storage_ms: 0,
     };
-    let mut walker = Walker {
-        root: &root,
-        include_special,
-        scope,
-        cancel,
-        scan: &mut s,
-        report: &mut report,
-        started,
-        last_report: started,
-        metadata_ns: 0,
+    let root_meta = fs::symlink_metadata(&root).map_err(|e| e.to_string())?;
+    if special_path(&root, &root_meta) || !root_meta.is_dir() {
+        return Err("目录不可访问或为重解析点".into());
+    }
+    let root_name = root
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let root_parent_name = root
+        .parent()
+        .and_then(|p| p.file_name())
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    s.entries.push(Entry {
+        path: String::new(),
+        parent: String::new(),
+        parent_name: root_parent_name,
+        name: root_name,
+        extension: String::new(),
+        directory: true,
+        size: 0,
+        files: 0,
+        modified: root_meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|t| t.as_secs()),
+        readonly: root_meta.permissions().readonly(),
+        created: root_meta
+            .created()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|t| t.as_secs()),
+        hidden: hidden_attribute(&root, &root_meta),
+        system: system(&root_meta),
+        modified_ns: root_meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|t| t.as_nanos()),
+        category: "其他".into(),
+        categories: BTreeMap::new(),
+        download_url: None,
+        exif_date: None,
+        exif_camera: None,
+        abs_path: None,
+        download_url_unreadable: false,
+        content_matches: BTreeMap::new(),
+    });
+    report(ScanProgress {
+        root_id: s.root_id.clone(),
+        entries: 0,
         files: 0,
         bytes: 0,
-    };
-    walker.publish("scanning");
-    walker.visit(&root, "", 0, None)?;
-    walker.publish("saving");
-    walker.scan.metadata_ms = (walker.metadata_ns / 1_000_000) as u64;
+        elapsed_ms: 0,
+        stage: "scanning",
+    });
+
+    let mut top_dirs: Vec<(PathBuf, fs::Metadata)> = Vec::new();
+    let mut top_files: Vec<(PathBuf, fs::Metadata)> = Vec::new();
+    match fs::read_dir(&root) {
+        Ok(children) => {
+            for child in children {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                match child {
+                    Ok(c) => {
+                        let child_path = c.path();
+                        match c.metadata() {
+                            Ok(meta) => {
+                                if meta.is_dir() {
+                                    top_dirs.push((child_path, meta));
+                                } else {
+                                    top_files.push((child_path, meta));
+                                }
+                            }
+                            Err(e) => {
+                                if s.warnings.len() < 500 {
+                                    s.warnings.push(format!("{}: {e}", child_path.display()));
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        if s.warnings.len() < 500 {
+                            s.warnings.push(e.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        Err(e) => {
+            if s.warnings.len() < 500 {
+                s.warnings.push(format!("{}: {e}", root.display()));
+            }
+        }
+    }
+
+    // Visit top-level files directly on the main thread.
+    if !top_files.is_empty() {
+        let mut walker = Walker {
+            root: &root,
+            include_special,
+            scope: scope.clone(),
+            cancel,
+            scan: &mut s,
+            report: &mut report,
+            started,
+            last_report: started,
+            files: 0,
+            bytes: 0,
+            shared_entries: None,
+            shared_files: None,
+            shared_bytes: None,
+        };
+        for (child_path, meta) in top_files {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let before = walker.scan.entries.len();
+            walker.visit(&child_path, "", 1, Some(meta))?;
+            if walker.scan.entries.len() > before {
+                let (parents, children) = walker.scan.entries.split_at_mut(before);
+                let child = &children[0];
+                parents[0].size += child.size;
+                parents[0].files += child.files;
+                for (k, v) in &child.categories {
+                    *parents[0].categories.entry(k.clone()).or_default() += v;
+                }
+            }
+        }
+    }
+
+    let allow_parallel = top_dirs.len() >= 2 && !scope.as_ref().is_some_and(|(rec, _)| !*rec);
+    if !allow_parallel {
+        let mut walker = Walker {
+            root: &root,
+            include_special,
+            scope,
+            cancel,
+            scan: &mut s,
+            report: &mut report,
+            started,
+            last_report: started,
+            files: 0,
+            bytes: 0,
+            shared_entries: None,
+            shared_files: None,
+            shared_bytes: None,
+        };
+        walker.files = walker.scan.entries[0].files;
+        walker.bytes = walker.scan.entries[0].size;
+        for (child_path, meta) in top_dirs {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let before = walker.scan.entries.len();
+            walker.visit(&child_path, "", 1, Some(meta))?;
+            if walker.scan.entries.len() > before {
+                let (parents, children) = walker.scan.entries.split_at_mut(before);
+                let child = &children[0];
+                parents[0].size += child.size;
+                parents[0].files += child.files;
+                for (k, v) in &child.categories {
+                    *parents[0].categories.entry(k.clone()).or_default() += v;
+                }
+            }
+        }
+    } else {
+        // Bounded parallel scan across top-level subdirectories (max 4 workers).
+        // Progress callbacks stay on the caller thread to avoid requiring `Send` on `report`.
+        let workers = top_dirs.len().min(4);
+        let cursor = AtomicUsize::new(0);
+        let shared_entries = AtomicUsize::new(s.entries.len());
+        let shared_files = AtomicU64::new(s.entries[0].files);
+        let shared_bytes = AtomicU64::new(s.entries[0].size);
+        let active_workers = AtomicUsize::new(workers);
+        let chunks: std::sync::Mutex<Vec<(usize, Scan)>> = std::sync::Mutex::new(Vec::new());
+        let first_err: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        let root_ref = &root;
+        let scope_ref = &scope;
+        let root_id_ref = &root_id;
+        std::thread::scope(|th| {
+            for _ in 0..workers {
+                th.spawn(|| {
+                    loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        if first_err.lock().is_ok_and(|g| g.is_some()) {
+                            break;
+                        }
+                        let idx = cursor.fetch_add(1, Ordering::Relaxed);
+                        let Some((child_path, meta)) = top_dirs.get(idx) else {
+                            break;
+                        };
+                        let mut local = Scan {
+                            id: String::new(),
+                            root_id: root_id_ref.clone(),
+                            entries: Vec::new(),
+                            warnings: Vec::new(),
+                            skipped: 0,
+                            cancelled: false,
+                            timestamp: 0,
+                            duration_ms: 0,
+                            metadata_ms: 0,
+                            storage_ms: 0,
+                        };
+                        let mut noop_report = |_: ScanProgress| {};
+                        let mut walker = Walker {
+                            root: root_ref,
+                            include_special,
+                            scope: scope_ref.clone(),
+                            cancel,
+                            scan: &mut local,
+                            report: &mut noop_report,
+                            started,
+                            last_report: started,
+                            files: 0,
+                            bytes: 0,
+                            shared_entries: Some(&shared_entries),
+                            shared_files: Some(&shared_files),
+                            shared_bytes: Some(&shared_bytes),
+                        };
+                        if let Err(err) = walker.visit(child_path, "", 1, Some(meta.clone())) {
+                            if let Ok(mut g) = first_err.lock() {
+                                if g.is_none() {
+                                    *g = Some(err);
+                                }
+                            }
+                            break;
+                        }
+                        if let Ok(mut out) = chunks.lock() {
+                            out.push((idx, local));
+                        }
+                    }
+                    active_workers.fetch_sub(1, Ordering::Release);
+                });
+            }
+            while active_workers.load(Ordering::Acquire) > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                report(ScanProgress {
+                    root_id: root_id_ref.clone(),
+                    entries: shared_entries.load(Ordering::Relaxed),
+                    files: shared_files.load(Ordering::Relaxed),
+                    bytes: shared_bytes.load(Ordering::Relaxed),
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                    stage: "scanning",
+                });
+            }
+        });
+        if let Some(err) = first_err.into_inner().ok().flatten() {
+            return Err(err);
+        }
+        let mut merged = chunks.into_inner().unwrap_or_default();
+        merged.sort_by_key(|(idx, _)| *idx);
+        for (_, chunk) in merged {
+            s.skipped += chunk.skipped;
+            for w in chunk.warnings {
+                if s.warnings.len() < 500 {
+                    s.warnings.push(w);
+                }
+            }
+            if let Some(first) = chunk.entries.first() {
+                s.entries[0].size += first.size;
+                s.entries[0].files += first.files;
+                for (k, v) in &first.categories {
+                    *s.entries[0].categories.entry(k.clone()).or_default() += v;
+                }
+            }
+            s.entries.extend(chunk.entries);
+        }
+    }
+
+    report(ScanProgress {
+        root_id: s.root_id.clone(),
+        entries: s.entries.len(),
+        files: s.entries[0].files,
+        bytes: s.entries[0].size,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        stage: "saving",
+    });
     s.cancelled = cancel.load(Ordering::Relaxed);
     s.duration_ms = started.elapsed().as_millis() as u64;
+    s.metadata_ms = s.duration_ms;
     Ok(s)
 }
 struct Walker<'a, F> {
@@ -489,9 +760,11 @@ struct Walker<'a, F> {
     report: &'a mut F,
     started: Instant,
     last_report: Instant,
-    metadata_ns: u128,
     files: u64,
     bytes: u64,
+    shared_entries: Option<&'a AtomicUsize>,
+    shared_files: Option<&'a AtomicU64>,
+    shared_bytes: Option<&'a AtomicU64>,
 }
 impl<F: FnMut(ScanProgress)> Walker<'_, F> {
     fn publish(&mut self, stage: &'static str) {
@@ -521,7 +794,14 @@ impl<F: FnMut(ScanProgress)> Walker<'_, F> {
         }
         let root = self.root;
         let s = &mut self.scan;
-        if depth > 128 || s.entries.len() >= 100_000 {
+        if depth > 128 {
+            return Err("超过扫描安全上限（100,000 项 / 128 层），请选择更小目录".into());
+        }
+        let total_count = match self.shared_entries {
+            Some(counter) => counter.load(Ordering::Relaxed),
+            None => s.entries.len(),
+        };
+        if total_count >= 100_000 {
             return Err("超过扫描安全上限（100,000 项 / 128 层），请选择更小目录".into());
         }
         // DirEntry::metadata never follows symlinks and is already cached on Windows.
@@ -581,6 +861,21 @@ impl<F: FnMut(ScanProgress)> Walker<'_, F> {
             return Ok(());
         }
         if m.is_dir() {
+            #[cfg(windows)]
+            let canonical = match _directory_guard
+                .as_ref()
+                .ok_or_else(|| "目录句柄缺失".to_string())
+                .and_then(crate::secure::final_path)
+            {
+                Ok(p) => p,
+                Err(e) => {
+                    if s.warnings.len() < 500 {
+                        s.warnings.push(format!("{}: {e}", path.display()));
+                    }
+                    return Ok(());
+                }
+            };
+            #[cfg(not(windows))]
             let canonical = match fs::canonicalize(path) {
                 Ok(p) => p,
                 Err(e) => {
@@ -615,6 +910,17 @@ impl<F: FnMut(ScanProgress)> Walker<'_, F> {
             cats.insert(cat.clone(), m.len());
             self.files += 1;
             self.bytes += m.len();
+            if let Some(c) = self.shared_files {
+                c.fetch_add(1, Ordering::Relaxed);
+            }
+            if let Some(c) = self.shared_bytes {
+                c.fetch_add(m.len(), Ordering::Relaxed);
+            }
+        }
+        if let Some(c) = self.shared_entries {
+            if c.fetch_add(1, Ordering::Relaxed) >= 100_000 {
+                return Err("超过扫描安全上限（100,000 项 / 128 层），请选择更小目录".into());
+            }
         }
         let idx = s.entries.len();
         s.entries.push(Entry {
@@ -672,10 +978,7 @@ impl<F: FnMut(ScanProgress)> Walker<'_, F> {
                         match child {
                             Ok(c) => {
                                 let child_path = c.path();
-                                let metadata_started = Instant::now();
-                                let metadata_result = c.metadata();
-                                self.metadata_ns += metadata_started.elapsed().as_nanos();
-                                let metadata = match metadata_result {
+                                let metadata = match c.metadata() {
                                     Ok(m) => m,
                                     Err(e) => {
                                         if self.scan.warnings.len() < 500 {

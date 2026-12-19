@@ -133,6 +133,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
        </div>
        <div className="monitor-row-controls">
         <StatusBadge status={effectiveStatus}/>
+        {m.state==='running'&&<button type="button" disabled={busy} title={m.automatic?'立即运行一轮自动整理':'立即检查目录并生成待确认预览'} onClick={()=>void action(()=>call('folder_monitor_run_now',{id:m.id}))}><RefreshCw size={12}/>{m.automatic?'立即运行':'立即检查'}</button>}
         <button className={`monitor-toggle${m.state==='running'?' is-running':' is-paused'}`} disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:m.state==='running'?'paused':'running'}))}>{m.state==='running'?<Pause size={13}/>:<Play size={13}/>}{m.state==='running'?'暂停此目录':'恢复此目录'}</button>
         <button disabled={busy} onClick={()=>edit(m)}><Settings2 size={13}/>设置</button>
         <details className="monitor-card-more"><summary aria-label="更多操作" title="更多操作"><MoreHorizontal size={15}/></summary><div className="monitor-card-more-menu">{m.state==='running'&&<button disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');void action(()=>call('folder_monitor_run_now',{id:m.id}));}}><RefreshCw size={12}/>{m.automatic?'立即运行自动整理':'立即检查并生成预览'}</button>}{m.state!=='stopped'&&<button disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:'stopped'}))}><Square size={12}/>停止监控（保留配置）</button>}<button className="monitor-remove" disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setRemoving(m);}}><Trash2 size={13}/>移除</button></div></details>
@@ -141,7 +142,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
       <button className="monitor-card-open" aria-label={`查看${root?.name||'此目录'}的运行记录`} onClick={openRecords}>
        <span className="monitor-meta-scheme" title={profile?.name}>{profile?.name||'方案已删除'}</span>
        <span className="monitor-meta-dot" aria-hidden="true">·</span>
-       <span className={`monitor-meta-mode${m.automatic?' is-auto':''}`}>{m.automatic?'自动整理':'仅预览'}</span>
+       <span className={`monitor-meta-mode${m.automatic?' is-auto':''}`}>{m.automatic?'自动整理':'仅预览（进待处理队列）'}</span>
        <span className="monitor-meta-divider" aria-hidden="true"/>
        <span className={`monitor-activity-dot tone-${eventTone}`} aria-hidden="true"/>
        <span className="monitor-activity-time" title={checkAt?`最近检查 ${runTime(checkAt)}`:undefined}>{eventTimeText}</span>
@@ -181,9 +182,9 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
  <Modal open={active&&!!draft} title="设置文件夹监控" layout="workspace" className="monitor-settings-dialog" busy={busy} onClose={()=>draftGuard.request(()=>setDraft(null))} actions={<><button disabled={busy} onClick={()=>draftGuard.request(()=>setDraft(null))}>取消</button><button className="primary" disabled={busy||!draft?.rootId||!draft?.profileId||(draft?.automatic&&(!confirmed||selectedRoot?.access!=='readWrite'))} onClick={()=>void save()}>{draft?.automatic?'确认授权并保存':'保存监控'}</button></>}>
  {draft&&<>
   <section className="dialog-section"><h3><span>01</span>监控范围</h3><div className="monitor-form-grid">
-   <label>监控目录<Select value={draft.rootId} disabled={busy} onChange={e=>{setDraft({...draft,rootId:e.target.value});setConfirmed(false);}}>{roots.map(r=><option key={r.id} value={r.id}>{displayPath(r.path)}</option>)}</Select></label>
+   <label>监控目录<Select value={draft.rootId} disabled={busy} onChange={e=>{setDraft({...draft,rootId:e.target.value});setConfirmed(false);}}>{(()=>{const counts=new Map<string,number>();for(const item of roots){const base=item.name||displayPath(item.path).split(/[\\/]/).filter(Boolean).pop()||displayPath(item.path);counts.set(base,(counts.get(base)||0)+1);}return roots.map(r=>{const clean=displayPath(r.path);const parts=clean.split(/[\\/]/).filter(Boolean);const base=r.name||parts[parts.length-1]||clean;const parent=parts.length>1?parts[parts.length-2]:'';const label=(counts.get(base)||0)>1&&parent?`${base} · ${parent}`:base;return <option key={r.id} value={r.id}>{label}{r.access!=='readWrite'?'（只读）':''}</option>;});})()}</Select></label>
    <label>绑定方案<Select value={draft.profileId} disabled={busy} onChange={e=>{setDraft({...draft,profileId:e.target.value});setConfirmed(false);}}>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}{p.enabled===false?'（已停用）':''}</option>)}</Select></label>
-  </div></section>
+  </div>{selectedRoot&&<div className="monitor-selected-path" title={displayPath(selectedRoot.path)}><span>{displayPath(selectedRoot.path)}</span><em>{selectedRoot.access==='readWrite'?'读写':'只读'}</em></div>}</section>
   <section className="dialog-section"><h3><span>02</span>扫描与稳定性</h3><div className="monitor-form-grid">
    <label>定期扫描间隔（秒）<input type="number" min="5" max="86400" value={draft.intervalSeconds} onChange={e=>{setDraft({...draft,intervalSeconds:Number(e.target.value)});setConfirmed(false);}}/></label>
    <label>文件稳定时间（秒）<input type="number" min="5" max="86400" value={draft.stableSeconds} onChange={e=>{setDraft({...draft,stableSeconds:Number(e.target.value)});setConfirmed(false);}}/></label>

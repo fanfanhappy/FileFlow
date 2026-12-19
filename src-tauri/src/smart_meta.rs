@@ -714,19 +714,35 @@ fn is_hidden_or_protected_dir(name: &str, meta: &fs::Metadata) -> bool {
 fn collect_empty_recursive(
     dir: &Path,
     rel: &str,
+    depth: usize,
+    cancel: &std::sync::atomic::AtomicBool,
     out: &mut Vec<EmptyFolderItem>,
 ) -> Result<(bool, bool), String> {
+    use std::sync::atomic::Ordering;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("已取消空目录检测".into());
+    }
+    if depth > 128 {
+        return Ok((false, false));
+    }
     let mut is_empty_tree = true;
     let mut has_any_child = false;
-    let entries = fs::read_dir(dir).map_err(|e| format!("读取目录失败 {}：{e}", dir.display()))?;
+    let Ok(entries) = fs::read_dir(dir) else {
+        // Never treat an unreadable directory as empty.
+        return Ok((false, true));
+    };
     for child in entries {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消空目录检测".into());
+        }
         has_any_child = true;
         let Ok(child) = child else {
             is_empty_tree = false;
             continue;
         };
-        let child_path = child.path();
-        let Ok(meta) = fs::symlink_metadata(&child_path) else {
+        // DirEntry::metadata never follows symlinks on Windows and reuses FindNextFileW data
+        // without opening a separate kernel handle for every file.
+        let Ok(meta) = child.metadata() else {
             is_empty_tree = false;
             continue;
         };
@@ -734,13 +750,25 @@ fn collect_empty_recursive(
             is_empty_tree = false;
             continue;
         }
+        if !meta.is_dir() {
+            is_empty_tree = false;
+            continue;
+        }
         let name = child.file_name().to_string_lossy().into_owned();
-        if meta.is_dir() {
-            if is_hidden_or_protected_dir(&name, &meta) {
-                is_empty_tree = false;
-                continue;
-            }
-            // Pin each subdirectory handle across recursion and capture its exact OS identity.
+        if is_hidden_or_protected_dir(&name, &meta) {
+            is_empty_tree = false;
+            continue;
+        }
+        let child_path = child.path();
+        let child_rel = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
+        let (child_empty, child_direct_empty) =
+            collect_empty_recursive(&child_path, &child_rel, depth + 1, cancel, out)?;
+        if child_empty {
+            // Only open a pinned directory handle & capture OS fingerprint for actual empty candidates.
             let Ok((_dir_guard, dir_meta, fp)) = open_safe_directory(&child_path) else {
                 is_empty_tree = false;
                 continue;
@@ -749,22 +777,11 @@ fn collect_empty_recursive(
                 is_empty_tree = false;
                 continue;
             }
-            let child_rel = if rel.is_empty() {
-                name
-            } else {
-                format!("{rel}/{name}")
-            };
-            let (child_empty, child_direct_empty) =
-                collect_empty_recursive(&child_path, &child_rel, out)?;
-            if child_empty {
-                out.push(EmptyFolderItem {
-                    path: child_rel,
-                    direct_empty: child_direct_empty,
-                    fingerprint: fp,
-                });
-            } else {
-                is_empty_tree = false;
-            }
+            out.push(EmptyFolderItem {
+                path: child_rel,
+                direct_empty: child_direct_empty,
+                fingerprint: fp,
+            });
         } else {
             is_empty_tree = false;
         }
@@ -775,9 +792,121 @@ fn collect_empty_recursive(
 /// Scans an authorized root for empty subdirectories (including nested empty trees),
 /// returning relative paths ordered deepest-first so safe removal works bottom-up.
 pub fn scan_empty_folders(root_path: &Path) -> Result<Vec<EmptyFolderItem>, String> {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    scan_empty_folders_cancellable(root_path, &cancel)
+}
+
+/// Cancellable, top-level parallel empty folder scan with identical security guarantees.
+pub fn scan_empty_folders_cancellable(
+    root_path: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<EmptyFolderItem>, String> {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    };
     let guard = secure::pin_root(root_path)?;
+    let entries = fs::read_dir(&guard.path)
+        .map_err(|e| format!("读取目录失败 {}：{e}", guard.path.display()))?;
+    let mut top_dirs = Vec::new();
+    for child in entries {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消空目录检测".into());
+        }
+        let Ok(child) = child else {
+            continue;
+        };
+        let Ok(meta) = child.metadata() else {
+            continue;
+        };
+        if core::special(&meta) || !meta.is_dir() {
+            continue;
+        }
+        let name = child.file_name().to_string_lossy().into_owned();
+        if is_hidden_or_protected_dir(&name, &meta) {
+            continue;
+        }
+        top_dirs.push((child.path(), name));
+    }
+
     let mut out = Vec::new();
-    let _ = collect_empty_recursive(&guard.path, "", &mut out)?;
+    if top_dirs.len() <= 1 {
+        for (child_path, name) in top_dirs {
+            let (child_empty, child_direct_empty) =
+                collect_empty_recursive(&child_path, &name, 1, cancel, &mut out)?;
+            if child_empty {
+                if let Ok((_dir_guard, dir_meta, fp)) = open_safe_directory(&child_path) {
+                    if !is_hidden_or_protected_dir(&name, &dir_meta) {
+                        out.push(EmptyFolderItem {
+                            path: name,
+                            direct_empty: child_direct_empty,
+                            fingerprint: fp,
+                        });
+                    }
+                }
+            }
+        }
+    } else {
+        let workers = top_dirs.len().min(4);
+        let cursor = AtomicUsize::new(0);
+        let collected: Mutex<Vec<EmptyFolderItem>> = Mutex::new(Vec::new());
+        let first_err: Mutex<Option<String>> = Mutex::new(None);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            if let Ok(mut e) = first_err.lock() {
+                                if e.is_none() {
+                                    *e = Some("已取消空目录检测".into());
+                                }
+                            }
+                            break;
+                        }
+                        let idx = cursor.fetch_add(1, Ordering::Relaxed);
+                        let Some((child_path, name)) = top_dirs.get(idx) else {
+                            break;
+                        };
+                        match collect_empty_recursive(child_path, name, 1, cancel, &mut local) {
+                            Ok((true, direct_empty)) => {
+                                if let Ok((_dir_guard, dir_meta, fp)) =
+                                    open_safe_directory(child_path)
+                                {
+                                    if !is_hidden_or_protected_dir(name, &dir_meta) {
+                                        local.push(EmptyFolderItem {
+                                            path: name.clone(),
+                                            direct_empty,
+                                            fingerprint: fp,
+                                        });
+                                    }
+                                }
+                            }
+                            Ok((false, _)) => {}
+                            Err(err) => {
+                                if let Ok(mut e) = first_err.lock() {
+                                    if e.is_none() {
+                                        *e = Some(err);
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    if !local.is_empty() {
+                        if let Ok(mut all) = collected.lock() {
+                            all.extend(local);
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(err) = first_err.into_inner().ok().flatten() {
+            return Err(err);
+        }
+        out = collected.into_inner().unwrap_or_default();
+    }
+
     // Already post-order (deepest first); sort ties deterministically by depth desc then path asc.
     out.sort_by(|a, b| {
         b.path

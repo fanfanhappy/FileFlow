@@ -151,6 +151,32 @@ pub(crate) fn open_directory(path: &Path) -> Result<File, String> {
     }
     Ok(file)
 }
+#[cfg(windows)]
+pub(crate) fn final_path(file: &File) -> Result<PathBuf, String> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFinalPathNameByHandleW, FILE_NAME_NORMALIZED,
+    };
+    let mut buf = vec![0u16; 512];
+    loop {
+        let len = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                FILE_NAME_NORMALIZED,
+            )
+        };
+        if len == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let len = len as usize;
+        if len < buf.len() {
+            return Ok(PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])));
+        }
+        buf.resize(len + 1, 0);
+    }
+}
 #[cfg(not(windows))]
 pub(crate) fn open_directory(_path: &Path) -> Result<File, String> {
     Err("此版本的文件执行仅支持 Windows".into())

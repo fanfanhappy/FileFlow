@@ -178,8 +178,8 @@ test('dark mode has ZERO white leaks across every workspace, all 5 settings tabs
  await expect(page.locator('.auth-root-title-row strong').first()).toHaveText('D:\\');
  await collectWhiteLeaks(page,'Settings: 目录与权限',allLeaks);
 
- await page.getByRole('button',{name:'设置分组：桌面与右键入口',exact:true}).click();
- await collectWhiteLeaks(page,'Settings: 桌面与右键入口',allLeaks);
+ await page.getByRole('button',{name:'设置分组：系统右键与入口',exact:true}).click();
+ await collectWhiteLeaks(page,'Settings: 系统右键与入口',allLeaks);
 
  await page.getByRole('button',{name:'设置分组：备份与数据空间',exact:true}).click();
  await collectWhiteLeaks(page,'Settings: 备份与数据空间',allLeaks);

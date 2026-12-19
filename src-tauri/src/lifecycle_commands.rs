@@ -36,10 +36,48 @@ pub fn pending_summary(app: tauri::AppHandle) -> Result<serde_json::Value, Strin
     let (ready,expired):(u64,u64)=c.query_row("SELECT COALESCE(SUM(CASE WHEN json_valid(payload) AND COALESCE(json_extract(payload,'$.expiresAt'),0)>=?1 THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN json_valid(payload) AND COALESCE(json_extract(payload,'$.expiresAt'),0)>=?1 THEN 0 ELSE 1 END),0) FROM batches WHERE status='preview'",[core::now()],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|e|e.to_string())?;
     Ok(serde_json::json!({"discovered":discovered,"ready":ready,"expired":expired}))
 }
+fn disk_footprint(app: &tauri::AppHandle) -> (u64, u64, u64) {
+    let Ok(dir) = super::data_directory(app) else {
+        return (0, 0, 0);
+    };
+    let wal = ["fileflow.db-wal", "fileflow.db-shm"]
+        .iter()
+        .filter_map(|name| std::fs::metadata(dir.join(name)).ok().map(|m| m.len()))
+        .sum();
+    let mut backup_bytes = 0u64;
+    let mut backup_count = 0u64;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("fileflow-before-v") && name.ends_with(".db") {
+                if let Ok(meta) = entry.metadata() {
+                    if meta.is_file() {
+                        backup_bytes += meta.len();
+                        backup_count += 1;
+                    }
+                }
+            }
+        }
+    }
+    (wal, backup_bytes, backup_count)
+}
+fn attach_footprint(app: &tauri::AppHandle, inv: &mut r::Inventory) {
+    let (wal, backup_bytes, backup_count) = disk_footprint(app);
+    inv.wal_bytes = wal;
+    inv.migration_backup_bytes = backup_bytes;
+    inv.migration_backup_count = backup_count;
+    let total_disk = inv.database_bytes + wal + backup_bytes;
+    if total_disk > inv.policy.warning_mb * 1024 * 1024 {
+        inv.warning = true;
+    }
+}
 #[tauri::command]
 pub async fn retention_inventory(app: tauri::AppHandle) -> Result<r::Inventory, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        r::inventory(&commands::open_db(&app)?, core::now())
+        let mut inv = r::inventory(&commands::open_db(&app)?, core::now())?;
+        attach_footprint(&app, &mut inv);
+        Ok(inv)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -48,7 +86,9 @@ pub async fn retention_inventory(app: tauri::AppHandle) -> Result<r::Inventory, 
 pub async fn retention_prepare(app: tauri::AppHandle) -> Result<Preview, String> {
     let a = app.clone();
     let inventory = tauri::async_runtime::spawn_blocking(move || {
-        r::inventory(&commands::open_db(&a)?, core::now())
+        let mut inv = r::inventory(&commands::open_db(&a)?, core::now())?;
+        attach_footprint(&a, &mut inv);
+        Ok::<_, String>(inv)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -107,15 +147,9 @@ pub async fn retention_execute(
                 .ok_or("清理确认已过期，请重新预览")?;
             (p.rows.clone(), p.policy.clone())
         };
-        let result = r::execute(
-            &mut commands::open_db(&app)?,
-            &ticket,
-            &rows,
-            &policy,
-            true,
-            false,
-            core::now(),
-        )?;
+        let mut conn = commands::open_db(&app)?;
+        let result = r::execute(&mut conn, &ticket, &rows, &policy, true, false, core::now())?;
+        let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         if let Ok(mut plans) = state.plans.lock() {
             plans.remove(&ticket);
         }
@@ -171,7 +205,8 @@ pub async fn maintenance_compact(confirmed: bool, app: tauri::AppHandle) -> Resu
             return Err("当前有任务进行中，暂不能收缩数据库".into());
         }
         let _guard = BusyGuard(&s.busy);
-        let c = s.db.lock().map_err(|e| e.to_string())?;
+        let mut c = s.db.lock().map_err(|e| e.to_string())?;
+        let _ = r::shrink_legacy_payloads(&mut c);
         let (busy, _log, _remaining): (i64, i64, i64) = c
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -182,10 +217,47 @@ pub async fn maintenance_compact(confirmed: bool, app: tauri::AppHandle) -> Resu
         }
         c.execute_batch("VACUUM;PRAGMA optimize;")
             .map_err(|e| format!("数据库未能完成收缩，请检查磁盘余量并稍后重试：{e}"))?;
+        // In WAL mode, VACUUM writes all rebuilt pages into the WAL file; truncate it immediately.
+        let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         Ok(())
     })
     .await
     .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub fn maintenance_clean_backups(
+    confirmed: bool,
+    app: tauri::AppHandle,
+) -> Result<serde_json::Value, String> {
+    if !confirmed {
+        return Err("请确认清理历史版本升级前遗留的数据库备份".into());
+    }
+    let s = app.state::<State>();
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("当前有任务进行中，请稍后重试".into());
+    }
+    let _guard = BusyGuard(&s.busy);
+    let dir = super::data_directory(&app)?;
+    let mut deleted = 0u64;
+    let mut freed_bytes = 0u64;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("fileflow-before-v") && name.ends_with(".db") {
+                if let Ok(meta) = entry.metadata() {
+                    if meta.is_file() {
+                        let len = meta.len();
+                        if std::fs::remove_file(entry.path()).is_ok() {
+                            deleted += 1;
+                            freed_bytes += len;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(serde_json::json!({ "deleted": deleted, "freedBytes": freed_bytes }))
 }
 pub fn start(app: &tauri::AppHandle) {
     app.manage(Maintenance::default());

@@ -178,3 +178,167 @@ pub fn start(
         rows,
     })
 }
+
+pub fn sample_files(c: &Connection, root_id: &str, limit: usize) -> Result<Vec<String>, String> {
+    let cap = limit.clamp(1, 60);
+    let roots = organizer::roots(c)?;
+    let root = roots
+        .iter()
+        .find(|r| r.id == root_id)
+        .ok_or("目录未授权或已撤销授权")?;
+    let latest_payload: Option<String> = c
+        .query_row(
+            "SELECT payload FROM scans WHERE root_id=?1 ORDER BY timestamp DESC,rowid DESC LIMIT 1",
+            [root_id],
+            |r| r.get(0),
+        )
+        .ok();
+    if let Some(payload) = latest_payload {
+        if let Ok(scan) = crate::compact_json::decode::<core::Scan>(&payload) {
+            let mut files: Vec<String> = scan
+                .entries
+                .into_iter()
+                .filter(|e| !e.directory && !e.path.is_empty())
+                .take(cap)
+                .map(|e| e.path)
+                .collect();
+            if !files.is_empty() {
+                files.sort();
+                return Ok(files);
+            }
+        }
+    }
+    let guard = secure::pin_root(Path::new(&root.path))?;
+    let mut out = Vec::new();
+    let entries = std::fs::read_dir(&guard.path).map_err(|e| e.to_string())?;
+    for item in entries.flatten() {
+        let Ok(meta) = std::fs::symlink_metadata(item.path()) else {
+            continue;
+        };
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            let attrs = meta.file_attributes();
+            if (attrs & 0x400) != 0 || core::is_unhydrated_cloud_placeholder(attrs) {
+                continue;
+            }
+        }
+        let name = item.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name.starts_with("~$") {
+            continue;
+        }
+        out.push(name);
+        if out.len() >= cap {
+            break;
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+pub fn inspect_sample(
+    c: &Connection,
+    root_id: &str,
+    relative_path: &str,
+    rule: &core::Rule,
+) -> Result<advanced::Explanation, String> {
+    core::validate_condition(&rule.condition, 0)?;
+    let norm = relative_path.trim().replace('\\', "/");
+    if norm.is_empty()
+        || norm.starts_with('/')
+        || norm
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.contains(':'))
+    {
+        return Err("样本路径无效".into());
+    }
+    let roots = organizer::roots(c)?;
+    let root = roots
+        .iter()
+        .find(|r| r.id == root_id)
+        .ok_or("目录未授权或已撤销授权")?;
+    let guard = secure::pin_root(Path::new(&root.path))?;
+    let mut full = guard.path.clone();
+    for seg in norm.split('/') {
+        full.push(seg);
+    }
+    let cancel = AtomicBool::new(false);
+    let mut scan = core::scan_selected(&guard.path, root_id.into(), &[full], &cancel)?;
+    let Some(mut entry) = scan.entries.drain(..).find(|e| !e.directory) else {
+        return Err("所选样本文件不存在、已移除或属于跳过项".into());
+    };
+    let mut effective_rule = rule.clone();
+    effective_rule.enabled = true;
+    crate::smart_meta::enrich_entries_for_rules(
+        &guard.path,
+        std::slice::from_mut(&mut entry),
+        std::slice::from_ref(&effective_rule),
+    );
+    Ok(advanced::explain(&effective_rule.condition, &entry))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::organizer;
+
+    #[test]
+    fn sample_files_and_live_inspect_report_nested_outcomes_and_hints() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("合同_2026.pdf"), b"pdf-bytes").unwrap();
+        std::fs::write(dir.path().join("photo.jpg"), b"jpg-bytes").unwrap();
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT,payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
+        organizer::init(&c).unwrap();
+        let root_path = core::authorized(dir.path()).unwrap();
+        c.execute(
+            "INSERT INTO roots VALUES('r1',?1,'测试')",
+            [root_path.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+
+        let samples = sample_files(&c, "r1", 10).unwrap();
+        assert_eq!(samples.len(), 2);
+
+        let rule: core::Rule = serde_json::from_value(serde_json::json!({
+            "id": "rule1",
+            "name": "嵌套测试",
+            "enabled": true,
+            "priority": 100,
+            "condition": {
+                "type": "all",
+                "conditions": [
+                    { "type": "extension", "value": "pdf" },
+                    { "type": "any", "conditions": [
+                        { "type": "nameContains", "value": "发票" },
+                        { "type": "nameContains", "value": "合同" }
+                    ]}
+                ]
+            },
+            "targetFolder": "财务",
+            "renameTemplate": "{stem}.{ext}"
+        }))
+        .unwrap();
+
+        let hit = inspect_sample(&c, "r1", "合同_2026.pdf", &rule).unwrap();
+        assert!(hit.matched);
+        assert_eq!(hit.outcome, "matched");
+        assert_eq!(hit.children.len(), 2);
+        assert_eq!(hit.children[0].outcome, "matched");
+        assert_eq!(hit.children[0].hint, ".pdf");
+        assert_eq!(hit.children[1].outcome, "matched");
+        assert_eq!(hit.children[1].children[0].outcome, "unmatched");
+        assert_eq!(hit.children[1].children[1].outcome, "matched");
+
+        let miss = inspect_sample(&c, "r1", "photo.jpg", &rule).unwrap();
+        assert!(!miss.matched);
+        assert_eq!(miss.outcome, "unmatched");
+        assert_eq!(miss.children[0].hint, ".jpg");
+
+        // Reject path traversal
+        assert!(inspect_sample(&c, "r1", "../outside.pdf", &rule).is_err());
+    }
+}

@@ -230,10 +230,12 @@ pub fn prepare(
         }
         scans.push(scan);
     }
-    scans
-        .iter()
-        .map(|scan| organizer::create_preview(c, scan, &id))
-        .collect()
+    let mut pages = Vec::with_capacity(scans.len());
+    for scan in &scans {
+        crate::freshness::store(c, scan, false)?;
+        pages.push(organizer::create_preview(c, scan, &id)?);
+    }
+    Ok(pages)
 }
 #[cfg(test)]
 mod tests {
@@ -314,6 +316,15 @@ mod tests {
         assert_eq!(pages[0].rows[0].source, "选中.pdf");
         assert_eq!(organizer::roots(&c).unwrap()[0].access, "readOnly");
         assert!(!dir.path().join("归档").exists());
+        // Granting write access and rebuilding an external preview must succeed using stored snapshot.
+        let root_id = pages[0].batch.root_id.clone();
+        organizer::set_access(&c, &root_id, "readWrite", true).unwrap();
+        let rebuilt =
+            organizer::rebuild_preview(&mut c, &pages[0].batch.id, Some(&pages[0].batch.token))
+                .unwrap();
+        assert_eq!(rebuilt.rows.len(), 1);
+        assert_eq!(rebuilt.rows[0].state, "ready");
+        assert_eq!(rebuilt.rows[0].source, "选中.pdf");
         let overlapping = prepare(
             &mut c,
             &[dir.path().to_path_buf(), dir.path().join("选中.pdf")],

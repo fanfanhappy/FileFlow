@@ -175,25 +175,12 @@ pub fn desktop_status(app: tauri::AppHandle) -> Result<Status, String> {
 }
 
 #[tauri::command]
-pub async fn desktop_action(
-    action: String,
-    window: tauri::WebviewWindow,
-    app: tauri::AppHandle,
-) -> Result<(), String> {
-    if super::dropzone::is_bookmark(window.label())
-        && !matches!(action.as_str(), "show" | "bookmarks")
-    {
-        return Err("请在主窗口或托盘管理后台监控".into());
-    }
+pub async fn desktop_action(action: String, app: tauri::AppHandle) -> Result<(), String> {
     action_internal(action, app).await
 }
 async fn action_internal(action: String, app: tauri::AppHandle) -> Result<(), String> {
     match action.as_str() {
         "show" => show(&app),
-        "bookmarks" => {
-            show(&app);
-            let _ = app.emit("fileflow:bookmark-settings", ());
-        }
         "exit" => request(&app, true),
         "pause" | "resume" => {
             tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
@@ -264,6 +251,9 @@ pub fn desktop_close(exit: bool, confirmed: bool, app: tauri::AppHandle) -> Resu
                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
             {
+                if let Ok(c) = state.db.lock() {
+                    let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+                }
                 app.exit(0);
                 break;
             }
@@ -297,11 +287,7 @@ pub fn start(app: &tauri::AppHandle) {
         let summary = MenuItem::with_id(app, "summary", "正在读取监控状态…", false, None::<&str>)?;
         let toggle = MenuItem::with_id(app, "toggle", "暂停全部监控", true, None::<&str>)?;
         let exit = MenuItem::with_id(app, "exit", "退出 FileFlow…", true, None::<&str>)?;
-        let dropzone = MenuItem::with_id(app, "dropzone", "显示投递书签", true, None::<&str>)?;
-        let menu = Menu::with_items(
-            app,
-            &[&open, &attention_item, &dropzone, &summary, &toggle, &exit],
-        )?;
+        let menu = Menu::with_items(app, &[&open, &attention_item, &summary, &toggle, &exit])?;
         let mut tray = TrayIconBuilder::with_id("fileflow-background")
             .menu(&menu)
             .tooltip("FileFlow · 后台监控")
@@ -311,16 +297,6 @@ pub fn start(app: &tauri::AppHandle) {
                 "attention" => {
                     show(app);
                     let _ = app.emit("fileflow:open-attention", ());
-                }
-                "dropzone" => {
-                    let app = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(error) = super::dropzone::set_visibility(app.clone(), true).await
-                        {
-                            let _ = app.emit("fileflow:input-error", error);
-                            show(&app);
-                        }
-                    });
                 }
                 "exit" => request(app, true),
                 "toggle" => {
@@ -452,4 +428,180 @@ pub fn start(app: &tauri::AppHandle) {
         }
         std::thread::sleep(std::time::Duration::from_secs(3));
     });
+}
+
+static LAST_NOTIFY: Mutex<(String, u64)> = Mutex::new((String::new(), 0));
+
+/// Shows a quiet native Windows notification when background monitoring finishes or needs attention.
+/// Respects the `desktopNotifications` setting and Windows Focus Assist (`NIIF_RESPECT_QUIET_TIME`).
+pub fn notify_monitor(app: &tauri::AppHandle, title: &str, body: &str, open_attention: bool) {
+    if app.state::<Desktop>().quitting.load(Ordering::SeqCst) {
+        return;
+    }
+    let enabled = commands::open_db(app)
+        .ok()
+        .and_then(|c| settings::get(&c).ok())
+        .map(|s| s.values.desktop_notifications)
+        .unwrap_or(true);
+    if !enabled {
+        return;
+    }
+    let now = fileflow::core::now();
+    let dedup_key = format!("{title}|{body}");
+    if let Ok(mut guard) = LAST_NOTIFY.lock() {
+        if guard.0 == dedup_key && now.saturating_sub(guard.1) < 15 {
+            return;
+        }
+        *guard = (dedup_key, now);
+    }
+    #[cfg(windows)]
+    {
+        let app = app.clone();
+        let title = title.to_string();
+        let body = body.to_string();
+        let _ = std::thread::Builder::new()
+            .name("fileflow-notify".into())
+            .spawn(move || show_windows_toast(app, &title, &body, open_attention));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (title, body, open_attention);
+    }
+}
+
+#[cfg(windows)]
+fn copy_utf16_trunc(src: &str, dst: &mut [u16]) {
+    if dst.is_empty() {
+        return;
+    }
+    let max_units = dst.len() - 1;
+    let mut i = 0;
+    for ch in src.chars() {
+        let mut buf = [0u16; 2];
+        let encoded = ch.encode_utf16(&mut buf);
+        if i + encoded.len() > max_units {
+            break;
+        }
+        for u in encoded.iter().copied() {
+            dst[i] = u;
+            i += 1;
+        }
+    }
+    dst[i] = 0;
+}
+
+#[cfg(windows)]
+fn show_windows_toast(app: tauri::AppHandle, title: &str, body: &str, open_attention: bool) {
+    use std::sync::atomic::AtomicU32;
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
+            UI::{
+                Shell::{
+                    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO,
+                    NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIN_BALLOONHIDE,
+                    NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
+                },
+                WindowsAndMessaging::{
+                    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, LoadIconW,
+                    PeekMessageW, RegisterClassW, TranslateMessage, HWND_MESSAGE, IDI_APPLICATION,
+                    MSG, PM_REMOVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_USER, WNDCLASSW,
+                },
+            },
+        },
+    };
+
+    const WM_NOTIFY_CB: u32 = WM_USER + 108;
+    static NEXT_UID: AtomicU32 = AtomicU32::new(0x4600);
+    static CLICKED: AtomicBool = AtomicBool::new(false);
+    static CLOSED: AtomicBool = AtomicBool::new(false);
+
+    unsafe extern "system" fn wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_NOTIFY_CB {
+            let event = (lparam.0 as u32) & 0xFFFF;
+            if event == NIN_BALLOONUSERCLICK {
+                CLICKED.store(true, Ordering::SeqCst);
+                CLOSED.store(true, Ordering::SeqCst);
+            } else if event == NIN_BALLOONTIMEOUT || event == NIN_BALLOONHIDE {
+                CLOSED.store(true, Ordering::SeqCst);
+            }
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    CLICKED.store(false, Ordering::SeqCst);
+    CLOSED.store(false, Ordering::SeqCst);
+    let class_name: Vec<u16> = "FileFlowToastSink\0".encode_utf16().collect();
+    unsafe {
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: HINSTANCE::default(),
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+        let Ok(hwnd) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR::null(),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            None,
+            None,
+        ) else {
+            return;
+        };
+        let uid = NEXT_UID.fetch_add(1, Ordering::Relaxed);
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: uid,
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO,
+            uCallbackMessage: WM_NOTIFY_CB,
+            hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+            dwInfoFlags: (if open_attention {
+                NIIF_WARNING
+            } else {
+                NIIF_INFO
+            }) | NIIF_RESPECT_QUIET_TIME,
+            ..Default::default()
+        };
+        copy_utf16_trunc("FileFlow", &mut nid.szTip);
+        copy_utf16_trunc(title, &mut nid.szInfoTitle);
+        copy_utf16_trunc(body, &mut nid.szInfo);
+        if Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
+            let started = std::time::Instant::now();
+            let mut msg = MSG::default();
+            while started.elapsed() < std::time::Duration::from_secs(12)
+                && !CLOSED.load(Ordering::SeqCst)
+                && !app.state::<Desktop>().quitting.load(Ordering::SeqCst)
+            {
+                while PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
+            if CLICKED.swap(false, Ordering::SeqCst) {
+                show(&app);
+                if open_attention {
+                    let _ = app.emit("fileflow:open-attention", ());
+                }
+            }
+            let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+        }
+        let _ = DestroyWindow(hwnd);
+    }
 }

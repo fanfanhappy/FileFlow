@@ -513,17 +513,14 @@ pub fn isolation_preview(
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    let mut scan: Scan = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+    let mut scan: Scan = crate::compact_json::decode(&payload)?;
     scan.id = uuid::Uuid::new_v4().to_string();
     scan.entries
         .retain(|e| e.path.is_empty() || selected.contains(&e.path));
     let rule:Rule=serde_json::from_value(serde_json::json!({"id":"duplicate-isolation","name":"重复文件隔离","enabled":true,"priority":100,"condition":{"type":"nameGlob","value":"*"},"profileId":profile_id,"targetFolder":".FileFlow_重复隔离/{date}","renameTemplate":"{seq:3}_{name}","action":"move","conflict":"autoRename","preserveStructure":true})).map_err(|e|e.to_string())?;
     c.execute(
         "INSERT INTO preview_snapshots VALUES(?1,?2)",
-        rusqlite::params![
-            scan.id,
-            serde_json::to_string(&scan).map_err(|e| e.to_string())?
-        ],
+        rusqlite::params![scan.id, crate::compact_json::encode_scan(&scan)?],
     )
     .map_err(|e| e.to_string())?;
     organizer::create_custom_preview(c, &scan, profile_id, Some(vec![rule]))

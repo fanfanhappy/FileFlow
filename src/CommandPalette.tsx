@@ -63,7 +63,7 @@ export function CommandPalette({open,onClose,onNavigate,roots,rootId,onRootChang
    {id:'nav-duplicates',group:'工作区',label:'查重（重复文件）',hint:'SHA-256 查重与安全隔离',keywords:'duplicates 查重 重复',icon:<ArrowRight size={14}/>,run:()=>onNavigate('duplicates')},
    {id:'nav-history',group:'工作区',label:'历史与恢复',hint:'查看操作批次与一键撤销',keywords:'history 历史 历史记录 撤销 undo',icon:<ArrowRight size={14}/>,run:()=>onNavigate('history')},
    {id:'nav-exceptions',group:'工作区',label:'历史与恢复 · 异常中心',hint:'处理失败、冲突与暂停任务',keywords:'exceptions 异常 失败 冲突',icon:<ArrowRight size={14}/>,run:()=>onNavigate('exceptions')},
-   {id:'nav-settings',group:'工作区',label:'设置与授权',hint:'目录权限、书签、外观与更新',keywords:'settings 设置 授权 书签',icon:<Settings size={14}/>,run:()=>onNavigate('settings')},
+   {id:'nav-settings',group:'工作区',label:'设置与授权',hint:'目录权限、右键入口、外观与更新',keywords:'settings 设置 授权 右键',icon:<Settings size={14}/>,run:()=>onNavigate('settings')},
    {id:'nav-help',group:'工作区',label:'帮助与快速上手',hint:'场景配方、变量速查与 FAQ',keywords:'help 帮助 faq 文档',icon:<HelpCircle size={14}/>,run:onOpenHelp},
    {id:'act-scan',group:'快捷操作',label:'立即扫描当前目录',hint:hasRoot?(busy?'任务进行中':'F5'):'请先选择授权目录',keywords:'scan refresh 刷新扫描',icon:<Play size={14}/>,disabled:!hasRoot||busy,run:()=>{onScan();}},
    {id:'act-empty',group:'快捷操作',label:'清理空文件夹',hint:hasRoot?(busy?'任务进行中':'仅删除确认后的空目录'):'请先选择授权目录',keywords:'empty clean 空文件夹',icon:<FolderX size={14}/>,disabled:!hasRoot||busy,run:()=>{onEmptyFolders();}},

@@ -33,8 +33,88 @@ pub fn created_period(time: Option<u64>, period: &str) -> bool {
 pub struct Explanation {
     pub condition: String,
     pub matched: bool,
+    pub outcome: &'static str,
+    pub hint: String,
     pub actual: String,
     pub children: Vec<Explanation>,
+}
+fn format_bytes_short(n: u64) -> String {
+    if n < 1024 {
+        format!("{n} B")
+    } else if n < 1_048_576 {
+        format!("{:.1} KB", n as f64 / 1024.0)
+    } else if n < 1_073_741_824 {
+        format!("{:.2} MB", n as f64 / 1_048_576.0)
+    } else {
+        format!("{:.2} GB", n as f64 / 1_073_741_824.0)
+    }
+}
+fn file_type_zh(ext: &str) -> &'static str {
+    match file_type(ext).as_str() {
+        "image" => "图片",
+        "document" => "文档",
+        "video" => "视频",
+        "audio" => "音频",
+        "archive" => "压缩包",
+        _ => "其他",
+    }
+}
+fn leaf_hint(c: &Condition, e: &Entry, outcome: crate::core::MatchOutcome) -> String {
+    match c {
+        Condition::Extension { .. } | Condition::Extensions { .. } => {
+            if e.extension.is_empty() {
+                "无扩展名".into()
+            } else {
+                format!(".{}", e.extension.to_lowercase())
+            }
+        }
+        Condition::FileType { .. } => file_type_zh(&e.extension).into(),
+        Condition::NameEquals { .. }
+        | Condition::NameStartsWith { .. }
+        | Condition::NameEndsWith { .. }
+        | Condition::NameContains { .. }
+        | Condition::NameGlob { .. }
+        | Condition::NameRegex { .. } => e.name.clone(),
+        Condition::PathContains { .. }
+        | Condition::PathDirectory { .. }
+        | Condition::ParentDirectory { .. }
+        | Condition::Subdirectory { .. } => {
+            if e.parent.is_empty() {
+                "根目录".into()
+            } else {
+                e.parent.clone()
+            }
+        }
+        Condition::SizeGreater { .. }
+        | Condition::SizeLess { .. }
+        | Condition::SizeBetween { .. } => format_bytes_short(e.size),
+        Condition::OlderThanDays { .. }
+        | Condition::ModifiedBefore { .. }
+        | Condition::ModifiedAfter { .. } => date_label(e.modified),
+        Condition::CreatedPeriod { .. } | Condition::CreatedBetween { .. } => date_label(e.created),
+        Condition::Readonly { .. } => if e.readonly { "只读" } else { "可写" }.into(),
+        Condition::Hidden { .. } => if e.hidden { "隐藏" } else { "普通" }.into(),
+        Condition::System { .. } => if e.system { "系统" } else { "普通" }.into(),
+        Condition::DownloadUrl { .. } => {
+            if outcome == crate::core::MatchOutcome::Indeterminate {
+                "无法读取来源".into()
+            } else {
+                e.download_url
+                    .clone()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "无来源标记".into())
+            }
+        }
+        Condition::ContentContains { .. } => match outcome {
+            crate::core::MatchOutcome::Matched => "正文已命中".into(),
+            crate::core::MatchOutcome::Indeterminate => "无法读取正文".into(),
+            crate::core::MatchOutcome::Unmatched => "正文未包含".into(),
+        },
+        Condition::Always
+        | Condition::All { .. }
+        | Condition::Any { .. }
+        | Condition::Not { .. } => String::new(),
+    }
 }
 fn date_label(time: Option<u64>) -> String {
     time.and_then(|t| chrono::Local.timestamp_opt(t as i64, 0).single())
@@ -66,9 +146,16 @@ pub fn explain(c: &Condition, e: &Entry) -> Explanation {
         actual
             .push_str("；状态=文件无法读取或所需元数据缺失（按无法判断处理，不会触发否定误命中）");
     }
+    let outcome_str = match outcome {
+        crate::core::MatchOutcome::Matched => "matched",
+        crate::core::MatchOutcome::Unmatched => "unmatched",
+        crate::core::MatchOutcome::Indeterminate => "indeterminate",
+    };
     Explanation {
         condition: serde_json::to_string(c).unwrap_or_default(),
         matched: outcome == crate::core::MatchOutcome::Matched,
+        outcome: outcome_str,
+        hint: leaf_hint(c, e, outcome),
         actual,
         children,
     }
