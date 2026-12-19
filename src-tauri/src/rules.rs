@@ -659,23 +659,20 @@ pub fn render_context(
                 .as_deref()
                 .and_then(|d| d.get(0..4))
                 .map(str::to_string)
-                .unwrap_or_else(|| format!("{:04}", date.year())),
+                .unwrap_or_else(|| "未知年份".into()),
             "exif_month" => e
                 .exif_date
                 .as_deref()
                 .and_then(|d| d.get(5..7))
                 .map(str::to_string)
-                .unwrap_or_else(|| format!("{:02}", date.month())),
+                .unwrap_or_else(|| "未知月份".into()),
             "exif_day" => e
                 .exif_date
                 .as_deref()
                 .and_then(|d| d.get(8..10))
                 .map(str::to_string)
-                .unwrap_or_else(|| format!("{:02}", date.day())),
-            "exif_date" => e
-                .exif_date
-                .clone()
-                .unwrap_or_else(|| date.format("%Y-%m-%d").to_string()),
+                .unwrap_or_else(|| "未知日期".into()),
+            "exif_date" => e.exif_date.clone().unwrap_or_else(|| "未知日期".into()),
             "exif_camera" => e.exif_camera.clone().unwrap_or_else(|| "未知相机".into()),
             "seq" => sequence.to_string(),
             _ if token.starts_with("seq:") => {
@@ -950,5 +947,43 @@ mod tests {
         let pdf_hit = sim.by_rule.iter().find(|r| r.rule_id == "r_pdf").unwrap();
         assert_eq!(pdf_hit.matched, 1);
         assert_eq!(pdf_hit.sample_files, vec!["b.pdf"]);
+    }
+
+    #[test]
+    fn exif_template_uses_explicit_unknown_placeholders_when_exif_missing() {
+        use crate::core::Entry;
+        let entry = Entry {
+            path: "无EXIF截图.jpg".into(),
+            parent: String::new(),
+            parent_name: "图库".into(),
+            name: "无EXIF截图.jpg".into(),
+            extension: "jpg".into(),
+            directory: false,
+            size: 1024,
+            files: 0,
+            modified: Some(1_766_102_400), // 2025-12-19
+            modified_ns: None,
+            readonly: false,
+            created: Some(1_766_102_400),
+            hidden: false,
+            system: false,
+            category: "图片".into(),
+            categories: Default::default(),
+            download_url: None,
+            exif_date: None,
+            exif_camera: None,
+            abs_path: None,
+            download_url_unreadable: false,
+            content_matches: Default::default(),
+        };
+        let target = render(
+            "照片/{exif_year}/{exif_month}/{exif_day}/{exif_date}/{exif_camera}",
+            &entry,
+            1,
+            "默认方案",
+            "照片归档",
+        )
+        .unwrap();
+        assert_eq!(target, "照片/未知年份/未知月份/未知日期/未知日期/未知相机");
     }
 }

@@ -77,7 +77,7 @@ test('dark mode has ZERO white leaks across every workspace, all 5 settings tabs
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='app_info')return{version:'4.2.0',buildTimestamp:'1796260000',executable:'D:\\FileFlow.exe',dataDirectory:'D:\\Data',upgradeMode:'installer'};
    if(cmd==='root_list')return roots;
-   if(cmd==='profiles_list')return[{id:'default',name:'默认方案',enabled:true,rootIds:[],monitorEnabled:false,intervalSeconds:60}];
+   if(cmd==='profiles_list')return[{id:'default',name:'默认方案',enabled:true,rootIds:['r1'],monitorEnabled:false,intervalSeconds:60}];
    if(cmd==='rules_list')return rules;
    if(cmd==='scan_latest')return scan;
    if(cmd==='duplicates_latest'||cmd==='duplicates_page')return dup;
@@ -118,7 +118,8 @@ test('dark mode has ZERO white leaks across every workspace, all 5 settings tabs
  await page.getByRole('button',{name:'清理空目录',exact:true}).click();
  await expect(page.locator('.empty-folder-list')).toContainText('纯空目录');
  await expect(page.locator('.empty-folder-list')).toContainText('仅含空子目录');
- await expect(page.getByRole('button',{name:'清理所选 0 个空文件夹',exact:true})).toBeDisabled();
+ await expect(page.getByRole('dialog')).toContainText('不可从历史撤销');
+ await expect(page.getByRole('button',{name:'永久移除所选 0 个空目录',exact:true})).toBeDisabled();
  await collectWhiteLeaks(page,'Empty Folders Dialog',allLeaks);
  await page.getByRole('button',{name:'关闭',exact:true}).click();
 

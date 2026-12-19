@@ -56,13 +56,41 @@ pub fn lock(dir: &Path) -> Result<InstanceLock, std::io::Error> {
 fn initialize(dir: &Path) -> Result<rusqlite::Connection, String> {
     super::initialize_database(dir).map_err(|e| e.to_string())
 }
+#[cfg(windows)]
+fn attach_parent_console_preserving_redirects() {
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        Storage::FileSystem::{GetFileType, FILE_TYPE_DISK, FILE_TYPE_PIPE},
+        System::Console::{
+            AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+            STD_OUTPUT_HANDLE,
+        },
+    };
+    unsafe {
+        let orig_out = GetStdHandle(STD_OUTPUT_HANDLE);
+        let orig_err = GetStdHandle(STD_ERROR_HANDLE);
+        let is_redirected = |h: *mut std::ffi::c_void| {
+            !h.is_null()
+                && h != INVALID_HANDLE_VALUE
+                && matches!(GetFileType(h), FILE_TYPE_DISK | FILE_TYPE_PIPE)
+        };
+        let out_redir = is_redirected(orig_out);
+        let err_redir = is_redirected(orig_err);
+        if !out_redir || !err_redir {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+            if out_redir {
+                SetStdHandle(STD_OUTPUT_HANDLE, orig_out);
+            }
+            if err_redir {
+                SetStdHandle(STD_ERROR_HANDLE, orig_err);
+            }
+        }
+    }
+}
+
 pub fn launch() -> Result<Option<Launch>, (i32, String)> {
     #[cfg(windows)]
-    unsafe {
-        windows_sys::Win32::System::Console::AttachConsole(
-            windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS,
-        );
-    }
+    attach_parent_console_preserving_redirects();
     let mut background = false;
     let raw_args: Vec<std::ffi::OsString> = std::env::args_os()
         .skip(1)

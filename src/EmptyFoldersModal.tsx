@@ -87,7 +87,7 @@ export function EmptyFoldersModal({open,root,call,onClose,onCleaned}:{open:boole
  return <Modal
   open={open}
   title="清理空文件夹"
-  description={root?`扫描范围：${displayName}（自动保护 .FileFlow_*、隐藏与系统目录，绝不删除任何文件）`:''}
+  description={root?`扫描范围：${displayName}（将直接永久移除所选空目录，不可从历史撤销；自动保护 .FileFlow_*、隐藏与系统目录，绝不删除任何文件）`:''}
   tone="warning"
   busy={cleaning}
   onClose={handleClose}
@@ -95,10 +95,11 @@ export function EmptyFoldersModal({open,root,call,onClose,onCleaned}:{open:boole
    <button disabled={cleaning} onClick={handleClose}>关闭</button>
    {loading&&<button type="button" onClick={handleCancelScan}>取消检测</button>}
    {root&&!loading&&<button disabled={cleaning} onClick={()=>void scan(root.id)}><RefreshCw size={13}/>重新扫描</button>}
-   {folders.length>0&&<button className="primary" disabled={loading||cleaning||!selected.size||!ticket||!!readOnly} onClick={()=>void clean()}>{cleaning?'正在清理…':`清理所选 ${selected.size} 个空文件夹`}</button>}
+   {folders.length>0&&<button className="primary" disabled={loading||cleaning||!selected.size||!ticket||!!readOnly} onClick={()=>void clean()}>{cleaning?'正在清理…':`永久移除所选 ${selected.size} 个空目录`}</button>}
   </>}
  >
   {readOnly&&<div className="notice lh-ef-notice">当前目录为只读授权，请先在「设置与授权 → 目录与权限」授予写入权限后再清理。</div>}
+  {!readOnly&&folders.length>0&&<div className="notice lh-ef-notice">注意：空目录移除后无法从历史撤销（执行前会实时复核确保目录仍为空，绝不删除任何文件）。</div>}
   {loading&&<div className="lh-ef-loading" role="status"><span className="scan-spinner"/><span>正在并行检测空目录… {elapsed.toFixed(1)} 秒</span></div>}
   {error&&<div className="error" role="alert">{error}</div>}
   {result&&<div className="notice lh-ef-notice" role="status">已清理 {result.removed.length} 个空文件夹{result.skipped.length?`，跳过 ${result.skipped.length} 项`:''}。{folders.length>0&&!ticket?' 如需继续清理剩余空目录，请点击「重新扫描」获取新确认凭据。':''}</div>}

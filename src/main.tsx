@@ -3,11 +3,10 @@ import {captureScroll,restoreScroll,type ScrollPosition} from './ViewContext';
 import {useEditSessions} from './EditSessions';
 import {FirstRunWelcome} from './FirstRunWelcome';
 import type {SetupStatus,SetupResult} from './SetupWizard';
-import {Select} from './Select';
 import React, {useCallback,useEffect,useMemo,useRef,useState,useLayoutEffect} from 'react';
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import {emit,listen} from '@tauri-apps/api/event';
-import {Folder,FolderOpen,ScanLine,ChevronsUpDown,ChevronsDownUp,Play,ChevronRight,ChevronDown,File,SlidersHorizontal,Search,Plus,ArrowRight} from 'lucide-react';
+import {Folder,FolderOpen,ScanLine,ChevronsUpDown,ChevronsDownUp,Play,ChevronRight,ChevronDown,File,Search,Plus,ArrowRight} from 'lucide-react';
 import {displayPath} from './Presentation';
 import './style.css';
 import {Modal} from './Modal';
@@ -54,7 +53,7 @@ export function App(){
  const [setupStatus,setSetupStatus]=useState<SetupStatus|null>(null),[setupOpen,setSetupOpen]=useState(false),[upgradeOpen,setUpgradeOpen]=useState(false),[setupScan,setSetupScan]=useState<string|null>(null);
  const call=useCallback(async <T,>(cmd:string,args?:Record<string,unknown>):Promise<T>=>{if(!isTauri())throw new Error('请通过 Windows 桌面版运行，以访问本地目录。网页模式仅展示界面。');return invoke<T>(cmd,args);},[]);
  useEffect(()=>{if(!isTauri())return;let live=true;void call<SetupStatus>('onboarding_status').then(value=>{if(live&&value&&typeof value.needsSetup==='boolean'){setSetupStatus(value);setWelcomeOpen(value.needsSetup);}}).catch(()=>{}).finally(()=>{if(live)setSetupChecking(false);});return()=>{live=false;};},[]);
- async function completeSetup(result:SetupResult,scanFirst:boolean){pendingSetupClose.current=null;const [r,ru,p]=await Promise.all([call<Root[]>('root_list'),call<Rule[]>('rules_list'),call<Profile[]>('profiles_list')]);setRoots(r);setRules(ru);setProfiles(p);applyConfiguration(result.settings);setProfileId(result.profileId);if(result.rootId)setRootId(result.rootId);setPage('scanner');userNavigated.current=true;setSetupOpen(false);setSetupStatus(current=>current?{...current,needsSetup:false,showUpgrade:false}:null);setTourOpen(true);setMessage(scanFirst&&result.rootId?'配置已保存 · 扫描完成后可点击「整理预览」查看分类效果':'基本配置已保存 · 文件整理仍需独立确认');if(scanFirst&&result.rootId)setSetupScan(result.rootId);}
+ async function completeSetup(result:SetupResult,scanFirst:boolean){pendingSetupClose.current=null;const [r,ru,p]=await Promise.all([call<Root[]>('root_list'),call<Rule[]>('rules_list'),call<Profile[]>('profiles_list')]);setRoots(r);setRules(ru);setProfiles(p);applyConfiguration(result.settings);setProfileId(result.profileId);if(result.rootId){setRootId(result.rootId);if(result.profileId)bindFolderProfile(result.rootId,result.profileId);}setPage('scanner');userNavigated.current=true;setSetupOpen(false);setSetupStatus(current=>current?{...current,needsSetup:false,showUpgrade:false}:null);setTourOpen(true);setMessage(scanFirst&&result.rootId?'配置已保存 · 扫描完成后可点击「整理预览」查看分类效果':'基本配置已保存 · 文件整理仍需独立确认');if(scanFirst&&result.rootId)setSetupScan(result.rootId);}
  const [tourOpen,setTourOpen]=useState(false);
  const [helpRequest,setHelpRequest]=useState(0);
  const [availableUpdate,setAvailableUpdate]=useState<{latestVersion:string;notes:string;giteeUrl:string;githubUrl:string}|null>(null);
@@ -69,7 +68,6 @@ export function App(){
  const [restoredScan,setRestoredScan]=useState(false);
  const [incomingDrop,setIncomingDrop]=useState<{origin:string;count:number}|null>(null);
  const [folderProfiles,setFolderProfiles]=useState<Record<string,string>>(()=>{try{const raw=window.localStorage.getItem('fileflow.folderProfiles');return raw?JSON.parse(raw):{};}catch{return{};}});
- const [unassignedRoots,setUnassignedRoots]=useState<string[]>(()=>{try{const raw=window.localStorage.getItem('fileflow.unassignedRoots');return raw?JSON.parse(raw):[];}catch{return[];}});
  const [directoriesRequest,setDirectoriesRequest]=useState(0);
  const [includeSpecial,setIncludeSpecial]=useState(false);
  const [queueCount,setQueueCount]=useState(0);
@@ -207,27 +205,8 @@ export function App(){
  function openPreview(p:Preview,label:string){const fromPage=page;if(!navigate('organizer'))return;if(fromPage!=='organizer')setPreviewOrigin({page:fromPage,label,rootId,profileId,scroll:captureScroll()});setRootId(p.batch.rootId);setProfileId(p.batch.profileId);setInitialPreview(p);}
  function returnToSource(){if(!previewOrigin||taskBusy)return;const source=previewOrigin;setRootId(source.rootId);setProfileId(source.profileId);setPage(source.page);restoreScroll(source.scroll);setPreviewOrigin(null);}
  function viewHistory(id:string,undo=false){if(!navigate('history'))return;setHistoryOpenRequest(v=>({id,undo,revision:(v?.revision||0)+1}));}
- function markRootUnassigned(rId:string){
-  if(!rId)return;
-  setUnassignedRoots(cur=>{
-   if(cur.includes(rId))return cur;
-   const next=[...cur,rId];
-   try{window.localStorage.setItem('fileflow.unassignedRoots',JSON.stringify(next));}catch{}
-   return next;
-  });
- }
- function clearRootUnassigned(rId:string){
-  if(!rId)return;
-  setUnassignedRoots(cur=>{
-   if(!cur.includes(rId))return cur;
-   const next=cur.filter(id=>id!==rId);
-   try{window.localStorage.setItem('fileflow.unassignedRoots',JSON.stringify(next));}catch{}
-   return next;
-  });
- }
  function bindFolderProfile(rId:string,pId:string){
   if(!rId||!pId)return;
-  clearRootUnassigned(rId);
   setFolderProfiles(cur=>{
    if(cur[rId]===pId)return cur;
    const next={...cur,[rId]:pId};
@@ -235,12 +214,19 @@ export function App(){
    return next;
   });
  }
- function findBoundProfile(rId:string,list:Profile[],map:Record<string,string>){
+ function findBoundProfile(rId:string,list:Profile[],map:Record<string,string>,rootCount:number){
   if(!rId)return null;
+  const owned=list.find(p=>Array.isArray(p.rootIds)&&p.rootIds.length===1&&p.rootIds[0]===rId);
+  if(owned)return owned.id;
   const saved=map[rId];
-  if(saved&&list.some(p=>p.id===saved))return saved;
-  const owned=list.find(p=>Array.isArray(p.rootIds)&&p.rootIds.includes(rId));
-  return owned?owned.id:null;
+  if(saved){
+   const target=list.find(p=>p.id===saved);
+   if(target&&!(Array.isArray(target.rootIds)&&target.rootIds.length>0&&!target.rootIds.includes(rId)))return target.id;
+  }
+  const multi=list.find(p=>Array.isArray(p.rootIds)&&p.rootIds.includes(rId));
+  if(multi)return multi.id;
+  if(rootCount<=1)return list.some(p=>p.id==='default')?'default':(list[0]?.id||null);
+  return null;
  }
  function handleProfileChange(nextId:string){
   setInitialPreview(null);
@@ -256,19 +242,18 @@ export function App(){
   }
   return `${clean.slice(0,24)} ${Date.now()%1000}`;
  }
- async function createDedicatedProfile(){
-  if(!rootId)return;
-  const folderLabel=activeFolderName||'目录';
+ async function ensureDedicatedProfile(targetRootId:string):Promise<string>{
+  const existing=findBoundProfile(targetRootId,profiles,folderProfiles,roots.length);
+  if(existing)return existing;
+  const targetRoot=roots.find(r=>r.id===targetRootId);
+  const folderLabel=targetRoot?(targetRoot.name||displayPath(targetRoot.path).split(/[\\/]/).filter(Boolean).pop()||displayPath(targetRoot.path)):'目录';
   const name=uniqueProfileName(`${folderLabel} 规则`,profiles);
   const id=crypto.randomUUID();
-  await action(async()=>{
-   await call('profile_save',{profile:{id,name,enabled:true,rootIds:[rootId],monitorEnabled:false,intervalSeconds:60}});
-   await refreshRules();
-   bindFolderProfile(rootId,id);
-   setInitialPreview(null);
-   setProfileId(id);
-   setMessage(`已为「${folderLabel}」创建专属方案「${name}」，修改不会影响其他目录`);
-  });
+  await call('profile_save',{profile:{id,name,enabled:true,rootIds:[targetRootId],monitorEnabled:false,intervalSeconds:60}});
+  await refreshRules();
+  bindFolderProfile(targetRootId,id);
+  setProfileId(id);
+  return id;
  }
  async function duplicateAsDedicated(){
   if(!rootId||!profileId)return;
@@ -285,10 +270,47 @@ export function App(){
    bindFolderProfile(rootId,newId);
    setInitialPreview(null);
    setProfileId(newId);
-   setMessage(`已复制为「${folderLabel}」专属方案，后续调整不影响其他目录`);
+   setMessage(`已将「${folderLabel}」转为独立规则，后续修改不影响其他文件夹`);
   });
  }
- async function previewScanned(targetRootId?:string,label='文件扫描'){const target=targetRootId||rootId;if(!target||taskBusy)return;setTaskBusy(true);setError('');try{openPreview(await call<Preview>('preview_create',{rootId:target,profileId}),label);}catch(e){setError(String(e));}finally{setTaskBusy(false);}}
+ async function importTemplateIntoFolder(templateId:string){
+  if(!rootId){
+   await action(async()=>{
+    const newId=await call<string>('profile_from_template',{id:templateId});
+    const latest=await call<Profile[]>('profiles_list');
+    const created=latest.find(p=>p.id===newId);
+    if(created)await call('profile_save',{profile:{...created,enabled:true}});
+    await refreshRules();
+    setProfileId(newId);
+    setMessage('已创建并启用模板方案');
+   });
+   return;
+  }
+  await action(async()=>{
+   const targetId=await ensureDedicatedProfile(rootId);
+   const count=await call<number>('profile_import_template_rules',{templateId,profileId:targetId});
+   await refreshRules();
+   setInitialPreview(null);
+   setPlanRevision(v=>v+1);
+   setMessage(`已为「${activeFolderName||'当前目录'}」导入 ${count} 条模板规则（仅对当前目录生效）`);
+  });
+ }
+ async function copyRulesFromSource(sourceProfileId:string,sourceLabel:string){
+  if(!rootId)return;
+  const sourceRules=rules.filter(r=>(r.profileId||'default')===sourceProfileId);
+  if(!sourceRules.length){setMessage(`「${sourceLabel}」暂无可复制的规则`);return;}
+  await action(async()=>{
+   const targetId=await ensureDedicatedProfile(rootId);
+   for(const r of sourceRules){
+    await call('rule_save',{rule:{...structuredClone(r),id:crypto.randomUUID(),profileId:targetId}});
+   }
+   await refreshRules();
+   setInitialPreview(null);
+   setPlanRevision(v=>v+1);
+   setMessage(`已从「${sourceLabel}」复制 ${sourceRules.length} 条独立规则到「${activeFolderName||'当前目录'}」，后续修改互不影响`);
+  });
+ }
+ async function previewScanned(targetRootId?:string,label='文件扫描'){const target=targetRootId||rootId;if(!target||taskBusy)return;const bound=findBoundProfile(target,profiles,folderProfiles,roots.length);if(roots.length>1&&!bound){setPage('rules');setMessage(`「${activeFolderName||'当前目录'}」还没有整理规则，请先添加规则或套用场景模板`);return;}const effectiveProfile=bound||profileId;setTaskBusy(true);setError('');try{openPreview(await call<Preview>('preview_create',{rootId:target,profileId:effectiveProfile}),label);}catch(e){setError(String(e));}finally{setTaskBusy(false);}}
  async function finishNavigation(save:boolean){if(!pendingNavigation)return;setLeaving(true);try{if(save&&!(await settingsActions.current?.save())){setPendingNavigation(null);return;}if(!save)settingsActions.current?.discard();const target=pendingNavigation;setPendingNavigation(null);if(target==='__close__')await closeDesktop(false);else if(target==='__exit__')setExitConfirm(true);else setPage(target);}catch(e){setError(String(e));}finally{setLeaving(false);}}
  useEffect(()=>{if(!isTauri())return;let live=true;void call<SettingsSnapshot>('settings_get').then(value=>{if(!live)return;applyConfiguration(value);if(!userNavigated.current)setPage(value.values.startupPage);void call<Profile[]>('profiles_list').then(profiles=>{if(live&&!userNavigated.current)setProfileId(profiles.find(p=>p.id===value.values.defaultProfileId&&p.enabled!==false)?.id||profiles.find(p=>p.enabled!==false)?.id||'default');});}).catch(e=>{if(live)setError(`全局设置加载失败：${String(e)}`);});let stop:(()=>void)|undefined;void listen<SettingsSnapshot>('fileflow:settings-changed',event=>{if(live)applyConfiguration(event.payload);}).then(fn=>{if(!live)fn();else stop=fn;}).catch(()=>{});return()=>{live=false;stop?.();};},[]);
  async function closeDesktop(exit:boolean,confirmed=false){try{const result=await call<string>('desktop_close',{exit,confirmed});if(result==='confirmExit')setExitConfirm(true);if(result==='quitting'){setQuitting(true);setExitConfirm(false);}if(result==='hidden')setMessage('已转入系统托盘，监控在后台继续运行');}catch(e){setError(String(e));}}
@@ -307,11 +329,11 @@ export function App(){
  },[]);
  const navigationStatus=useNavigationStatus(call,historyRefresh);
  async function action(fn:()=>Promise<void>){setError('');try{await fn();}catch(e){setError(String(e));}}
- useEffect(()=>{if(isTauri())void action(async()=>{const [roots,rules,profiles,monitors]=await Promise.all([call<Root[]>('root_list'),call<Rule[]>('rules_list'),call<Profile[]>('profiles_list'),call<{rootId:string;state?:string}[]>('folder_monitor_list').catch(()=>[])]);setRoots(roots);setRules(rules);setProfiles(profiles);setMonitoredRootIds(new Set((monitors||[]).filter(m=>m.state==='running').map(m=>m.rootId)));let savedRoot='';try{savedRoot=window.localStorage.getItem('fileflow.lastRootId')||'';}catch{}if(savedRoot&&roots.some(r=>r.id===savedRoot))setRootId(prev=>prev||savedRoot);else if(savedRoot){try{window.localStorage.removeItem('fileflow.lastRootId');}catch{}}setWorkspaceReady(true);});},[]);
+ useEffect(()=>{if(isTauri())void action(async()=>{const [roots,rules,profiles,monitors]=await Promise.all([call<Root[]>('root_list'),call<Rule[]>('rules_list'),call<Profile[]>('profiles_list'),call<{rootId:string;state?:string}[]>('folder_monitor_list').catch(()=>[])]);setRoots(roots);setRules(rules);setProfiles(profiles);setMonitoredRootIds(new Set((monitors||[]).filter(m=>m.state==='running').map(m=>m.rootId)));let savedRoot='';try{savedRoot=window.localStorage.getItem('fileflow.lastRootId')||'';}catch{}if(savedRoot&&roots.some(r=>r.id===savedRoot)){setRootId(prev=>prev||savedRoot);const bound=findBoundProfile(savedRoot,profiles,folderProfiles,roots.length);if(bound)setProfileId(bound);}else if(savedRoot){try{window.localStorage.removeItem('fileflow.lastRootId');}catch{}}setWorkspaceReady(true);});},[]);
  useEffect(()=>{if(!rootId)return;try{window.localStorage.setItem('fileflow.lastRootId',rootId);}catch{}},[rootId]);
  useEffect(()=>{const g=++generation.current;setScan(null);setRestoredScan(false);setCategoryFilter('');setPlanRevision(v=>v+1);const view=scanViews.current.get(rootId);setQuery(view?.query||'');setSelected(view?.selected||'');setOpen(view?.open||new Set(['']));setLimit(view?.limit||configurationRef.current?.values.scanPageSize||0);if(rootId&&configuration&&configuration.values.restoreSnapshot)void action(async()=>{const s=await call<Scan|null>('scan_latest',{rootId});if(g===generation.current){setScan(s);setRestoredScan(!!s);if(s)setMessage(s.cancelled?'已恢复未完成的扫描结果 · 请重新扫描':'已恢复历史扫描快照 · 文件可能已变化');}});},[rootId,!!configuration]);
- async function pick(){await action(async()=>{const prevIds=new Set(roots.map(item=>item.id));const r=await call<Root|null>('select_directory');if(r){const nextRoots=await call<Root[]>('root_list');setRoots(nextRoots);if(!prevIds.has(r.id)&&prevIds.size>0&&rules.some(rule=>(rule.profileId||'default')===profileId)&&!findBoundProfile(r.id,profiles,folderProfiles)){markRootUnassigned(r.id);}setRootId(r.id);if(!isFolderWorkspace)setPage('scanner');setMessage('目录已授权 · 只读');}});}
- async function launchSandbox(){await action(async()=>{const res=await call<{root:Root;roots:Root[];createdFiles:number;path:string}>('sandbox_create');setRoots(res.roots);setRootId(res.root.id);setSetupScan(res.root.id);setPage('scanner');setMessage('安全演练目录已就绪（含 8 个示例文件与 1 组重复文件），可放心体验预览、执行与撤销');});}
+ async function pick(){await action(async()=>{const r=await call<Root|null>('select_directory');if(r){const nextRoots=await call<Root[]>('root_list');setRoots(nextRoots);setRootId(r.id);const bound=findBoundProfile(r.id,profiles,folderProfiles,nextRoots.length);setProfileId(bound||'default');if(!isFolderWorkspace)setPage('scanner');setMessage('目录已授权 · 只读');}});}
+ async function launchSandbox(){await action(async()=>{const res=await call<{root:Root;roots:Root[];createdFiles:number;path:string}>('sandbox_create');setRoots(res.roots);setRootId(res.root.id);const bound=findBoundProfile(res.root.id,profiles,folderProfiles,res.roots.length);setProfileId(bound||'default');setSetupScan(res.root.id);setPage('scanner');setMessage('安全演练目录已就绪（含 8 个示例文件与 1 组重复文件），可体验扫描、查重，或在「规则流」添加独立规则试用');});}
  async function cleanupSandbox(){await action(async()=>{const nextRoots=await call<Root[]>('sandbox_cleanup',{confirmed:true});setRoots(nextRoots);setRootId(id=>nextRoots.some(r=>r.id===id)?id:'');setPlanRevision(v=>v+1);setMessage('安全演练目录及示例文件已安全移除');});}
  const hasSandbox=roots.some(r=>r.name==='FileFlow_安全演练');
  async function start(){
@@ -364,22 +386,49 @@ export function App(){
   setSelected(nextPath);
   setQuickLook({rootId,relativePath:nextPath});
  }
- async function saveRule(rule:Rule){await call('rule_save',{rule});setRules(await call<Rule[]>('rules_list'));if(rootId)bindFolderProfile(rootId,rule.profileId||profileId);setInitialPreview(null);setMessage('规则已保存 · 点击右上角「运行规则」即可立即预览执行，无需开启监控');setPlanRevision(v=>v+1);}
+ async function saveRule(rule:Rule){let targetProfileId=rule.profileId||profileId;if(rootId&&!findBoundProfile(rootId,profiles,folderProfiles,roots.length)){targetProfileId=await ensureDedicatedProfile(rootId);}await call('rule_save',{rule:{...rule,profileId:targetProfileId}});setRules(await call<Rule[]>('rules_list'));if(rootId)bindFolderProfile(rootId,targetProfileId);setInitialPreview(null);setMessage('规则已保存 · 点击右上角「运行规则」即可立即预览执行，无需开启监控');setPlanRevision(v=>v+1);}
  async function deleteRule(id:string){await call('rule_delete',{id});setRules(await call<Rule[]>('rules_list'));setInitialPreview(null);setMessage('规则已删除');setPlanRevision(v=>v+1);}
  async function toggleRule(id:string,enabled:boolean){const updated=await call<Rule>('rule_set_enabled',{id,enabled});setRules(current=>current.map(r=>r.id===id?updated:r));setInitialPreview(null);setPlanRevision(v=>v+1);setMessage(enabled?'规则已启用 · 下次预览生效':'规则已停用 · 下次预览生效');return updated;}
  const isFolderWorkspace=['scanner','rules','organizer','duplicates'].includes(page);
- const selectFolderFromSidebar=(id:string)=>{if(busy||taskBusy)return;setInitialPreview(null);setRootId(id);const bound=findBoundProfile(id,profiles,folderProfiles);if(bound)setProfileId(bound);if(!isFolderWorkspace)navigate('scanner');};
+ const selectFolderFromSidebar=(id:string)=>{if(busy||taskBusy)return;setInitialPreview(null);setRootId(id);const bound=findBoundProfile(id,profiles,folderProfiles,roots.length);setProfileId(bound||'default');if(!isFolderWorkspace)navigate('scanner');};
  const openDirectories=()=>{if(!navigate('settings'))return;setDirectoriesRequest(v=>v+1);};
- const folderBoundProfileId=rootId?findBoundProfile(rootId,profiles,folderProfiles):profileId;
- const isFolderUnassigned=!!rootId&&unassignedRoots.includes(rootId)&&!folderBoundProfileId;
+ const folderBoundProfileId=rootId?findBoundProfile(rootId,profiles,folderProfiles,roots.length):profileId;
+ const folderEmptyMode=!!rootId&&folderBoundProfileId===null;
  const sharedRootNames=useMemo(()=>{
-  if(!profileId)return [] as string[];
+  if(!profileId||folderEmptyMode)return [] as string[];
   const p=profiles.find(item=>item.id===profileId);
   const ids=new Set<string>(p?.rootIds||[]);
   for(const [rId,pId] of Object.entries(folderProfiles)){if(pId===profileId)ids.add(rId);}
   return roots.filter(r=>ids.has(r.id)).map(r=>r.name||displayPath(r.path).split(/[\\/]/).filter(Boolean).pop()||displayPath(r.path));
- },[profileId,profiles,folderProfiles,roots]);
- const openProfileManager=(tab:'settings'|'templates'|'backups'='settings')=>{if(!navigate('rules'))return;setProfileManagerRequest({tab,revision:Date.now()});};
+ },[profileId,folderEmptyMode,profiles,folderProfiles,roots]);
+ const copySources=useMemo(()=>{
+  const out:{profileId:string;label:string;kind:'folder'|'profile';count:number}[]=[];
+  const usedProfileIds=new Set<string>();
+  if(folderBoundProfileId)usedProfileIds.add(folderBoundProfileId);
+  const countByProfile=new Map<string,number>();
+  for(const r of rules){const pid=r.profileId||'default';countByProfile.set(pid,(countByProfile.get(pid)||0)+1);}
+  for(const r of roots){
+   if(r.id===rootId)continue;
+   const owned=profiles.find(p=>Array.isArray(p.rootIds)&&p.rootIds.length===1&&p.rootIds[0]===r.id);
+   if(owned&&!usedProfileIds.has(owned.id)){
+    const count=countByProfile.get(owned.id)||0;
+    if(count>0){
+     usedProfileIds.add(owned.id);
+     const label=r.name||displayPath(r.path).split(/[\\/]/).filter(Boolean).pop()||displayPath(r.path);
+     out.push({profileId:owned.id,label,kind:'folder',count});
+    }
+   }
+  }
+  for(const p of profiles){
+   if(usedProfileIds.has(p.id))continue;
+   const count=countByProfile.get(p.id)||0;
+   if(count>0){
+    usedProfileIds.add(p.id);
+    out.push({profileId:p.id,label:p.name,kind:'profile',count});
+   }
+  }
+  return out;
+ },[rules,roots,rootId,profiles,folderBoundProfileId]);
  const activeFolderName=root?(root.name||displayPath(root.path).split(/[\\/]/).filter(Boolean).pop()||displayPath(root.path)):'';
  return <div className="app"><WindowControls onClose={()=>requestDesktop(false)}/><Sidebar page={page} onNavigate={navigate} onHelp={openHelp} onCommandPalette={()=>setCmdkOpen(true)} pending={queueCount} {...navigationStatus} roots={roots} rootId={rootId} onSelectRoot={selectFolderFromSidebar} onPickFolder={pick} onManageDirectories={openDirectories} monitoredRootIds={monitoredRootIds} resolvedTheme={resolvedTheme} onToggleTheme={()=>setThemeMode(resolvedTheme==='dark'?'light':'dark')}/>
  <main>{setupStatus?.showUpgrade&&<div className="upgrade-strip"><strong>欢迎升级 FileFlow {setupStatus.version}</strong><span>配置与历史已保留。投递不打断编辑，预览可返回来源，执行前核对完整清单。</span><button onClick={()=>setUpgradeOpen(true)}>了解本次更新</button><button onClick={()=>void dismissUpgrade()}>知道了</button></div>}{availableUpdate&&!setupStatus?.showUpgrade&&<div className="upgrade-strip" role="status"><strong>发现新版本 FileFlow v{availableUpdate.latestVersion}</strong><span>{availableUpdate.notes||'包含体验优化与安全修复，建议升级。'}</span><button className="button-accent" onClick={()=>void call('update_open_download',{channel:'gitee',url:availableUpdate.giteeUrl})}>国内镜像下载（Gitee）</button><button onClick={()=>void call('update_open_download',{channel:'github',url:availableUpdate.githubUrl})}>GitHub 下载</button><button onClick={()=>setAvailableUpdate(null)}>暂不提醒</button></div>}{isFolderWorkspace&&<div className="lh-workspace-bar" data-tauri-drag-region role="region" aria-label="当前目录工作区">
@@ -388,7 +437,6 @@ export function App(){
    {root?<><strong data-tauri-drag-region>{activeFolderName}</strong>{root.access!=='readWrite'&&<span className="lh-crumb-ro" data-tauri-drag-region>只读</span>}</>
    :<button type="button" className="lh-ghost-btn" disabled={busy||taskBusy} onClick={pick}>+ 选择目录</button>}
   </div>
-  {page!=='duplicates'&&<><span className="lh-crumb-dot" aria-hidden="true">·</span><div className="lh-profile-inline"><Select aria-label="当前规则方案" className="global-profile-select" value={profileId} disabled={taskBusy} onChange={e=>handleProfileChange(e.target.value)}>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</Select><button type="button" className="lh-icon-btn" title="管理规则方案与模板" aria-label="管理规则方案" onClick={()=>openProfileManager('settings')}><SlidersHorizontal size={12}/></button></div></>}
   <span className="lh-bar-sep" aria-hidden="true"/>
   <div className="lh-workspace-tabs" role="tablist" aria-label="目录工作视图">
    <button type="button" role="tab" data-tour="nav-rules" aria-selected={page==='rules'} className={page==='rules'?'is-active':''} onClick={()=>navigate('rules')}>规则流</button>
@@ -468,14 +516,14 @@ export function App(){
    </div>
   </div>}
  </div>}{scan&&rows.length===0&&<div className="empty">没有符合条件的文件</div>}{scanViewMode==='tree'&&rows.length>limit&&<div className="lh-load-more-bar"><button type="button" className="load-more" onClick={()=>setLimit(limit+(configuration?.values.scanPageSize||500))}>显示更多（已显示 {limit} / {rows.length} 项）</button><button type="button" className="lh-ghost-btn" onClick={()=>setLimit(rows.length)}>加载全部（虚拟滚动）</button></div>}</div>}
- {page==='scanner'&&scan&&!scan.cancelled&&!busy&&<div className="lh-scan-foot"><span>{root?.name||(root?displayPath(root.path):'')}</span><div className="lh-scan-foot-actions"><button type="button" className="lh-ghost-btn" disabled={taskBusy} onClick={()=>navigate('duplicates')}>查重</button><button type="button" className="lh-ghost-btn" disabled={taskBusy} onClick={()=>openMonitorFor(rootId,profileId)}>监控此目录</button><button type="button" className="lh-ghost-btn" disabled={taskBusy} onClick={()=>navigate('rules')}>编辑规则</button><button type="button" className="lh-subtle-btn" disabled={taskBusy||!profiles.some(p=>p.id===profileId&&p.enabled!==false)} onClick={()=>void previewScanned()}>生成整理预览</button></div></div>}
- <RulesPanel profileManagerRequest={profileManagerRequest} onPreviewProfile={targetRootId=>{if(targetRootId)setRootId(targetRootId);void previewScanned(targetRootId,'规则管理');}} draftSeed={ruleDraftSeed} onDraftSeedHandled={()=>setRuleDraftSeed(undefined)} openRequest={ruleOpenRequest} returnTaskLabel={returnTask?.profileName} onReturnTask={returnToTask} onRootsChange={inlineRoots} defaults={configuration?.values} active={page==='rules'} rules={rules} roots={roots} rootId={rootId} activeFolderName={activeFolderName} folderUnassigned={isFolderUnassigned} sharedRootNames={sharedRootNames} onCreateDedicatedProfile={createDedicatedProfile} onReuseProfile={id=>{if(rootId)bindFolderProfile(rootId,id);setProfileId(id);}} onDuplicateAsDedicated={duplicateAsDedicated} profiles={profiles} profileId={profileId} call={call} onProfileChange={handleProfileChange} onRefresh={refreshRules} onSave={saveRule} onDelete={deleteRule} onToggle={toggleRule} onDuplicate={async id=>{await call('rule_duplicate',{id});await refreshRules();}}/>
+ {page==='scanner'&&scan&&!scan.cancelled&&!busy&&<div className="lh-scan-foot"><span>{root?.name||(root?displayPath(root.path):'')}</span><div className="lh-scan-foot-actions"><button type="button" className="lh-ghost-btn" disabled={taskBusy} onClick={()=>navigate('duplicates')}>查重</button><button type="button" className="lh-ghost-btn" disabled={taskBusy} onClick={()=>openMonitorFor(rootId,folderBoundProfileId||profileId)}>监控此目录</button><button type="button" className="lh-ghost-btn" disabled={taskBusy} onClick={()=>navigate('rules')}>编辑规则</button><button type="button" className="lh-subtle-btn" disabled={taskBusy||!profiles.some(p=>p.id===profileId&&p.enabled!==false)} onClick={()=>void previewScanned()}>生成整理预览</button></div></div>}
+ <RulesPanel profileManagerRequest={profileManagerRequest} onPreviewProfile={targetRootId=>{if(targetRootId)setRootId(targetRootId);void previewScanned(targetRootId,'规则管理');}} draftSeed={ruleDraftSeed} onDraftSeedHandled={()=>setRuleDraftSeed(undefined)} openRequest={ruleOpenRequest} returnTaskLabel={returnTask?.profileName} onReturnTask={returnToTask} onRootsChange={inlineRoots} defaults={configuration?.values} active={page==='rules'} rules={rules} roots={roots} rootId={rootId} activeFolderName={activeFolderName} folderEmptyMode={folderEmptyMode} sharedRootNames={sharedRootNames} copySources={copySources} onCopyRulesFromSource={copyRulesFromSource} onImportTemplateIntoFolder={importTemplateIntoFolder} onDuplicateAsDedicated={duplicateAsDedicated} profiles={profiles} profileId={profileId} call={call} onProfileChange={handleProfileChange} onRefresh={refreshRules} onSave={saveRule} onDelete={deleteRule} onToggle={toggleRule} onDuplicate={async id=>{await call('rule_duplicate',{id});await refreshRules();}}/>
  {page==='organizer'&&previewOrigin&&<div className="preview-origin"><span>{previewOrigin.label} / 整理预览</span><button disabled={taskBusy} onClick={returnToSource}>返回{previewOrigin.label}</button></div>}
- <OrganizerPanel onCreateRuleFromFile={(op,preview,mode)=>createRuleFromFilePath(op.source,mode,preview.batch)} onMonitor={openMonitorFor} onQuickLook={(rId,rel)=>setQuickLook({rootId:rId,relativePath:rel})} onHistory={id=>viewHistory(id,false)} onUndoBatch={id=>viewHistory(id,true)} roots={roots} permissionUpdate={permissionUpdate} onRootsChange={inlineRoots} onEditRule={editTaskRule} onEditRules={()=>navigate('rules')} rootPath={roots.find(r=>r.id===rootId)?.path} pageSize={configuration?.values.previewPageSize||200} active={page==='organizer'} rootId={rootId} profileId={profileId} profileEnabled={profiles.find(p=>p.id===profileId)?.enabled!==false} contextKey={`${rootId}|${profileId}|${scan?.id}|${planRevision}`} call={call} onBusy={setTaskBusy} onFinished={filesChanged} initialPreview={initialPreview}/>
+ <OrganizerPanel onCreateRuleFromFile={(op,preview,mode)=>createRuleFromFilePath(op.source,mode,preview.batch)} onMonitor={openMonitorFor} onQuickLook={(rId,rel)=>setQuickLook({rootId:rId,relativePath:rel})} onHistory={id=>viewHistory(id,false)} onUndoBatch={id=>viewHistory(id,true)} roots={roots} permissionUpdate={permissionUpdate} onRootsChange={inlineRoots} onEditRule={editTaskRule} onEditRules={()=>navigate('rules')} rootPath={roots.find(r=>r.id===rootId)?.path} activeFolderName={activeFolderName} folderHasNoRules={folderEmptyMode} pageSize={configuration?.values.previewPageSize||200} active={page==='organizer'} rootId={rootId} profileId={profileId} profileEnabled={profiles.find(p=>p.id===profileId)?.enabled!==false} contextKey={`${rootId}|${profileId}|${scan?.id}|${planRevision}`} call={call} onBusy={setTaskBusy} onFinished={filesChanged} initialPreview={initialPreview}/>
  <TasksPanel deferInput={setupOpen||welcomeOpen||setupChecking} active={page==='tasks'} roots={roots} call={call} profiles={profiles} profileId={profileId} onProfile={handleProfileChange} onCount={setQueueCount} onAccepted={async()=>{setRoots(await call<Root[]>('root_list'));}} onPreview={p=>{openPreview(p,'待处理');setMessage('所选内容的预览已生成；其他目录预览保留在待处理');}}/>
  <FolderMonitorPanel currentRootId={rootId} currentProfileId={profileId} createRequest={monitorCreateRequest} onCreateRequestHandled={()=>setMonitorCreateRequest(undefined)} onDefaults={()=>{setMonitorDefaultsRequest(v=>v+1);navigate('settings');}} defaults={configuration?.values} active={page==='monitor'} call={call} roots={roots} profiles={profiles} onPick={pick} onRootsChange={inlineRoots} onPreview={p=>openPreview(p,'监控记录 · '+(roots.find(r=>r.id===p.batch.rootId)?.name||'目录'))} onHistory={batchId=>{if(batchId)viewHistory(batchId);else{setHistoryRefresh(v=>v+1);navigate('history');}}}/>
  {(page==='history'||page==='exceptions')&&<div className="lh-workspace-bar" data-tauri-drag-region role="region" aria-label="历史与恢复视图"><div className="lh-folder-crumb" data-tauri-drag-region><strong data-tauri-drag-region>历史与恢复</strong></div><span className="lh-bar-sep" aria-hidden="true"/><div className="lh-workspace-tabs" role="tablist" aria-label="历史与异常视图"><button type="button" role="tab" aria-selected={page==='history'} className={page==='history'?'is-active':''} onClick={()=>navigate('history')}>全部历史</button><button type="button" role="tab" aria-selected={page==='exceptions'} className={page==='exceptions'?'is-active':''} onClick={()=>navigate('exceptions')}>异常中心{!!navigationStatus.attention?.total&&<span className="lh-tab-count">{navigationStatus.attention.total>999?'999+':navigationStatus.attention.total}</span>}</button></div><div className="lh-drag-spacer" data-tauri-drag-region/></div>}
- <HistoryPanel onOpenRequestHandled={()=>setHistoryOpenRequest(undefined)} openRequest={historyOpenRequest} pageSize={configuration?.values.previewPageSize||200} active={page==='history'||page==='exceptions'} exceptions={page==='exceptions'} onPreview={p=>openPreview(p,page==='exceptions'?'异常中心':'历史记录')} refreshKey={historyRefresh} call={call} onBusy={setTaskBusy} onChanged={filesChanged}/>
+ <HistoryPanel roots={roots} onOpenRequestHandled={()=>setHistoryOpenRequest(undefined)} openRequest={historyOpenRequest} pageSize={configuration?.values.previewPageSize||200} active={page==='history'||page==='exceptions'} exceptions={page==='exceptions'} onPreview={p=>openPreview(p,page==='exceptions'?'异常中心':'历史记录')} refreshKey={historyRefresh} call={call} onBusy={setTaskBusy} onChanged={filesChanged}/>
  <DuplicatesPanel onQuickLook={(rId,rel)=>setQuickLook({rootId:rId,relativePath:rel})} fileRevision={fileRevision} active={page==='duplicates'} rootId={rootId} rootAccess={root?.access} profileId={profileId} call={call} onBusy={setTaskBusy} onPreview={p=>openPreview(p,'重复文件检测')}/>
  <SettingsPanel themeMode={themeMode} onThemeModeChange={setThemeMode} monitorDefaultsRequest={monitorDefaultsRequest} directoriesRequest={directoriesRequest} helpRequest={helpRequest} onSetup={()=>setSetupOpen(true)} onReplayGuide={replayGuide} onOpenHistory={()=>navigate('history')} onOpenPage={navigate} hasSandbox={hasSandbox} onLaunchSandbox={launchSandbox} onCleanupSandbox={cleanupSandbox} snapshot={configuration} onSaved={applyConfiguration} profiles={profiles} profileId={profileId} onProfileChange={handleProfileChange} onRefreshProfiles={refreshRules} onStatus={(dirty,working,localDirty)=>{setSettingsDirty(dirty);setSettingsWorking(working);setSettingsLocalDirty(localDirty);}} onActions={actions=>{settingsActions.current=actions;}} active={page==='settings'} roots={roots} busy={busy||taskBusy} call={call} onPick={pick} onRootsChange={value=>{setRoots(value);setRootId(id=>value.some(r=>r.id===id)?id:'');setPlanRevision(v=>v+1);}}/>
  {scan&&scan.warnings.length>0&&page==='scanner'&&<details className="warnings"><summary>{scan.warnings.length} 条扫描异常（最多保留 500 条）</summary>{scan.warnings.map((w,i)=><div key={i}>{w}</div>)}</details>}
@@ -488,7 +536,7 @@ export function App(){
  <SpotlightTour open={tourOpen&&!welcomeOpen&&!setupOpen&&!upgradeOpen} page={page} onNavigate={p=>{navigate(p);}} onClose={()=>{setTourOpen(false);}}/>
  <QuickLookModal target={quickLook} call={call} onClose={()=>setQuickLook(null)} onStep={quickLookIdx>=0?stepQuickLook:undefined} canPrev={quickLookIdx>0} canNext={quickLookIdx>=0&&quickLookIdx<scannerFiles.length-1}/>
  <EmptyFoldersModal open={emptyFoldersOpen} root={root} call={call} onClose={()=>setEmptyFoldersOpen(false)} onCleaned={n=>{setScan(null);setMessage(`已安全清理 ${n} 个空文件夹`);}}/>
- <CommandPalette open={cmdkOpen} onClose={()=>setCmdkOpen(false)} onNavigate={p=>{navigate(p);}} roots={roots} rootId={rootId} onRootChange={id=>{if(busy||taskBusy||settingsWorking||editSessions.some(s=>s.busy))return;if(!navigate('scanner'))return;setInitialPreview(null);setRootId(id);}} profiles={profiles} profileId={profileId} onProfileChange={id=>{if(busy||taskBusy||settingsWorking||editSessions.some(s=>s.busy))return;if(page==='settings'&&settingsDirty){setMessage('请先保存或放弃当前设置草稿后再切换方案');return;}setInitialPreview(null);setProfileId(id);}} themeMode={themeMode} resolvedTheme={resolvedTheme} busy={busy||taskBusy||settingsWorking||editSessions.some(s=>s.busy)} onToggleTheme={()=>setThemeMode(resolvedTheme==='dark'?'light':'dark')} onScan={()=>{if(!navigate('scanner'))return;void startRef.current();}} onEmptyFolders={()=>{if(!navigate('scanner'))return;setEmptyFoldersOpen(true);}} onReplayGuide={replayGuide} onOpenHelp={openHelp}/>
+ <CommandPalette open={cmdkOpen} onClose={()=>setCmdkOpen(false)} onNavigate={p=>{navigate(p);}} roots={roots} rootId={rootId} onRootChange={id=>{if(busy||taskBusy||settingsWorking||editSessions.some(s=>s.busy))return;if(!navigate('scanner'))return;selectFolderFromSidebar(id);}} onOpenProfileManager={()=>{if(busy||taskBusy||settingsWorking||editSessions.some(s=>s.busy))return;if(!navigate('rules'))return;setProfileManagerRequest({tab:'settings',revision:Date.now()});}} themeMode={themeMode} resolvedTheme={resolvedTheme} busy={busy||taskBusy||settingsWorking||editSessions.some(s=>s.busy)} onToggleTheme={()=>setThemeMode(resolvedTheme==='dark'?'light':'dark')} onScan={()=>{if(!navigate('scanner'))return;void startRef.current();}} onEmptyFolders={()=>{if(!navigate('scanner'))return;setEmptyFoldersOpen(true);}} onReplayGuide={replayGuide} onOpenHelp={openHelp}/>
  <footer><span className={busy?'status-dot busy':'status-dot'}/><span>{message}</span>{incomingDrop&&page!=='tasks'&&<button type="button" className="footer-action-link" onClick={()=>{setIncomingDrop(null);navigate('tasks');}}>前往待处理队列检查</button>}<span className="footer-right">{selected&&<span>{selected}</span>}<span>FileFlow V{navigationStatus.version}</span></span></footer></main></div>;
 }
 

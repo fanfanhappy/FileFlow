@@ -163,6 +163,18 @@ pub fn profile_from_template(
     Ok(id)
 }
 #[tauri::command]
+pub fn profile_import_template_rules(
+    template_id: String,
+    profile_id: String,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<usize, String> {
+    let mut c = s.db.lock().map_err(|e| e.to_string())?;
+    let count = fileflow::profiles::import_template_rules(&mut c, &template_id, &profile_id)?;
+    configuration_changed(&app);
+    Ok(count)
+}
+#[tauri::command]
 pub async fn preview_create(
     root_id: String,
     profile_id: String,

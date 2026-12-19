@@ -89,7 +89,7 @@ test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 a
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='app_info')return{version:'4.2.0',buildTimestamp:'1796260000',executable:'D:\\FileFlow.exe',dataDirectory:'D:\\Data',upgradeMode:'installer'};
    if(cmd==='root_list')return roots;
-   if(cmd==='profiles_list')return[{id:'default',name:'默认方案',enabled:true,rootIds:[],monitorEnabled:false,intervalSeconds:60},{id:'photos',name:'照片归档',enabled:true,rootIds:[],monitorEnabled:false,intervalSeconds:60}];
+   if(cmd==='profiles_list')return[{id:'default',name:'默认方案',enabled:true,rootIds:['r1'],monitorEnabled:false,intervalSeconds:60},{id:'photos',name:'照片归档',enabled:true,rootIds:['r2'],monitorEnabled:false,intervalSeconds:60}];
    if(cmd==='rules_list')return rules;
    if(cmd==='scan_latest')return scan;
    if(cmd==='preview_create'||cmd==='preview_rebuild'||cmd==='preview_page')return preview;

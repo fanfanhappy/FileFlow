@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {Command,Folder,ListFilter,Moon,Play,Search,Settings,Sparkles,Sun,FolderX,HelpCircle,ArrowRight} from 'lucide-react';
-import type {Profile,Root} from './domain';
+import {Command,Folder,ListFilter,Moon,Play,Search,Settings,SlidersHorizontal,Sparkles,Sun,FolderX,HelpCircle,ArrowRight} from 'lucide-react';
+import type {Root} from './domain';
 import {displayPath} from './Presentation';
 
 export type PaletteCommand={
@@ -14,16 +14,14 @@ export type PaletteCommand={
  run:()=>void;
 };
 
-export function CommandPalette({open,onClose,onNavigate,roots,rootId,onRootChange,profiles,profileId,onProfileChange,themeMode,resolvedTheme,onToggleTheme,busy=false,onScan,onEmptyFolders,onReplayGuide,onOpenHelp}:{
+export function CommandPalette({open,onClose,onNavigate,roots,rootId,onRootChange,onOpenProfileManager,themeMode,resolvedTheme,onToggleTheme,busy=false,onScan,onEmptyFolders,onReplayGuide,onOpenHelp}:{
  open:boolean;
  onClose:()=>void;
  onNavigate:(page:string)=>void;
  roots:Root[];
  rootId:string;
  onRootChange:(id:string)=>void;
- profiles:Profile[];
- profileId:string;
- onProfileChange:(id:string)=>void;
+ onOpenProfileManager?:()=>void;
  themeMode:'light'|'dark'|'system';
  resolvedTheme:'light'|'dark';
  onToggleTheme:()=>void;
@@ -69,33 +67,22 @@ export function CommandPalette({open,onClose,onNavigate,roots,rootId,onRootChang
    {id:'act-empty',group:'快捷操作',label:'清理空文件夹',hint:hasRoot?(busy?'任务进行中':'仅删除确认后的空目录'):'请先选择授权目录',keywords:'empty clean 空文件夹',icon:<FolderX size={14}/>,disabled:!hasRoot||busy,run:()=>{onEmptyFolders();}},
    {id:'act-theme',group:'快捷操作',label:resolvedTheme==='dark'?'切换为浅色主题':'切换为深色主题',hint:`当前：${themeMode==='system'?`跟随系统（${resolvedTheme==='dark'?'深色':'浅色'}）`:themeMode==='dark'?'深色':'浅色'}`,keywords:'dark light theme 深色 浅色 暗黑',icon:resolvedTheme==='dark'?<Sun size={14}/>:<Moon size={14}/>,run:onToggleTheme},
    {id:'act-guide',group:'快捷操作',label:'重新播放交互式新手引导',hint:'聚光灯分步演示',keywords:'guide tour 引导 新手',icon:<Sparkles size={14}/>,disabled:busy,run:onReplayGuide},
+   ...(onOpenProfileManager?[{id:'act-profiles',group:'快捷操作',label:'管理规则方案与模板（高级）',hint:'查看、导出、备份全部规则方案',keywords:'profile scheme 方案 模板 备份',icon:<SlidersHorizontal size={14}/>,disabled:busy,run:onOpenProfileManager}]:[]),
   ];
   for(const r of roots){
    list.push({
     id:`root-${r.id}`,
-    group:'切换授权目录',
+    group:'切换文件夹',
     label:r.name||displayPath(r.path),
-    hint:r.id===rootId?'当前目录':displayPath(r.path),
-    keywords:`root directory 目录 ${r.path}`,
+    hint:r.id===rootId?'当前文件夹':displayPath(r.path),
+    keywords:`root directory 目录 文件夹 ${r.path}`,
     icon:<Folder size={14}/>,
     disabled:busy,
     run:()=>{onRootChange(r.id);},
    });
   }
-  for(const p of profiles){
-   list.push({
-    id:`profile-${p.id}`,
-    group:'切换规则方案',
-    label:p.name,
-    hint:p.id===profileId?'当前方案':p.enabled===false?'已停用':'点击切换',
-    keywords:`profile scheme 方案 ${p.name}`,
-    icon:<ListFilter size={14}/>,
-    disabled:busy,
-    run:()=>onProfileChange(p.id),
-   });
-  }
   return list;
- },[roots,rootId,hasRoot,busy,profiles,profileId,themeMode,resolvedTheme,onNavigate,onRootChange,onProfileChange,onToggleTheme,onScan,onEmptyFolders,onReplayGuide,onOpenHelp]);
+ },[roots,rootId,hasRoot,busy,themeMode,resolvedTheme,onNavigate,onRootChange,onOpenProfileManager,onToggleTheme,onScan,onEmptyFolders,onReplayGuide,onOpenHelp]);
 
  const filtered=useMemo(()=>{
   const q=query.trim().toLowerCase();
@@ -134,7 +121,7 @@ export function CommandPalette({open,onClose,onNavigate,roots,rootId,onRootChang
     <input
      ref={inputRef}
      value={query}
-     placeholder="搜索功能、切换目录或方案、切换深色模式…"
+     placeholder="搜索功能、切换文件夹、扫描或切换深浅主题…"
      aria-label="搜索命令"
      onChange={e=>setQuery(e.target.value)}
      onKeyDown={e=>{

@@ -85,7 +85,9 @@ test('deep conditions retain disabled combination choices and native keyboard sk
 });
 
 test('workspace profile menu wraps long names without widening the workspace and stays bounded after resize',async({page})=>{
- const profile=page.getByRole('combobox',{name:'当前规则方案',exact:true});
+ await page.getByRole('button',{name:'文件夹监控',exact:false}).click();await page.getByRole('button',{name:'新建监控',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'设置文件夹监控',exact:true});
+ const profile=dialog.getByRole('combobox',{name:'绑定方案',exact:true});
  for(const [width,height] of [[1380,810],[1000,650]]){
   await page.setViewportSize({width,height});await boundedPicker(page,profile);
   await page.screenshot({path:`work/selects/directory-${width}.png`});await page.keyboard.press('End');await page.keyboard.press('Enter');
@@ -112,7 +114,8 @@ test('monitor configuration and global settings share the bounded picker inside 
 test('classic rendering fallback preserves native options, labels and selected values',async({page})=>{
  // Simulate the classic appearance path; this does not replace testing an old runtime.
  await page.addStyleTag({content:'select,select::picker(select){appearance:auto!important}'});
- const profile=page.getByRole('combobox',{name:'当前规则方案',exact:true});await profile.selectOption('profile-34');
+ await page.getByRole('button',{name:'文件夹监控',exact:false}).click();await page.getByRole('button',{name:'新建监控',exact:true}).click();
+ const profile=page.getByRole('dialog',{name:'设置文件夹监控',exact:true}).getByRole('combobox',{name:'绑定方案',exact:true});await profile.selectOption('profile-34');
  await expect(profile).toHaveValue('profile-34');await expect(profile.locator('option')).toHaveCount(35);
  expect((await profile.boundingBox())!.x+(await profile.boundingBox())!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });

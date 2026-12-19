@@ -796,6 +796,7 @@ fn main() {
             commands::profile_restore,
             commands::profile_templates,
             commands::profile_from_template,
+            commands::profile_import_template_rules,
             commands::preview_create,
             commands::preview_page,
             commands::preview_selection,

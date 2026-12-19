@@ -87,7 +87,7 @@ test('history keeps the last requested batch and shows retry failures inside its
  await page.evaluate(()=>{const api=(window as any).__TAURI_INTERNALS__,original=api.invoke;api.invoke=async(cmd:string,args:any)=>{if(cmd==='batch_retry')throw Error('模拟重试失败');const value=await original(cmd,args);if(cmd==='preview_page'){await new Promise(r=>setTimeout(r,args.id==='h1'?500:20));value.batch={...value.batch,profileName:args.id};}return value;};});
  await openModule(page,'history');
  const buttons=page.getByRole('button',{name:'查看详情',exact:true});await buttons.first().click();await buttons.nth(1).click();
- const dialog=page.getByRole('dialog',{name:'操作批次详情',exact:true});await expect(dialog.locator('.detail-batch-heading strong')).toHaveText('h2');await page.waitForTimeout(550);await expect(dialog.locator('.detail-batch-heading strong')).toHaveText('h2');
+ const dialog=page.getByRole('dialog',{name:'操作批次详情',exact:true});await expect(dialog.locator('.detail-batch-title')).toContainText('h2');await page.waitForTimeout(550);await expect(dialog.locator('.detail-batch-title')).toContainText('h2');
  await dialog.getByRole('button',{name:'检查 / 重试未完成项',exact:true}).click();await expect(dialog.getByRole('alert')).toContainText('模拟重试失败');
 });
 test('scan progress does not repeatedly release and acquire record leases',async({page})=>{
@@ -115,14 +115,14 @@ test('module filters, authorization tools, monitor records and input proposals o
  }
  for(const [width,height] of [[1440,1000],[1000,650]]){
   await page.setViewportSize({width,height});
-  for(const id of ['rules','organizer','exceptions','history']){
+  for(const id of ['organizer','exceptions','history']){
    await openModule(page,id);
    if(id==='organizer')await page.getByRole('button',{name:'生成预览',exact:true}).click();
    if(id==='history'||id==='exceptions'){
     const filterDetails=page.locator('.history-page:visible .lh-history-more-filter');
     if(!await filterDetails.evaluate(el=>(el as HTMLDetailsElement).open))await filterDetails.locator('>summary').click();
    }
-   await inspect(page.locator(id==='rules'?'.lh-workspace-bar':'.workflow-page:visible'));
+   await inspect(page.locator('.workflow-page:visible'));
    if(id==='history'||id==='exceptions'){
     const filterDetails=page.locator('.history-page:visible .lh-history-more-filter');
     if(await filterDetails.evaluate(el=>(el as HTMLDetailsElement).open))await filterDetails.locator('>summary').click();

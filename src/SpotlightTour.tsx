@@ -41,7 +41,7 @@ export const tourSteps:TourStep[]=[
   page:'rules',
   selector:'[data-tour="rules-toolbar"]',
   title:'定制规则或直接套模板',
-  body:'规则按顺序从上到下首次命中生效。点「+ 新建规则 ▾」可直接选常用积木或套用场景模板，还能点「试跑」先看覆盖率。',
+  body:'每个文件夹的规则相互独立、互不串台，按顺序自上而下首次命中生效。点「+ 新建规则 ▾」可添加常用积木或套用场景模板，还能点「试跑」先看覆盖率。',
   tip:'💡 内置微信按月归档 / 下载整理 / 发票报销模板',
   prefer:'bottom',
  },

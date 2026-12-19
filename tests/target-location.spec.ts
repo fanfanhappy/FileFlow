@@ -12,7 +12,7 @@ test.beforeEach(async({page})=>{
    if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='root_list')return structuredClone(roots);
-   if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];
+   if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:['source'],monitorEnabled:false,intervalSeconds:60}];
    if(cmd==='rules_list')return structuredClone(rules);
    if(cmd==='queue_list'||cmd==='preview_list')return[];if(cmd==='scan_latest'||cmd==='drop_pending')return null;
    if(cmd==='target_pick')return pick==='child'?{ticket:'child-ticket',path:'D:\\资料库\\中文子目录',rootId:'archive',folder:'中文子目录',access:'readOnly'}:{ticket:'new-ticket',path:'E:\\新目标',rootId:null,folder:'.',access:null};

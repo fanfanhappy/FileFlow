@@ -58,7 +58,7 @@ test('directory records are opened from their card and only preview the selected
  await filter.selectOption('pending');await expect(table.locator('tbody tr')).toHaveCount(1);
  await filter.selectOption('all');await expect(table.locator('tbody tr')).toHaveCount(3);
  await filter.selectOption('pending');await table.getByRole('button',{name:'检查预览',exact:true}).click();
- await expect(dialog).not.toBeVisible();await expect(page.locator('.lh-organizer-page')).toBeVisible();await expect(page.locator('.lh-workspace-bar')).toContainText('下载目录分类');
+ await expect(dialog).not.toBeVisible();await expect(page.locator('.lh-organizer-page')).toBeVisible();await expect(page.locator('.lh-workspace-bar')).toContainText('下载目录');
  await page.getByRole('button',{name:'返回监控记录 · 下载目录',exact:true}).click();await expect(dialog).toBeVisible();await expect(filter).toHaveValue('pending');
  const calls=await page.evaluate(()=>(window as any).presentationCalls);
  expect(calls.filter((c:any)=>c.cmd==='preview_resume').map((c:any)=>c.args.id)).toEqual(['preview-batch']);

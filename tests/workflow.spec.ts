@@ -80,12 +80,11 @@ test('write access requires confirmation; compound rule and monitored profile sa
  await permissions.getByRole('checkbox').check();await permissions.getByRole('button',{name:'确认变更'}).click();
  await expect(page.getByText('读写授权',{exact:true})).toBeVisible();
  await expect(page.getByRole('status')).toContainText('自动整理需重新授权');
- await page.locator('aside').getByRole('button',{name:/^测试目录/}).click();await page.getByRole('button',{name:'管理规则方案',exact:true}).click();
+ await page.locator('aside').getByRole('button',{name:/^测试目录/}).click();await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'管理规则方案',exact:true}).click();
  const scheme=page.getByRole('dialog',{name:'管理规则方案',exact:true});
  await scheme.getByRole('button',{name:'＋ 新建方案'}).click();await scheme.getByLabel('方案名称',{exact:true}).fill('发票方案');
- await scheme.getByLabel('D:\\Disposable',{exact:true}).check();await scheme.locator('.legacy-monitor-details > summary').click();await scheme.getByLabel('监听目录变化，仅生成待确认任务').check();
- await scheme.getByLabel('检查间隔（秒，最小30）').fill('30');await scheme.getByRole('button',{name:'保存方案'}).click();
- await expect(scheme).toHaveCount(0);await expect(page.getByRole('combobox',{name:'当前规则方案',exact:true})).toHaveValue('default');await page.getByRole('combobox',{name:'当前规则方案',exact:true}).selectOption(await page.evaluate(()=>(window as any).savedProfiles()[1].id));
+ await scheme.getByLabel('D:\\Disposable',{exact:true}).check();await scheme.getByRole('button',{name:'保存方案'}).click();
+ await expect(scheme).toHaveCount(0);await page.getByRole('button',{name:'管理规则方案',exact:true}).click();await expect(scheme.getByRole('button',{name:/^默认方案/})).toContainText('当前');await scheme.getByRole('button',{name:/^发票方案/}).click();await scheme.getByRole('button',{name:'使用此方案',exact:true}).click();
  await page.getByRole('button',{name:'新建规则',exact:true}).click();const rule=page.getByRole('dialog',{name:'编辑规则',exact:true});
  await rule.getByLabel('规则名称',{exact:true}).fill('多条件归档');await rule.getByRole('combobox',{name:'文件属性',exact:true}).selectOption('all');
  await rule.getByRole('combobox',{name:'文件属性',exact:true}).nth(1).selectOption('extensions');await rule.getByLabel('扩展名（用逗号分隔）').fill('pdf,docx');
@@ -96,5 +95,5 @@ test('write access requires confirmation; compound rule and monitored profile sa
  await page.screenshot({path:'work/expanded-rule-editor.png',fullPage:true});
  await rule.getByRole('button',{name:'验证并保存'}).click();await expect(rule).toHaveCount(0);
  const saved=await page.evaluate(()=>(window as any).savedRules()[0]);expect(saved.condition).toEqual({type:'all',conditions:[{type:'extensions',values:['pdf','docx']},{type:'nameGlob',value:'发票*'}]});expect(saved.action).toBe('copy');expect(saved.conflict).toBe('autoRename');
- const monitored=await page.evaluate(()=>(window as any).savedProfiles()[1]);expect(monitored.monitorEnabled).toBe(true);expect(monitored.rootIds).toEqual(['root']);
+ const monitored=await page.evaluate(()=>(window as any).savedProfiles()[1]);expect(monitored.monitorEnabled).toBe(false);expect(monitored.rootIds).toEqual(['root']);
 });

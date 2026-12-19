@@ -183,6 +183,37 @@ pub fn from_template(c: &mut Connection, id: &str) -> Result<String, String> {
     tx.commit().map_err(|e| e.to_string())?;
     Ok(result)
 }
+pub fn import_template_rules(
+    c: &mut Connection,
+    template_id: &str,
+    target_profile_id: &str,
+) -> Result<usize, String> {
+    let exists: bool = c
+        .query_row(
+            "SELECT 1 FROM profiles WHERE id=?1",
+            [target_profile_id],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+    if !exists {
+        return Err("目标规则方案不存在".into());
+    }
+    let rules = build_template_rules(template_id, target_profile_id)?;
+    let count = rules.len();
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    for rule in rules {
+        tx.execute(
+            "INSERT INTO rules VALUES(?1,?2)",
+            params![
+                rule.id,
+                serde_json::to_string(&rule).map_err(|e| e.to_string())?
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(count)
+}
 pub(crate) fn insert_template(c: &Connection, id: &str) -> Result<String, String> {
     let template = templates()
         .into_iter()
@@ -196,6 +227,24 @@ pub(crate) fn insert_template(c: &Connection, id: &str) -> Result<String, String
         monitor_enabled: false,
         interval_seconds: 60,
     };
+    let rules = build_template_rules(id, &profile.id)?;
+    organizer::save_profile(c, &profile)?;
+    for rule in rules {
+        c.execute(
+            "INSERT INTO rules VALUES(?1,?2)",
+            params![
+                rule.id,
+                serde_json::to_string(&rule).map_err(|e| e.to_string())?
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(profile.id)
+}
+fn build_template_rules(id: &str, target_profile_id: &str) -> Result<Vec<core::Rule>, String> {
+    if !templates().iter().any(|t| t.id == id) {
+        return Err("模板不存在".into());
+    }
     let specifications: Vec<(&str, serde_json::Value, &str)> = match id {
         "downloads" => vec![
             (
@@ -286,7 +335,7 @@ pub(crate) fn insert_template(c: &Connection, id: &str) -> Result<String, String
             "归档/{year}",
         )],
     };
-    organizer::save_profile(c, &profile)?;
+    let mut out = Vec::with_capacity(specifications.len());
     for (idx, (name, condition, folder)) in specifications.into_iter().enumerate() {
         // Backend sorts rules by priority descending (higher number wins first);
         // catch-all ("always") gets the lowest priority (1) so specific rules always match first.
@@ -295,26 +344,17 @@ pub(crate) fn insert_template(c: &Connection, id: &str) -> Result<String, String
         } else {
             200 - (idx as i32) * 10
         };
-        let mut value = serde_json::json!({"id":uuid::Uuid::new_v4().to_string(),"name":name,"enabled":true,"priority":priority,"condition":condition,"profileId":profile.id,"action":"move","targetFolder":folder,"renameTemplate":"{name}","conflict":"skip"});
+        let mut value = serde_json::json!({"id":uuid::Uuid::new_v4().to_string(),"name":name,"enabled":true,"priority":priority,"condition":condition,"profileId":target_profile_id,"action":"move","targetFolder":folder,"renameTemplate":"{name}","conflict":"skip"});
         if id == "archive" {
             value["actions"] = serde_json::json!([{"action":"move","targetFolder":folder},{"action":"copy","targetFolder":"备份/{year}/{month}"}]);
             value["name"] = serde_json::json!("旧文档归档并备份");
-        }
-        if id == "archive" {
             value["condition"] = serde_json::json!({"type":"all","conditions":[value["condition"].clone(),{"type":"not","condition":{"type":"any","conditions":[{"type":"subdirectory","value":"归档"},{"type":"subdirectory","value":"备份"}]}}]});
         }
         let rule: core::Rule = serde_json::from_value(value).map_err(|e| e.to_string())?;
         core::validate_rule(&rule)?;
-        c.execute(
-            "INSERT INTO rules VALUES(?1,?2)",
-            params![
-                rule.id,
-                serde_json::to_string(&rule).map_err(|e| e.to_string())?
-            ],
-        )
-        .map_err(|e| e.to_string())?;
+        out.push(rule);
     }
-    Ok(profile.id)
+    Ok(out)
 }
 #[cfg(test)]
 mod tests {
@@ -389,5 +429,20 @@ mod tests {
                     .enabled
             );
         }
+    }
+    #[test]
+    fn import_template_rules_appends_to_target_profile_without_creating_extra_profile() {
+        let mut c = db();
+        let before_profiles = organizer::profiles(&c).unwrap().len();
+        let count = import_template_rules(&mut c, "wechat", "default").unwrap();
+        assert_eq!(count, 5);
+        assert_eq!(organizer::profiles(&c).unwrap().len(), before_profiles);
+        let default_rules: Vec<_> = organizer::load_rules(&c)
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.settings.profile_id == "default")
+            .collect();
+        assert_eq!(default_rules.len(), 5);
+        assert!(import_template_rules(&mut c, "wechat", "missing-id").is_err());
     }
 }
