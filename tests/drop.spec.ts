@@ -9,7 +9,7 @@ test('native drop proposal needs explicit read permission and opens a scoped rea
   Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:(event:string,id:number)=>listeners.get(event)?.delete(id)}});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{transformCallback:(callback:any)=>{callbacks.set(++sequence,callback);return sequence;},invoke:async(cmd:string,args:any)=>{
    if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
-   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
+   if(cmd==='preview_blocked_write_roots')return [];if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='plugin:event|listen'){const set=listeners.get(args.event)||new Set<number>();set.add(args.handler);listeners.set(args.event,set);return args.handler;}
    if(cmd==='plugin:event|unlisten')return;
    if(cmd==='preview_list')return[];if(cmd==='scan_latest')return null;if(cmd==='duplicates_latest')return null;
@@ -26,7 +26,7 @@ test('native drop proposal needs explicit read permission and opens a scoped rea
  await expect(page.getByRole('dialog',{name:'选择整理方案',exact:true})).not.toBeVisible();await page.locator('aside').getByRole('button',{name:/^待处理队列/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();
  const modal=page.getByRole('dialog',{name:'选择整理方案',exact:true});
  await expect(modal).toContainText('D:\\Temporary');
- await expect(modal.getByRole('button',{name:'生成整理预览'})).toBeEnabled();
+ await expect(modal.getByRole('button',{name:'生成整理预览'})).toBeDisabled();await modal.getByRole('combobox',{name:'使用整理规则'}).selectOption('default');await expect(modal.getByRole('button',{name:'生成整理预览'})).toBeEnabled();
  expect(await page.evaluate(()=>(window as any).acceptedDrops())).toBe(0);
  await modal.getByRole('button',{name:'生成整理预览'}).click();
  await expect(modal).toHaveCount(0);await expect(page.getByRole('button',{name:'执行所选 0 项',exact:true})).toBeDisabled();await expect(page.getByText('only.pdf',{exact:true})).toBeVisible();

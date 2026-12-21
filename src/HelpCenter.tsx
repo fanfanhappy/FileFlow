@@ -36,7 +36,7 @@ const faqs:FaqItem[]=[
  {
   group:'start',
   q:'微信 / QQ、照片按拍摄年月或浏览器下载怎么快速配规则？',
-  a:'在「规则流」中可直接套用 6 套内置场景模板一键导入到当前目录（不影响其他文件夹），也可点「从其他目录复制规则」一键复用；规则条件支持「EXIF 拍摄日期 / 相机」「浏览器下载来源」「文本正文关键词」以及「嵌套条件组」。',
+  a:'在「整理规则」中可直接套用 6 套内置场景模板一键导入到当前目录（不影响其他文件夹），也可点「从其他目录复制规则」一键复用；规则条件支持「EXIF 拍摄日期 / 相机」「浏览器下载来源」「文本正文关键词」以及「嵌套条件组」。',
  },
  {
   group:'auto',
@@ -65,13 +65,18 @@ const faqs:FaqItem[]=[
  },
  {
   group:'safety',
+  q:'在哪里检查空文件夹？',
+  a:'在「文件」页面点击扫描按钮旁边的「…」更多文件操作，或右键点击左侧的授权文件夹，选择「检查空文件夹」；也可按 Ctrl + K 搜索该命令。打开窗口不会自动扫描或移除目录，移除前请核对范围并手动选择；只读目录与磁盘根目录只允许检查。',
+ },
+ {
+  group:'safety',
   q:'软件占用的内部空间变大了怎么安全清理？',
   a:'打开「设置与授权 → 备份与数据空间」，可以查看主库、WAL 日志、历史升级备份与目录暂存区占用。点击「清理旧缓存」「清理升级备份」或「优化数据库空间」仅回收内部缓存与压缩快照，绝不触碰用户文件与撤销凭据。',
  },
 ];
 
 const shortcutRows:[string,string][]=[
- ['Ctrl + K','打开快捷命令面板（秒切文件夹、扫描、清理空目录或切换深浅主题）'],
+ ['Ctrl + K','打开快捷命令面板（秒切文件夹、扫描、检查空文件夹或切换深浅主题）'],
  ['Space（空格）','在「文件」列表选中文件后快速预览图片或纯文本内容'],
  ['↑ / ↓','快速预览打开时切换上一个 / 下一个文件'],
  ['Esc','关闭当前预览弹窗、对话框或命令面板'],
@@ -238,7 +243,7 @@ export function HelpCenter({
     <div className="help-actions">
      {onLaunchSandbox&&<button type="button" className="button-accent" disabled={locked||sandboxBusy} onClick={()=>void runSandbox()}><Play size={14}/>{sandboxBusy?'正在准备演练目录…':hasSandbox?'打开安全演练目录':'创建安全演练目录（推荐）'}</button>}
      {hasSandbox&&onCleanupSandbox&&<button type="button" className="button-danger-quiet" disabled={locked||sandboxBusy} onClick={()=>setCleanupOpen(true)}><Trash2 size={14}/>移除演练目录…</button>}
-     <button type="button" disabled={locked} onClick={onReplayGuide}><Compass size={14}/>开始 8 步界面指引</button>
+     <button type="button" disabled={locked} onClick={onReplayGuide}><Compass size={14}/>查看界面操作指引</button>
      {onSetup&&<button type="button" disabled={locked} onClick={onSetup}><RotateCcw size={14}/>重新打开首次配置向导</button>}
     </div>
    </section>
@@ -249,7 +254,7 @@ export function HelpCenter({
      <article className="help-scenario-card">
       <div className="help-scenario-head"><span className="help-scenario-icon tone-blue"><SlidersHorizontal size={15}/></span><div><strong>整理下载与杂乱文档</strong><small>内置模板开箱即用</small></div></div>
       <div className="help-before-after"><span>发票.pdf · 截图.png · 资料.zip</span><ArrowRight size={12}/><b>自动归入 文档 / 图片 / 压缩包</b></div>
-      {onOpenPage&&<button type="button" className="help-scenario-link" disabled={locked} onClick={()=>onOpenPage('rules')}>去规则流套模板<ArrowRight size={13}/></button>}
+      {onOpenPage&&<button type="button" className="help-scenario-link" disabled={locked} onClick={()=>onOpenPage('rules')}>去整理规则套模板<ArrowRight size={13}/></button>}
      </article>
      <article className="help-scenario-card">
       <div className="help-scenario-head"><span className="help-scenario-icon tone-amber"><Files size={15}/></span><div><strong>揪出大文件与重复副本</strong><small>按真实内容 SHA-256 查重</small></div></div>
@@ -347,8 +352,8 @@ export function HelpCenter({
   {feedbackNotice&&<div className="settings-notice" role="status"><span>{feedbackNotice}</span><button type="button" className="settings-notice-close" aria-label="关闭提示" onClick={()=>setFeedbackNotice('')}>×</button></div>}
   {feedbackError&&<div className="error" role="alert">{feedbackError}</div>}
 
-  <Modal open={cleanupOpen} title="移除安全演练目录" description="仅删除带有 FileFlow 演练标记的示例目录及其中文件" tone="warning" busy={sandboxBusy} onClose={()=>setCleanupOpen(false)} actions={<><button disabled={sandboxBusy} onClick={()=>setCleanupOpen(false)}>取消</button><button className="primary" disabled={sandboxBusy} onClick={()=>void confirmCleanupSandbox()}>确认移除</button></>}>
-   <p>将从目录列表取消授权并彻底删除 <code>FileFlow_安全演练</code> 文件夹及其中的示例文件，不影响你的任何真实目录或规则方案。</p>
+  <Modal open={cleanupOpen} title="移除安全演练目录" description="仅移除内容未改变的原始示例文件，不递归删除其他文件" tone="warning" busy={sandboxBusy} onClose={()=>setCleanupOpen(false)} actions={<><button disabled={sandboxBusy} onClick={()=>setCleanupOpen(false)}>取消</button><button className="primary" disabled={sandboxBusy} onClick={()=>void confirmCleanupSandbox()}>确认移除</button></>}>
+   <p>仅当 <code>FileFlow_安全演练</code> 中没有陌生文件、修改过的示例或子目录时才移除。若已整理示例，请先撤销并移出自带文件。</p>
   </Modal>
  </div>;
 }

@@ -610,6 +610,20 @@ input.lh-flat-search::placeholder {
   gap: 4px;
   flex-shrink: 0;
 }
+.lh-folder-actions-trigger[aria-expanded="true"] {
+  background: var(--ff-surface-hover) !important;
+  color: var(--ff-ink) !important;
+}
+.panel-more-popover.lh-folder-actions-menu {
+  position: fixed;
+  top: 0;
+  right: auto;
+  left: 0;
+  z-index: 80;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+}
 .lh-sub-bar .panel-more-menu > summary {
   border: 0 !important;
   background: transparent !important;
@@ -1392,6 +1406,18 @@ input.lh-flat-search::placeholder {
 }
 .lh-org-search {
   max-width: 220px;
+}
+.lh-org-bar .lh-sub-bar-right {
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.lh-copy-menu-note {
+  padding: 4px 8px;
+  color: var(--ff-ink-secondary);
+  font-size: var(--ff-text-xs);
+  line-height: 1.5;
+  white-space: normal;
 }
 .lh-seg-filters {
   display: inline-flex;

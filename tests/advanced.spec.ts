@@ -16,12 +16,12 @@ test('rule testing refreshes explicitly but reuses one session for filters and p
    throw Error(cmd);
   }}});
  });
- await page.goto('/');await page.locator('aside').getByRole('button',{name:/^sample/}).click();await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
+ await page.goto('/');await page.locator('aside').getByRole('button',{name:/^sample/}).click();await page.getByRole('tab',{name:'整理规则'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByLabel('规则名称',{exact:true}).fill('我的未保存草稿');
- await editor.getByRole('button',{name:'试算所选目录',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-1-0.pdf');
+ await editor.getByRole('button',{name:'测试当前规则',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-1-0.pdf');
  await editor.getByRole('button',{name:'下一页',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-1-100.pdf');
  await editor.getByRole('combobox',{name:'测试结果筛选',exact:true}).selectOption('matched');await expect(editor.locator('.rule-test-report')).toContainText('test-1-0.pdf');
- await editor.getByRole('button',{name:'试算所选目录',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-2-0.pdf');
+ await editor.getByRole('button',{name:'测试当前规则',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('test-2-0.pdf');
  await expect(editor.getByLabel('规则名称',{exact:true})).toHaveValue('我的未保存草稿');
  const calls=await page.evaluate(()=>(window as any).freshnessCalls);const requests=calls.filter((c:any)=>c.cmd==='rule_test');
  expect(requests.map((c:any)=>c.args.testId)).toEqual([null,'test-1','test-1',null]);
@@ -34,9 +34,9 @@ test('visual advanced condition and tester show unmatched reasons without execut
   if(cmd==='root_list')return[{id:'r',path:'D:\\sample',name:'sample'}];if(cmd==='profiles_list')return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];if(['rules_list','queue_list','preview_list'].includes(cmd))return[];if(cmd==='scan_latest')return null;
   if(cmd==='rule_test')return{matched:0,total:1,offset:0,rows:[{operation:{id:'o',source:'invoice.pdf',target:'',targetRootName:'sample',state:'unmatched',action:'ignore',reasons:['创建时间不在区间'],matchedRules:[]},explanation:{condition:JSON.stringify(args.rule.condition),matched:false,actual:'创建时间：2026-01-01',children:[]}}]};throw Error(cmd);
  }}});});
- await page.goto('/');await page.locator('aside').getByRole('button',{name:/^sample/}).click();await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
+ await page.goto('/');await page.locator('aside').getByRole('button',{name:/^sample/}).click();await page.getByRole('tab',{name:'整理规则'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByRole('combobox',{name:'文件属性',exact:true}).selectOption('createdPeriod');await editor.getByRole('combobox',{name:'选项',exact:true}).selectOption('month');
- await editor.getByRole('button',{name:'试算所选目录',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('invoice.pdf');await expect(editor.locator('.rule-test-report')).toContainText('不执行');await editor.getByText('查看条件判断',{exact:true}).click();await expect(editor.locator('.test-fail')).toContainText('不满足');
+ await editor.getByRole('button',{name:'测试当前规则',exact:true}).click();await expect(editor.locator('.rule-test-report')).toContainText('invoice.pdf');await expect(editor.locator('.rule-test-report')).toContainText('不执行');await editor.getByText('查看条件判断',{exact:true}).click();await expect(editor.locator('.test-fail')).toContainText('不满足');
  const filter=editor.getByRole('combobox',{name:'测试结果筛选',exact:true});await filter.click();expect((await openPickerMetrics(page)).rect.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);await page.keyboard.press('Escape');
  await filter.selectOption('unmatched');await expect(editor.locator('.rule-test-report')).toContainText('创建时间不在区间');
 });
@@ -57,8 +57,8 @@ test('long rule test results scroll inside the report while filters, paging and 
   }}});
  });
  await page.goto('/');await page.locator('aside').getByRole('button',{name:/^示例资料/}).click();
- await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
- const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByRole('button',{name:'试算所选目录',exact:true}).click();
+ await page.getByRole('tab',{name:'整理规则'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
+ const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByRole('button',{name:'测试当前规则',exact:true}).click();
  for(const [width,height] of [[1440,1000],[1000,650]]){
   await page.setViewportSize({width,height});const report=editor.locator('.rule-test-report'),table=report.locator('.record-table-wrap');
   await report.scrollIntoViewIfNeeded();

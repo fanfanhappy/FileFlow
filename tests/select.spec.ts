@@ -42,7 +42,7 @@ async function boundedPicker(page:Page,select:Locator){
 }
 
 test('rule condition picker scrolls inside the window, flips above low controls and leaves the dialog in place',async({page})=>{
- await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
+ await page.getByRole('tab',{name:'整理规则'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true}),select=editor.getByRole('combobox',{name:'文件属性',exact:true});
  for(const [width,height] of [[1440,1000],[1000,650],[1000,560]]){
   await page.setViewportSize({width,height});await select.scrollIntoViewIfNeeded();
@@ -64,7 +64,7 @@ test('rule condition picker scrolls inside the window, flips above low controls 
 });
 
 test('keyboard opens, navigates and commits a rule choice, while Escape only dismisses the picker',async({page})=>{
- await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
+ await page.getByRole('tab',{name:'整理规则'}).click();await page.getByRole('button',{name:'新建规则',exact:true}).click();
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true}),select=editor.getByRole('combobox',{name:'文件属性',exact:true});
  await select.focus();await page.keyboard.press('Space');await expect.poll(()=>select.evaluate(el=>el.matches(':open'))).toBe(true);
  await page.keyboard.press('Home');await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
@@ -77,7 +77,7 @@ test('keyboard opens, navigates and commits a rule choice, while Escape only dis
 
 test('deep conditions retain disabled combination choices and native keyboard skips them',async({page})=>{
  await page.setViewportSize({width:1000,height:650});
- await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'编辑规则：深层组合条件',exact:true}).click();
+ await page.getByRole('tab',{name:'整理规则'}).click();await page.getByRole('button',{name:'编辑规则：深层组合条件',exact:true}).click();
  const select=page.getByRole('dialog',{name:'编辑规则',exact:true}).getByRole('combobox',{name:'文件属性',exact:true}).last();
  await boundedPicker(page,select);await expect(select.locator('option:disabled')).toHaveCount(3);
  expect((await select.boundingBox())!.width).toBeGreaterThan(140);await page.screenshot({path:'work/selects/deep-condition.png'});
@@ -87,7 +87,7 @@ test('deep conditions retain disabled combination choices and native keyboard sk
 test('workspace profile menu wraps long names without widening the workspace and stays bounded after resize',async({page})=>{
  await page.getByRole('button',{name:'文件夹监控',exact:false}).click();await page.getByRole('button',{name:'新建监控',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'设置文件夹监控',exact:true});
- const profile=dialog.getByRole('combobox',{name:'绑定方案',exact:true});
+ const profile=dialog.getByRole('combobox',{name:'适用规则（旧方案兼容）',exact:true});
  for(const [width,height] of [[1380,810],[1000,650]]){
   await page.setViewportSize({width,height});await boundedPicker(page,profile);
   await page.screenshot({path:`work/selects/directory-${width}.png`});await page.keyboard.press('End');await page.keyboard.press('Enter');
@@ -115,7 +115,7 @@ test('classic rendering fallback preserves native options, labels and selected v
  // Simulate the classic appearance path; this does not replace testing an old runtime.
  await page.addStyleTag({content:'select,select::picker(select){appearance:auto!important}'});
  await page.getByRole('button',{name:'文件夹监控',exact:false}).click();await page.getByRole('button',{name:'新建监控',exact:true}).click();
- const profile=page.getByRole('dialog',{name:'设置文件夹监控',exact:true}).getByRole('combobox',{name:'绑定方案',exact:true});await profile.selectOption('profile-34');
- await expect(profile).toHaveValue('profile-34');await expect(profile.locator('option')).toHaveCount(35);
+ const profile=page.getByRole('dialog',{name:'设置文件夹监控',exact:true}).getByRole('combobox',{name:'适用规则（旧方案兼容）',exact:true});await profile.selectOption('profile-34');
+ await expect(profile).toHaveValue('profile-34');await expect(profile.locator('option')).toHaveCount(36);
  expect((await profile.boundingBox())!.x+(await profile.boundingBox())!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });

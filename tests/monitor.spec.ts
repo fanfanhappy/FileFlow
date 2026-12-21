@@ -15,7 +15,7 @@ test('Chinese monitor requires explicit automatic authority and supports pause/r
  throw Error(cmd);
  }}});});
  await page.goto('/');await page.locator('aside').getByRole('button',{name:/^文件夹监控/}).click();await page.getByRole('button',{name:'新建监控',exact:true}).click();const dialog=page.getByRole('dialog',{name:'设置文件夹监控',exact:true});
- await dialog.getByLabel('文件稳定时间（秒）',{exact:true}).fill('45');await dialog.getByLabel('排除目录', {exact:false}).fill('临时下载\n备份');await dialog.getByLabel('扫描子文件夹',{exact:true}).uncheck();
+ await dialog.getByText('高级：扫描与文件稳定时间',{exact:true}).click();await dialog.getByLabel('文件稳定时间（秒）',{exact:true}).fill('45');await dialog.getByLabel('排除目录', {exact:false}).fill('临时下载\n备份');await dialog.getByLabel('扫描子文件夹',{exact:true}).uncheck();
  await dialog.getByLabel('自动整理稳定文件，无需逐次确认',{exact:true}).check();const save=dialog.getByRole('button',{name:'确认授权并保存',exact:true});await expect(save).toBeDisabled();await dialog.getByLabel('我明确授权此监控按当前方案自动整理上述范围内的稳定文件。',{exact:true}).check();await expect(save).toBeEnabled();
  // Changing the scope invalidates the checkbox confirmation.
  await dialog.getByLabel('文件稳定时间（秒）',{exact:true}).fill('30');await expect(save).toBeDisabled();await dialog.getByLabel('我明确授权此监控按当前方案自动整理上述范围内的稳定文件。',{exact:true}).check();await save.click();await expect(dialog).toHaveCount(0);

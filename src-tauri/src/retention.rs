@@ -724,48 +724,32 @@ pub fn pin(c: &Connection, kind: &str, id: &str, value: bool) -> Result<()> {
 pub fn shrink_legacy_payloads(c: &mut Connection) -> Result<u64> {
     let mut updated = 0u64;
     let tx = sql(c.transaction_with_behavior(TransactionBehavior::Immediate))?;
-    updated += sql(tx.execute(
-        "DELETE FROM operations WHERE state='unmatched' AND batch_id IN (SELECT id FROM batches WHERE status IN ('discarded','superseded'))",
-        [],
-    ))? as u64;
-
-    for table in ["scans", "preview_snapshots"] {
-        let mut q = sql(tx.prepare(&format!(
-            "SELECT id, payload FROM {table} WHERE length(CAST(payload AS BLOB)) > 16384 AND substr(ltrim(payload), 1, 8) != '{{\"_ffz\":'"
-        )))?;
-        let items: Vec<(String, String)> = sql(q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))))?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|e| e.to_string())?;
-        drop(q);
-        for (id, payload) in items {
-            if let Ok(scan) = crate::compact_json::decode::<core::Scan>(&payload) {
-                if let Ok(encoded) = crate::compact_json::encode_scan(&scan) {
-                    if encoded.len() + 256 < payload.len() {
-                        sql(tx.execute(
-                            &format!("UPDATE {table} SET payload=?1 WHERE id=?2"),
-                            params![encoded, id],
-                        ))?;
-                        updated += 1;
-                    }
-                }
-            }
-        }
-    }
-
-    let mut q = sql(tx.prepare(
-        "SELECT id, payload FROM duplicate_reports WHERE length(CAST(payload AS BLOB)) > 16384 AND substr(ltrim(payload), 1, 8) != '{\"_ffz\":'",
-    ))?;
-    let reports: Vec<(String, String)> = sql(q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| e.to_string())?;
-    drop(q);
-    for (id, payload) in reports {
-        if let Ok(rep) = crate::compact_json::decode::<crate::duplicates::Report>(&payload) {
-            if let Ok(encoded) = crate::compact_json::encode_duplicate_report(&rep) {
+    for table in ["scans", "preview_snapshots", "duplicate_reports"] {
+        let mut last = i64::MIN;
+        loop {
+            // Bound memory to one large legacy payload instead of reading the whole table.
+            let mut q = sql(tx.prepare(&format!(
+                "SELECT rowid, payload FROM {table} WHERE rowid>?1 AND length(CAST(payload AS BLOB)) > 16384 AND substr(ltrim(payload), 1, 8) != '{{\"_ffz\":' ORDER BY rowid LIMIT 1"
+            )))?;
+            let mut rows = sql(q.query([last]))?;
+            let Some(row) = sql(rows.next())? else { break };
+            let rowid: i64 = sql(row.get(0))?;
+            let payload: String = sql(row.get(1))?;
+            drop(rows);
+            drop(q);
+            last = rowid;
+            let encoded = if table == "duplicate_reports" {
+                crate::compact_json::decode::<crate::duplicates::Report>(&payload)
+                    .and_then(|report| crate::compact_json::encode_duplicate_report(&report))
+            } else {
+                crate::compact_json::decode::<core::Scan>(&payload)
+                    .and_then(|scan| crate::compact_json::encode_scan(&scan))
+            };
+            if let Ok(encoded) = encoded {
                 if encoded.len() + 256 < payload.len() {
                     sql(tx.execute(
-                        "UPDATE duplicate_reports SET payload=?1 WHERE id=?2",
-                        params![encoded, id],
+                        &format!("UPDATE {table} SET payload=?1 WHERE rowid=?2"),
+                        params![encoded, rowid],
                     ))?;
                     updated += 1;
                 }
@@ -805,6 +789,45 @@ mod tests {
             params![time, id],
         )
         .unwrap();
+    }
+    #[test]
+    fn shrink_only_compresses_and_keeps_discarded_preview_rows() {
+        let mut c = db();
+        let now = core::now();
+        for id in ["s1", "s2"] {
+            let large = json!({"id":id,"rootId":"r","entries":[],"warnings":["sample warning".repeat(4000)],"cancelled":false,"skipped":0,"timestamp":now}).to_string();
+            c.execute(
+                "INSERT INTO scans VALUES(?1,'r',?2,?3)",
+                params![id, large, now],
+            )
+            .unwrap();
+        }
+        batch(&c, "discarded", "s1", "discarded", now);
+        c.execute(
+            "INSERT INTO operations VALUES('unused','discarded',0,'unmatched','{}',NULL,NULL,NULL)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(shrink_legacy_payloads(&mut c).unwrap(), 2);
+        assert_eq!(
+            c.query_row(
+                "SELECT COUNT(*) FROM operations WHERE id='unused'",
+                [],
+                |r| r.get::<_, u64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        let payload: String = c
+            .query_row("SELECT payload FROM scans WHERE id='s2'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            crate::compact_json::decode::<core::Scan>(&payload)
+                .unwrap()
+                .warnings,
+            vec!["sample warning".repeat(4000)]
+        );
+        assert_eq!(shrink_legacy_payloads(&mut c).unwrap(), 0);
     }
     #[test]
     fn inventory_counts_actual_schema_and_keeps_latest_scope_and_unknown_legacy() {

@@ -302,10 +302,6 @@ pub fn change(
             sql(tx.execute("UPDATE batches SET status='discarded' WHERE status='preview' AND (json_extract(payload,'$.rootId')=?1 OR id IN (SELECT batch_id FROM operations WHERE json_extract(payload,'$.sourceRootId')=?1 OR json_extract(payload,'$.targetRootId')=?1))",[&root.id]))?;
         }
     }
-    let _ = tx.execute(
-        "DELETE FROM operations WHERE state='unmatched' AND batch_id IN (SELECT id FROM batches WHERE status IN ('discarded','superseded'))",
-        [],
-    );
     sql(tx.commit())?;
     organizer::roots(c)
 }

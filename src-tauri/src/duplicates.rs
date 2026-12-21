@@ -448,6 +448,44 @@ pub fn detect(
         bytes_hashed: final_bytes,
     })
 }
+#[derive(Serialize, Deserialize)]
+pub(crate) struct IsolationProof {
+    root_identity: String,
+    groups: Vec<IsolationGroup>,
+}
+#[derive(Serialize, Deserialize)]
+struct IsolationGroup {
+    hash: String,
+    selected: Vec<String>,
+    retained: Vec<DuplicateFile>,
+}
+impl IsolationProof {
+    pub(crate) fn lock_retained(
+        &self,
+        root: &secure::RootGuard,
+        source: &str,
+    ) -> Result<(String, secure::ParentGuard, secure::LockedFile), String> {
+        if root.fingerprint.id != self.root_identity {
+            return Err("重复检测目录已变化，请重新检测".into());
+        }
+        let group = self
+            .groups
+            .iter()
+            .find(|g| g.selected.iter().any(|path| path == source))
+            .ok_or("文件缺少重复检测凭据，请重新检测")?;
+        for original in &group.retained {
+            if let Ok((parent, mut file)) = secure::lock_file(root, &original.path, false) {
+                if file.fingerprint == original.fingerprint
+                    && secure::ensure_primary_stream_only(&file.file).is_ok()
+                    && secure::hash_file(&mut file.file).is_ok_and(|hash| hash == group.hash)
+                {
+                    return Ok((group.hash.clone(), parent, file));
+                }
+            }
+        }
+        Err("保留原件已缺失、变化或无法验证，请重新检测，副本未隔离".into())
+    }
+}
 pub fn isolation_preview(
     c: &mut rusqlite::Connection,
     report: &Report,
@@ -477,6 +515,7 @@ pub fn isolation_preview(
         return Err("当前方案不包含此目录，请切换适用方案".into());
     }
     let mut verified = HashSet::new();
+    let mut proof_groups = Vec::new();
     for group in &report.groups {
         let moving = group
             .files
@@ -489,6 +528,21 @@ pub fn isolation_preview(
         if moving >= group.files.len() {
             return Err("每组必须至少保留一份原件，不能全部隔离".into());
         }
+        proof_groups.push(IsolationGroup {
+            hash: group.hash.clone(),
+            selected: group
+                .files
+                .iter()
+                .filter(|f| selected.contains(&f.path))
+                .map(|f| f.path.clone())
+                .collect(),
+            retained: group
+                .files
+                .iter()
+                .filter(|f| !selected.contains(&f.path))
+                .cloned()
+                .collect(),
+        });
         // Recheck both retained originals and selected copies before creating any plan.
         for file in &group.files {
             let (_parent, mut current) = secure::lock_file(&guard, &file.path, false)?;
@@ -523,7 +577,17 @@ pub fn isolation_preview(
         rusqlite::params![scan.id, crate::compact_json::encode_scan(&scan)?],
     )
     .map_err(|e| e.to_string())?;
-    organizer::create_custom_preview(c, &scan, profile_id, Some(vec![rule]))
+    let proof = IsolationProof {
+        root_identity: report.root_identity.clone(),
+        groups: proof_groups,
+    };
+    organizer::create_custom_preview_with_metadata(
+        c,
+        &scan,
+        profile_id,
+        Some(vec![rule]),
+        serde_json::json!({"duplicateProof": proof}),
+    )
 }
 
 #[cfg(all(test, windows))]
@@ -602,6 +666,82 @@ mod tests {
         let undone = organizer::undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
         assert_eq!(undone.counts.get("undone"), Some(&1));
         assert_eq!(fs::read(dir.path().join("b.pdf")).unwrap(), b"same");
+    }
+    #[test]
+    fn isolation_execution_requires_unchanged_retained_original() {
+        for remove in [false, true] {
+            let (dir, mut c, r) = fixture();
+            let p = isolation_preview(&mut c, &r, &["b.pdf".into()], "default").unwrap();
+            if remove {
+                fs::remove_file(dir.path().join("a.pdf")).unwrap();
+            } else {
+                fs::write(dir.path().join("a.pdf"), b"new!").unwrap();
+            }
+            let result = organizer::execute(
+                &mut c,
+                &p.batch.id,
+                &p.batch.token,
+                &[p.rows[0].id.clone()],
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap();
+            assert_eq!(result.counts.get("failed"), Some(&1));
+            assert_eq!(fs::read(dir.path().join("b.pdf")).unwrap(), b"same");
+            assert!(!dir.path().join(&p.rows[0].target).exists());
+        }
+    }
+    #[test]
+    fn isolation_rechecks_selected_content_even_with_same_metadata() {
+        let (dir, mut c, r) = fixture();
+        let p = isolation_preview(&mut c, &r, &["b.pdf".into()], "default").unwrap();
+        let path = dir.path().join("b.pdf");
+        let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+        fs::write(&path, b"evil").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(mtime))
+            .unwrap();
+        let guard = secure::pin_root(dir.path()).unwrap();
+        let (_parent, file) = secure::lock_file(&guard, "b.pdf", false).unwrap();
+        assert_eq!(file.fingerprint, p.rows[0].fingerprint.clone().unwrap());
+        drop(file);
+        drop(_parent);
+        drop(guard);
+        let result = organizer::execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &[p.rows[0].id.clone()],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(result.counts.get("failed"), Some(&1));
+        assert_eq!(fs::read(&path).unwrap(), b"evil");
+        assert!(!dir.path().join(&p.rows[0].target).exists());
+    }
+    #[test]
+    fn old_isolation_preview_lacking_proof_is_rejected() {
+        let (dir, mut c, r) = fixture();
+        let p = isolation_preview(&mut c, &r, &["b.pdf".into()], "default").unwrap();
+        c.execute(
+            "UPDATE batches SET payload=json_remove(payload,'$.duplicateProof') WHERE id=?1",
+            [&p.batch.id],
+        )
+        .unwrap();
+        assert!(organizer::execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &[p.rows[0].id.clone()],
+            &AtomicBool::new(false),
+            |_| {}
+        )
+        .is_err());
+        assert!(dir.path().join("b.pdf").exists());
     }
     #[test]
     fn stale_files_and_readonly_permissions_are_enforced() {

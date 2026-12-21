@@ -430,9 +430,9 @@ pub fn is_supported_text_ext(ext: &str) -> bool {
     )
 }
 
-fn read_text_snippet_lower(path: &Path) -> Result<String, ()> {
+fn read_text_snippet_lower(path: &Path) -> Result<(String, bool), ()> {
     let mut f = open_regular_readonly(path)?;
-    let mut buf = vec![0u8; MAX_CONTENT_SCAN_BYTES];
+    let mut buf = vec![0u8; MAX_CONTENT_SCAN_BYTES + 1];
     let mut read = 0usize;
     while read < buf.len() {
         match f.read(&mut buf[read..]) {
@@ -441,11 +441,23 @@ fn read_text_snippet_lower(path: &Path) -> Result<String, ()> {
             Err(_) => return Err(()),
         }
     }
-    Ok(decode_text_lossy(&buf[..read]).to_lowercase())
+    let complete = read <= MAX_CONTENT_SCAN_BYTES;
+    let text = decode_text_lossy(&buf[..read.min(MAX_CONTENT_SCAN_BYTES)]).to_lowercase();
+    Ok((text, complete))
+}
+
+fn content_outcome(text: &str, complete: bool, needle: &str) -> core::MatchOutcome {
+    if text.contains(needle) {
+        core::MatchOutcome::Matched
+    } else if complete {
+        core::MatchOutcome::Unmatched
+    } else {
+        core::MatchOutcome::Indeterminate
+    }
 }
 
 /// Checks whether a supported plain-text file contains `needle` (case-insensitive, bounded to 512 KiB).
-/// Returns `Indeterminate` if the file cannot be safely opened or read so negated rules never falsely match it.
+/// Unsupported, unreadable or incompletely scanned content without a match is indeterminate.
 pub fn file_content_contains(path: &Path, needle: &str) -> core::MatchOutcome {
     let query = needle.trim().to_lowercase();
     if query.is_empty() {
@@ -453,16 +465,10 @@ pub fn file_content_contains(path: &Path, needle: &str) -> core::MatchOutcome {
     }
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     if !is_supported_text_ext(ext) {
-        return core::MatchOutcome::Unmatched;
+        return core::MatchOutcome::Indeterminate;
     }
     match read_text_snippet_lower(path) {
-        Ok(text) => {
-            if text.contains(&query) {
-                core::MatchOutcome::Matched
-            } else {
-                core::MatchOutcome::Unmatched
-            }
-        }
+        Ok((text, complete)) => content_outcome(&text, complete, &query),
         Err(()) => core::MatchOutcome::Indeterminate,
     }
 }
@@ -607,17 +613,13 @@ pub fn enrich_entries_for_rules(
                     for needle in &needs.content_needles {
                         entry
                             .content_matches
-                            .insert(needle.clone(), core::MatchOutcome::Unmatched);
+                            .insert(needle.clone(), core::MatchOutcome::Indeterminate);
                     }
                 } else {
                     match read_text_snippet_lower(&full) {
-                        Ok(text) => {
+                        Ok((text, complete)) => {
                             for needle in &needs.content_needles {
-                                let outcome = if text.contains(needle.as_str()) {
-                                    core::MatchOutcome::Matched
-                                } else {
-                                    core::MatchOutcome::Unmatched
-                                };
+                                let outcome = content_outcome(&text, complete, needle);
                                 entry.content_matches.insert(needle.clone(), outcome);
                             }
                         }
@@ -717,18 +719,33 @@ fn collect_empty_recursive(
     depth: usize,
     cancel: &std::sync::atomic::AtomicBool,
     out: &mut Vec<EmptyFolderItem>,
+    incomplete: &std::sync::atomic::AtomicUsize,
 ) -> Result<(bool, bool), String> {
     use std::sync::atomic::Ordering;
     if cancel.load(Ordering::Relaxed) {
         return Err("已取消空目录检测".into());
     }
     if depth > 128 {
+        incomplete.fetch_add(1, Ordering::Relaxed);
+        return Ok((false, false));
+    }
+    // Hold the current directory while traversing descendants, so a concurrent
+    // rename or reparse-point substitution cannot redirect the enumeration.
+    let Ok((_guard, meta, _)) = open_safe_directory(dir) else {
+        incomplete.fetch_add(1, Ordering::Relaxed);
+        return Ok((false, false));
+    };
+    if is_hidden_or_protected_dir(
+        dir.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+        &meta,
+    ) {
         return Ok((false, false));
     }
     let mut is_empty_tree = true;
     let mut has_any_child = false;
     let Ok(entries) = fs::read_dir(dir) else {
         // Never treat an unreadable directory as empty.
+        incomplete.fetch_add(1, Ordering::Relaxed);
         return Ok((false, true));
     };
     for child in entries {
@@ -737,12 +754,14 @@ fn collect_empty_recursive(
         }
         has_any_child = true;
         let Ok(child) = child else {
+            incomplete.fetch_add(1, Ordering::Relaxed);
             is_empty_tree = false;
             continue;
         };
         // DirEntry::metadata never follows symlinks on Windows and reuses FindNextFileW data
         // without opening a separate kernel handle for every file.
         let Ok(meta) = child.metadata() else {
+            incomplete.fetch_add(1, Ordering::Relaxed);
             is_empty_tree = false;
             continue;
         };
@@ -766,10 +785,11 @@ fn collect_empty_recursive(
             format!("{rel}/{name}")
         };
         let (child_empty, child_direct_empty) =
-            collect_empty_recursive(&child_path, &child_rel, depth + 1, cancel, out)?;
+            collect_empty_recursive(&child_path, &child_rel, depth + 1, cancel, out, incomplete)?;
         if child_empty {
             // Only open a pinned directory handle & capture OS fingerprint for actual empty candidates.
             let Ok((_dir_guard, dir_meta, fp)) = open_safe_directory(&child_path) else {
+                incomplete.fetch_add(1, Ordering::Relaxed);
                 is_empty_tree = false;
                 continue;
             };
@@ -801,6 +821,12 @@ pub fn scan_empty_folders_cancellable(
     root_path: &Path,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<Vec<EmptyFolderItem>, String> {
+    scan_empty_folders_report(root_path, cancel).map(|(items, _)| items)
+}
+pub fn scan_empty_folders_report(
+    root_path: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(Vec<EmptyFolderItem>, usize), String> {
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Mutex,
@@ -809,14 +835,17 @@ pub fn scan_empty_folders_cancellable(
     let entries = fs::read_dir(&guard.path)
         .map_err(|e| format!("读取目录失败 {}：{e}", guard.path.display()))?;
     let mut top_dirs = Vec::new();
+    let incomplete = AtomicUsize::new(0);
     for child in entries {
         if cancel.load(Ordering::Relaxed) {
             return Err("已取消空目录检测".into());
         }
         let Ok(child) = child else {
+            incomplete.fetch_add(1, Ordering::Relaxed);
             continue;
         };
         let Ok(meta) = child.metadata() else {
+            incomplete.fetch_add(1, Ordering::Relaxed);
             continue;
         };
         if core::special(&meta) || !meta.is_dir() {
@@ -833,7 +862,7 @@ pub fn scan_empty_folders_cancellable(
     if top_dirs.len() <= 1 {
         for (child_path, name) in top_dirs {
             let (child_empty, child_direct_empty) =
-                collect_empty_recursive(&child_path, &name, 1, cancel, &mut out)?;
+                collect_empty_recursive(&child_path, &name, 1, cancel, &mut out, &incomplete)?;
             if child_empty {
                 if let Ok((_dir_guard, dir_meta, fp)) = open_safe_directory(&child_path) {
                     if !is_hidden_or_protected_dir(&name, &dir_meta) {
@@ -843,6 +872,8 @@ pub fn scan_empty_folders_cancellable(
                             fingerprint: fp,
                         });
                     }
+                } else {
+                    incomplete.fetch_add(1, Ordering::Relaxed);
                 }
             }
         }
@@ -868,7 +899,14 @@ pub fn scan_empty_folders_cancellable(
                         let Some((child_path, name)) = top_dirs.get(idx) else {
                             break;
                         };
-                        match collect_empty_recursive(child_path, name, 1, cancel, &mut local) {
+                        match collect_empty_recursive(
+                            child_path,
+                            name,
+                            1,
+                            cancel,
+                            &mut local,
+                            &incomplete,
+                        ) {
                             Ok((true, direct_empty)) => {
                                 if let Ok((_dir_guard, dir_meta, fp)) =
                                     open_safe_directory(child_path)
@@ -880,6 +918,8 @@ pub fn scan_empty_folders_cancellable(
                                             fingerprint: fp,
                                         });
                                     }
+                                } else {
+                                    incomplete.fetch_add(1, Ordering::Relaxed);
                                 }
                             }
                             Ok((false, _)) => {}
@@ -915,7 +955,7 @@ pub fn scan_empty_folders_cancellable(
             .cmp(&a.path.matches('/').count())
             .then_with(|| a.path.cmp(&b.path))
     });
-    Ok(out)
+    Ok((out, incomplete.load(Ordering::Relaxed)))
 }
 
 /// Safely removes only explicitly confirmed, currently-empty subdirectories inside an authorized root.
@@ -960,8 +1000,16 @@ pub fn clean_empty_folders(
         };
         let name_str = name.to_string_lossy();
         let full = parent.path.join(name);
-        let Ok((dir_handle, meta, actual_fp)) = open_safe_directory(&full) else {
+        let Ok(dir_handle) = secure::open_directory_for_delete(&full) else {
             skipped.push(format!("{rel_str}（不存在、非普通目录或为重解析点）"));
+            continue;
+        };
+        let Ok(meta) = dir_handle.metadata() else {
+            skipped.push(format!("{rel_str}（无法读取目录属性）"));
+            continue;
+        };
+        let Ok(actual_fp) = secure::fingerprint(&dir_handle).map(|fp| fp.id) else {
+            skipped.push(format!("{rel_str}（无法验证目录身份）"));
             continue;
         };
         if is_hidden_or_protected_dir(&name_str, &meta) {
@@ -981,13 +1029,17 @@ pub fn clean_empty_folders(
         let is_still_empty = fs::read_dir(&full)
             .map(|mut rd| rd.next().is_none())
             .unwrap_or(false);
-        drop(dir_handle);
         if !is_still_empty {
             skipped.push(format!("{rel_str}（目录已非空，已跳过）"));
             continue;
         }
-        match fs::remove_dir(&full) {
-            Ok(()) => removed.push(rel_str),
+        // The OS rejects nonempty directories. The same verified handle is
+        // used for deletion, even if another process changes the path.
+        match secure::delete_handle(&dir_handle) {
+            Ok(()) => {
+                drop(dir_handle);
+                removed.push(rel_str);
+            }
             Err(e) => skipped.push(format!("{rel_str}（删除失败：{e}）")),
         }
     }
@@ -1094,7 +1146,7 @@ mod tests {
         fs::write(&pdf, b"%PDF-1.7 fake").unwrap();
         assert_eq!(
             file_content_contains(&pdf, "PDF"),
-            core::MatchOutcome::Unmatched
+            core::MatchOutcome::Indeterminate
         );
 
         // 3-valued Not(Indeterminate) test: must NOT falsely match!
@@ -1120,6 +1172,55 @@ mod tests {
             core::MatchOutcome::Indeterminate
         );
         assert!(!core::matches(&not_cond, &entry));
+        entry.abs_path = Some(pdf);
+        assert_eq!(
+            core::evaluate(&not_cond, &entry),
+            core::MatchOutcome::Indeterminate
+        );
+        let long = dir.path().join("long.txt");
+        let mut content = vec![b'x'; MAX_CONTENT_SCAN_BYTES];
+        content.extend_from_slice("发票".as_bytes());
+        fs::write(&long, &content).unwrap();
+        assert_eq!(
+            file_content_contains(&long, "发票"),
+            core::MatchOutcome::Indeterminate
+        );
+        assert_eq!(
+            file_content_contains(&long, "xxx"),
+            core::MatchOutcome::Matched
+        );
+        entry.abs_path = Some(long);
+        assert!(!core::matches(&not_cond, &entry));
+        let exact = dir.path().join("exact.txt");
+        fs::write(&exact, &content[..MAX_CONTENT_SCAN_BYTES]).unwrap();
+        assert_eq!(
+            file_content_contains(&exact, "发票"),
+            core::MatchOutcome::Unmatched
+        );
+        // The batch/monitor path precomputes outcomes; it must use the same three-valued logic.
+        let rule: core::Rule = serde_json::from_value(serde_json::json!({
+            "id":"content-test","name":"正文测试","enabled":true,"priority":100,
+            "condition": not_cond, "targetFolder":"docs","renameTemplate":"{name}",
+            "action":"move","conflict":"skip","preserveStructure":true
+        }))
+        .unwrap();
+        let mut scan = core::scan(
+            dir.path(),
+            "r1".into(),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        enrich_entries_for_rules(dir.path(), &mut scan.entries, std::slice::from_ref(&rule));
+        for name in ["report.pdf", "long.txt"] {
+            let item = scan.entries.iter().find(|e| e.name == name).unwrap();
+            assert_eq!(
+                item.content_matches.get("发票"),
+                Some(&core::MatchOutcome::Indeterminate)
+            );
+            assert!(!core::matches(&rule.condition, item));
+        }
+        let item = scan.entries.iter().find(|e| e.name == "exact.txt").unwrap();
+        assert!(core::matches(&rule.condition, item));
 
         // Online-only cloud placeholder attributes MUST be rejected by default
         assert!(core::is_unhydrated_cloud_placeholder(0x1000));

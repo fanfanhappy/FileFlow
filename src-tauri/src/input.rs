@@ -130,6 +130,7 @@ fn prepare_request(
     app: &tauri::AppHandle,
     id: &str,
     profile: &str,
+    known_only: bool,
 ) -> Result<Vec<organizer::Page>, String> {
     let s = app.state::<State>();
     let paths = s
@@ -139,8 +140,11 @@ fn prepare_request(
         .get(id)
         .cloned()
         .ok_or("外部请求已失效，请重新提交")?;
-    let result =
-        fileflow::external::prepare(&mut commands::open_db(app)?, &paths, profile, &s.cancel);
+    let result = if known_only {
+        fileflow::external::prepare_known(&mut commands::open_db(app)?, &paths, profile, &s.cancel)
+    } else {
+        fileflow::external::prepare(&mut commands::open_db(app)?, &paths, profile, &s.cancel)
+    };
     match &result {
         Ok(_) => {
             if let Err(error) = retire_request(app, id) {
@@ -218,6 +222,7 @@ pub async fn drop_preview(
     id: String,
     profile_id: String,
     confirmed: bool,
+    known_only: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<Vec<organizer::Page>, String> {
     if !confirmed {
@@ -231,7 +236,7 @@ pub async fn drop_preview(
     tauri::async_runtime::spawn_blocking(move || {
         let s = app.state::<State>();
         let _guard = BusyGuard(&s.busy);
-        prepare_request(&app, &id, &profile_id)
+        prepare_request(&app, &id, &profile_id, known_only.unwrap_or(false))
     })
     .await
     .map_err(|e| e.to_string())?

@@ -1,4 +1,4 @@
-use super::{BusyGuard, State};
+use super::{BusyGuard, Kind, State};
 use fileflow::{core, organizer};
 use rusqlite::{params, Connection};
 use serde::Serialize;
@@ -94,9 +94,19 @@ pub fn profile_save(
     s: tauri::State<State>,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    let c = s.db.lock().map_err(|e| e.to_string())?;
-    organizer::save_profile(&c, &profile)?;
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("请先完成当前文件任务，再保存规则方案".into());
+    }
+    let _guard = BusyGuard(&s.busy);
+    let mut c = s.db.lock().map_err(|e| e.to_string())?;
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    organizer::save_profile(&tx, &profile)?;
+    if let [root_id] = profile.root_ids.as_slice() {
+        fileflow::folder_monitor::rebind_dedicated(&tx, root_id, &profile.id)?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
     configuration_changed(&app);
+    let _ = app.emit("fileflow:queue-updated", ());
     Ok(())
 }
 #[tauri::command]
@@ -163,13 +173,51 @@ pub fn profile_from_template(
     Ok(id)
 }
 #[tauri::command]
-pub fn profile_import_template_rules(
-    template_id: String,
-    profile_id: String,
+pub fn profile_make_dedicated(
+    root_id: String,
+    source_id: String,
+    name: String,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("请先完成当前文件任务，再转换独立规则".into());
+    }
+    let _guard = BusyGuard(&s.busy);
+    let mut c = s.db.lock().map_err(|e| e.to_string())?;
+    let id = fileflow::profiles::make_dedicated(&mut c, &root_id, &source_id, &name)?;
+    configuration_changed(&app);
+    let _ = app.emit("fileflow:queue-updated", ());
+    Ok(id)
+}
+#[tauri::command]
+pub fn profile_copy_folder_rules(
+    root_id: String,
+    source_id: String,
+    target_id: String,
     s: tauri::State<State>,
     app: tauri::AppHandle,
 ) -> Result<usize, String> {
     let mut c = s.db.lock().map_err(|e| e.to_string())?;
+    let count = fileflow::profiles::copy_folder_rules(&mut c, &source_id, &target_id, &root_id)?;
+    configuration_changed(&app);
+    Ok(count)
+}
+#[tauri::command]
+pub fn profile_import_template_rules(
+    template_id: String,
+    profile_id: String,
+    root_id: String,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<usize, String> {
+    let mut c = s.db.lock().map_err(|e| e.to_string())?;
+    if !organizer::profiles(&c)?
+        .iter()
+        .any(|p| p.id == profile_id && p.root_ids == [root_id.as_str()])
+    {
+        return Err("请先为当前目录创建独立方案，再导入模板规则".into());
+    }
     let count = fileflow::profiles::import_template_rules(&mut c, &template_id, &profile_id)?;
     configuration_changed(&app);
     Ok(count)
@@ -197,16 +245,47 @@ pub async fn preview_create(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+pub async fn preview_expand_selection(
+    id: String,
+    selected: Vec<String>,
+    app: tauri::AppHandle,
+) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        organizer::expand_selection(&open_db(&app)?, &id, &selected)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn preview_blocked_write_roots(
+    id: String,
+    app: tauri::AppHandle,
+) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        organizer::blocked_write_roots(&open_db(&app)?, &id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 pub async fn preview_page(
     id: String,
     offset: u64,
     filter: String,
+    search: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<organizer::Page, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let c = open_db(&app)?;
         let size = fileflow::settings::get(&c)?.values.preview_page_size;
-        organizer::page(&c, &id, offset, size, &filter)
+        organizer::search_page(
+            &c,
+            &id,
+            offset,
+            size,
+            &filter,
+            search.as_deref().unwrap_or(""),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -229,22 +308,25 @@ pub async fn rule_test(
     root_id: String,
     rule: core::Rule,
     test_id: Option<String>,
+    job_id: String,
     offset: Option<u64>,
     filter: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<fileflow::rule_testing::Page, String> {
+    let task = if test_id.is_none() {
+        let s = app.state::<State>();
+        Some(s.tasks.start(&s.busy, Kind::RuleTest, job_id)?)
+    } else {
+        None
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let c = open_db(&app)?;
         let s = app.state::<State>();
         let id = if let Some(id) = test_id {
             id
         } else {
-            if s.busy.swap(true, Ordering::SeqCst) {
-                return Err("已有任务进行中，请稍后再试算".into());
-            }
-            let _guard = BusyGuard(&s.busy);
-            s.cancel.store(false, Ordering::SeqCst);
-            let session = fileflow::rule_testing::start(&c, &root_id, &rule, &s.cancel)?;
+            let task = task.as_ref().ok_or("试算任务未启动")?;
+            let session = fileflow::rule_testing::start(&c, &root_id, &rule, &task.signals.cancel)?;
             s.rule_tests
                 .lock()
                 .map_err(|e| e.to_string())?
@@ -262,6 +344,10 @@ pub async fn rule_test(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub fn rule_test_cancel(job_id: String, s: tauri::State<State>) {
+    s.tasks.signal(Kind::RuleTest, &job_id, false);
 }
 #[tauri::command]
 pub async fn rule_sample_files(
@@ -294,28 +380,28 @@ pub async fn plan_execute(
     token: String,
     selected: Vec<String>,
     confirmed: bool,
+    job_id: String,
     app: tauri::AppHandle,
 ) -> Result<organizer::Page, String> {
     if !confirmed {
         return Err("请先明确确认本次文件操作".into());
     }
     let s = app.state::<State>();
-    if s.busy.swap(true, Ordering::SeqCst) {
-        return Err("已有任务进行中".into());
+    let task = s.tasks.start(&s.busy, Kind::Execute, job_id)?;
+    if let Ok(mut p) = s.operation_progress.lock() {
+        *p = None;
     }
-    s.cancel.store(false, Ordering::SeqCst);
-    s.pause.store(false, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
         let s = app.state::<State>();
-        let _guard = BusyGuard(&s.busy);
+        let task = task;
         let mut c = open_db(&app)?;
         organizer::execute_controlled(
             &mut c,
             &id,
             &token,
             &selected,
-            &s.cancel,
-            Some(&s.pause),
+            &task.signals.cancel,
+            Some(&task.signals.pause),
             |p| {
                 if let Ok(mut current) = s.operation_progress.lock() {
                     *current = Some(p);
@@ -327,12 +413,14 @@ pub async fn plan_execute(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub fn operation_progress(s: tauri::State<State>) -> Option<organizer::Progress> {
-    s.operation_progress.lock().ok()?.clone()
+pub fn operation_progress(job_id: String, s: tauri::State<State>) -> Option<organizer::Progress> {
+    s.tasks.read_if_active(Kind::Execute, &job_id, || {
+        s.operation_progress.lock().ok()?.clone()
+    })
 }
 #[tauri::command]
-pub fn operation_cancel(s: tauri::State<State>) {
-    s.cancel.store(true, Ordering::SeqCst);
+pub fn operation_cancel(job_id: String, s: tauri::State<State>) {
+    s.tasks.signal(Kind::Execute, &job_id, false);
 }
 #[tauri::command]
 pub async fn history_list(
@@ -572,18 +660,19 @@ pub fn attention_review(
 }
 
 #[tauri::command]
-pub fn operation_pause(s: tauri::State<State>) {
-    s.pause.store(true, Ordering::SeqCst);
+pub fn operation_pause(job_id: String, s: tauri::State<State>) {
+    s.tasks.signal(Kind::Execute, &job_id, true);
 }
 #[tauri::command]
 pub async fn plan_resume(
     id: String,
     token: String,
     confirmed: bool,
+    job_id: String,
     app: tauri::AppHandle,
 ) -> Result<organizer::Page, String> {
     let selected = organizer::resume_ids(&open_db(&app)?, &id)?;
-    plan_execute(id, token, selected, confirmed, app).await
+    plan_execute(id, token, selected, confirmed, job_id, app).await
 }
 #[tauri::command]
 pub async fn batch_retry(id: String, app: tauri::AppHandle) -> Result<organizer::Page, String> {

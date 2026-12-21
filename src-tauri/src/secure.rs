@@ -151,6 +151,31 @@ pub(crate) fn open_directory(path: &Path) -> Result<File, String> {
     }
     Ok(file)
 }
+/// Open a directory with deletion rights, without sharing deletion or allowing
+/// reparse-point traversal. Keep this handle through the identity check and
+/// the non-recursive deletion; callers must also pin its parent chain.
+#[cfg(windows)]
+pub fn open_directory_for_delete(path: &Path) -> Result<File, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let file = OpenOptions::new()
+        .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | DELETE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|e| format!("无法锁定待删除目录：{e}"))?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if crate::core::special(&meta) || !meta.is_dir() {
+        return Err("拒绝非普通目录或重解析点".into());
+    }
+    Ok(file)
+}
+
+#[cfg(not(windows))]
+pub fn open_directory_for_delete(_path: &Path) -> Result<File, String> {
+    Err("目录清理仅支持 Windows".into())
+}
+
 #[cfg(windows)]
 pub(crate) fn final_path(file: &File) -> Result<PathBuf, String> {
     use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
@@ -463,6 +488,13 @@ fn copy_and_hash(source: &mut File, output: &mut File) -> Result<String, String>
 }
 pub fn transfer(
     request: Transfer<'_>,
+    journal: impl FnMut(&Receipt) -> Result<(), String>,
+) -> Result<Receipt, String> {
+    transfer_verified(request, None, journal)
+}
+pub(crate) fn transfer_verified(
+    request: Transfer<'_>,
+    expected_hash: Option<&str>,
     mut journal: impl FnMut(&Receipt) -> Result<(), String>,
 ) -> Result<Receipt, String> {
     let Transfer {
@@ -479,7 +511,7 @@ pub fn transfer(
     }
     let same_volume = source_file.fingerprint.id.split(':').next()
         == target_root.fingerprint.id.split(':').next();
-    if copy || !same_volume {
+    if copy || !same_volume || expected_hash.is_some() {
         ensure_primary_stream_only(&source_file.file)?;
     }
     let target_rel = normalize_relative(target)?;
@@ -508,6 +540,9 @@ pub fn transfer(
     };
     if !copy && same_volume {
         receipt.hash = hash_file(&mut source_file.file)?;
+        if expected_hash.is_some_and(|hash| hash != receipt.hash) {
+            return Err("副本内容已变化，请重新检测，未隔离".into());
+        }
         journal(&receipt)?;
         rename_handle(&source_file.file, &target_path)?;
         receipt.stage = "done".into();
@@ -540,6 +575,9 @@ pub fn transfer(
     let preparation = (|| {
         // Single-pass streaming copy + SHA-256 hash avoids reading large files twice.
         receipt.hash = copy_and_hash(&mut source_file.file, &mut output)?;
+        if expected_hash.is_some_and(|hash| hash != receipt.hash) {
+            return Err("副本内容已变化，请重新检测，未隔离".into());
+        }
         output.flush().map_err(|e| e.to_string())?;
         output.sync_all().map_err(|e| e.to_string())?;
         if hash_file(&mut output)? != receipt.hash {

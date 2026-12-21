@@ -12,7 +12,7 @@ test('Chinese profile manager enables/disables, creates templates and confirms d
  if(cmd==='profile_delete'){if(!args.confirmed)throw Error('需确认');profiles=profiles.filter(p=>p.id!==args.id);return;}
  throw Error(cmd);
  }}});});
- await page.goto('/');await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'管理规则方案',exact:true}).click();let dialog=page.getByRole('dialog',{name:'管理规则方案',exact:true});
+ await page.goto('/');await page.getByRole('tab',{name:'整理规则'}).click();await page.getByRole('button',{name:'管理规则方案',exact:true}).click();let dialog=page.getByRole('dialog',{name:'管理规则方案',exact:true});
  await dialog.getByLabel('启用此方案',{exact:true}).uncheck();await dialog.getByRole('button',{name:'保存方案',exact:true}).click();expect((await page.evaluate(()=>(window as any).profileWrites))[0].enabled).toBe(false);
  await page.getByRole('button',{name:'管理规则方案',exact:true}).click();await dialog.getByRole('button',{name:'常用模板',exact:true}).click();await expect(dialog).toContainText('尚不读取拍摄时间');await dialog.getByRole('button',{name:'创建模板副本',exact:true}).click();await expect(dialog).toHaveCount(0);
  await page.getByRole('button',{name:'管理规则方案',exact:true}).click();await dialog.getByRole('button',{name:/^照片整理/}).click();await expect(dialog.getByLabel('启用此方案',{exact:true})).not.toBeChecked();await dialog.getByRole('button',{name:'删除方案',exact:true}).click();await expect(dialog).toContainText('删除前自动备份');await dialog.getByRole('button',{name:'取消删除',exact:true}).click();await expect(dialog.getByLabel('方案名称',{exact:true})).toHaveValue('照片整理');await dialog.getByRole('button',{name:'删除方案',exact:true}).click();await dialog.getByRole('button',{name:'确认删除方案',exact:true}).click();await expect(dialog).toHaveCount(0);
@@ -55,7 +55,7 @@ test('folders keep independent rules without leaking sibling profiles and suppor
  await expect(page.getByRole('combobox',{name:'当前规则方案',exact:true})).toHaveCount(0);
  // Selecting Pictures shows Pictures' own rule
  await page.locator('aside').getByRole('button',{name:/^Pictures/}).click();
- await page.getByRole('tab',{name:'规则流'}).click();
+ await page.getByRole('tab',{name:'整理规则'}).click();
  await expect(page.getByRole('button',{name:'编辑规则：照片按拍摄年月整理',exact:true})).toBeVisible();
  // Switching to Videos MUST NOT leak Pictures' profile or rules
  await page.locator('aside').getByRole('button',{name:/^Videos/}).click();

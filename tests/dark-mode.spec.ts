@@ -115,21 +115,21 @@ test('dark mode has ZERO white leaks across every workspace, all 5 settings tabs
  await tabs.getByRole('tab',{name:'文件'}).click();
  await expect(page.locator('.lh-storage-strip')).toContainText('压缩包');
  await collectWhiteLeaks(page,'Scanner',allLeaks);
- await page.getByRole('button',{name:'清理空目录',exact:true}).click();
- await expect(page.locator('.empty-folder-list')).toContainText('纯空目录');
+ await expect(page.getByRole('button',{name:'清理空目录',exact:true})).toHaveCount(0);await page.keyboard.press('Control+k');await page.getByRole('option',{name:/^检查空文件夹/}).click();await page.getByRole('button',{name:'开始检查',exact:true}).click();
+ await expect(page.locator('.empty-folder-list')).toContainText('空文件夹');
  await expect(page.locator('.empty-folder-list')).toContainText('仅含空子目录');
- await expect(page.getByRole('dialog')).toContainText('不可从历史撤销');
- await expect(page.getByRole('button',{name:'永久移除所选 0 个空目录',exact:true})).toBeDisabled();
+ await expect(page.getByRole('dialog')).toContainText('无法从历史撤销');
+ await expect(page.getByRole('button',{name:'永久移除所选 0 个空文件夹',exact:true})).toBeDisabled();
  await collectWhiteLeaks(page,'Empty Folders Dialog',allLeaks);
  await page.getByRole('button',{name:'关闭',exact:true}).click();
 
  // 2. Rules (+ pipeline order + whole-profile simulation + hidden:false summary + Rule Editor + ProfilesManager)
- await tabs.getByRole('tab',{name:'规则流'}).click();
+ await tabs.getByRole('tab',{name:'整理规则'}).click();
  const cardTitles=page.locator('.compact-rule-card .compact-rule-top strong');
  await expect(cardTitles.nth(0)).toHaveText('非隐藏文档');
  await expect(cardTitles.nth(1)).toHaveText('兜底规则');
  await expect(page.locator('.compact-rule-card').nth(0)).toContainText('非隐藏文件');
- await page.getByRole('button',{name:'试跑',exact:true}).click();
+ await page.getByRole('button',{name:'检查规则匹配',exact:true}).click();
  await expect(page.locator('.lh-sim-strip')).toContainText('覆盖率 67%');
  await page.getByRole('button',{name:'未命中样本（1）',exact:true}).click();
  await expect(page.locator('.rule-sim-unmatched')).toContainText('misc/archive.zip');
@@ -144,7 +144,7 @@ test('dark mode has ZERO white leaks across every workspace, all 5 settings tabs
  await page.keyboard.press('Escape');
 
  // 3. Organizer + Tasks
- await tabs.getByRole('tab',{name:/^预览/}).click();
+ await tabs.getByRole('tab',{name:/^整理预览/}).click();
  await collectWhiteLeaks(page,'Organizer',allLeaks);
  await sidebar.getByRole('button',{name:/^待处理队列/}).click();
  await collectWhiteLeaks(page,'Tasks Queue',allLeaks);
@@ -158,7 +158,7 @@ test('dark mode has ZERO white leaks across every workspace, all 5 settings tabs
  await tabs.getByRole('tab',{name:'查重'}).click();
  await collectWhiteLeaks(page,'Duplicates',allLeaks);
  await page.getByRole('checkbox',{name:'隔离 a.jpg',exact:true}).check();
- await page.getByRole('button',{name:'一键选副本',exact:true}).click();
+ await page.getByRole('button',{name:'选择本页副本',exact:true}).click();
  await expect(page.getByRole('checkbox',{name:'隔离 a.jpg',exact:true})).not.toBeChecked();
  await expect(page.getByRole('checkbox',{name:'隔离 b.jpg',exact:true})).toBeChecked();
  await expect(page.locator('.lh-dup-sel-inline')).toContainText('2.0 KB');

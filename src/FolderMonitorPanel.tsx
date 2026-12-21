@@ -75,7 +75,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
  async function inspectRun(r:Run){if(!r.batchId)return;setBusy(true);setHistoryError('');try{const p=await call<Preview>('preview_resume',{id:r.batchId});onPreview(p);}catch(e){setHistoryError(String(e));}finally{setBusy(false);}}
  function profileForRoot(rId:string){
   if(!rId)return '';
-  const owned=profiles.find(p=>p.enabled!==false&&Array.isArray(p.rootIds)&&p.rootIds.length===1&&p.rootIds[0]===rId);
+  const owned=profiles.find(p=>Array.isArray(p.rootIds)&&p.rootIds.length===1&&p.rootIds[0]===rId);
   if(owned)return owned.id;
   const multi=profiles.find(p=>p.enabled!==false&&Array.isArray(p.rootIds)&&p.rootIds.includes(rId));
   return multi?multi.id:'';
@@ -84,16 +84,16 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
   const isForeign=(p:Profile)=>Array.isArray(p.rootIds)&&p.rootIds.length>0&&!p.rootIds.includes(rId);
   const owned=profileForRoot(rId);
   if(owned)return owned;
-  if(preferred){
+  if(roots.length===1&&preferred){
    const target=profiles.find(p=>p.id===preferred&&p.enabled!==false&&!isForeign(p));
    if(target)return target.id;
   }
-  return profiles.find(p=>p.id===defaults?.defaultProfileId&&p.enabled!==false&&!isForeign(p))?.id||profiles.find(p=>p.enabled!==false&&!isForeign(p))?.id||profiles.find(p=>p.enabled!==false)?.id||profiles[0]?.id||'default';
+  return roots.length===1?(profiles.find(p=>p.id===defaults?.defaultProfileId&&p.enabled!==false&&!isForeign(p))?.id||''):'';
  }
  function edit(m?:Monitor,seed?:{rootId?:string;profileId?:string}){
   if(!m&&!defaults)return;
   const preferredRoot=(seed?.rootId&&roots.some(r=>r.id===seed.rootId)?seed.rootId:'')||(currentRootId&&roots.some(r=>r.id===currentRootId)?currentRootId:'')||roots[0]?.id||'';
-  const preferredProfile=(seed?.profileId&&profiles.some(p=>p.id===seed.profileId&&p.enabled!==false)?seed.profileId:'')||fallbackProfileFor(preferredRoot,currentProfileId);
+  const preferredProfile=profileForRoot(preferredRoot)||(seed?.profileId&&profiles.some(p=>p.id===seed.profileId&&p.enabled!==false&&(!p.rootIds?.length||p.rootIds.includes(preferredRoot)))?seed.profileId:'')||fallbackProfileFor(preferredRoot,currentProfileId);
   setDraft(m?{...m}:{id:crypto.randomUUID(),rootId:preferredRoot,profileId:preferredProfile,state:'running',intervalSeconds:defaults!.monitorIntervalSeconds,stableSeconds:defaults!.monitorStableSeconds,recursive:defaults!.monitorRecursive,excluded:[...defaults!.monitorExcluded],automatic:false});
   setExcluded((m?.excluded||defaults?.monitorExcluded||[]).join('\n'));
   setConfirmed(false);setError('');
@@ -106,6 +106,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
  async function action(fn:()=>Promise<unknown>){setBusy(true);setError('');try{await fn();await refresh();}catch(e){setError(String(e));}finally{setBusy(false);}}
  async function save(){if(!draft)return;await action(async()=>{await call('folder_monitor_save',{monitor:{...draft,excluded:excluded.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)},confirmed});setDraft(null);});}
  const selectedRoot=roots.find(r=>r.id===draft?.rootId);
+ const dedicated=profiles.find(p=>p.rootIds.length===1&&p.rootIds[0]===draft?.rootId);
  const visibleRuns=runFilter==='all'?historyRows:historyRows.filter(r=>runGroup(r.status)===runFilter);
  const countFor=(filter:RunFilter)=>{const sum=Object.entries(runCounts).filter(([s])=>filter==='all'||runGroup(s)===filter).reduce((n,[,c])=>n+c,0);if(filter==='all')return Math.max(sum,runFilter==='all'?runTotal:0,historyRows.length);return Object.keys(runCounts).length?sum:historyRows.filter(r=>runGroup(r.status)===filter).length;};
  return <><section className="workflow-page folder-monitor-page" hidden={!active}>
@@ -196,21 +197,21 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
   <div className="monitor-archive-list">{archived.map(r=><button key={r.monitorId} onClick={()=>{setArchiveOpen(false);openHistory({id:r.monitorId,name:r.rootName||'已移除目录',path:displayPath(r.rootPath),profileName:r.profileName||'方案未记录',archived:true});}}><Folder size={18}/><span><strong>{r.rootName||'已移除目录'}</strong><small>{displayPath(r.rootPath)||'原目录路径未记录'}</small><small>最后记录：{runDate(r.createdAt)} {runTime(r.createdAt)}</small></span><ChevronRight size={15}/></button>)}</div>
  </Modal>
 
- <Modal open={active&&!!draft} title="设置文件夹监控" layout="workspace" className="monitor-settings-dialog" busy={busy} onClose={()=>draftGuard.request(()=>setDraft(null))} actions={<><button disabled={busy} onClick={()=>draftGuard.request(()=>setDraft(null))}>取消</button><button className="primary" disabled={busy||!draft?.rootId||!draft?.profileId||(draft?.automatic&&(!confirmed||selectedRoot?.access!=='readWrite'))} onClick={()=>void save()}>{draft?.automatic?'确认授权并保存':'保存监控'}</button></>}>
+ <Modal open={active&&!!draft} title="设置文件夹监控" layout="workspace" className="monitor-settings-dialog" busy={busy} onClose={()=>draftGuard.request(()=>setDraft(null))} actions={<><button disabled={busy} onClick={()=>draftGuard.request(()=>setDraft(null))}>取消</button><button className="primary" disabled={busy||!draft?.rootId||!draft?.profileId||(!!dedicated&&draft.profileId!==dedicated.id)||!profiles.some(p=>p.id===draft.profileId&&p.enabled!==false&&(!p.rootIds?.length||p.rootIds.includes(draft.rootId)))||(draft?.automatic&&(!confirmed||selectedRoot?.access!=='readWrite'))} onClick={()=>void save()}>{draft?.automatic?'确认授权并保存':'保存监控'}</button></>}>
  {draft&&<>
-  <section className="dialog-section"><h3><span>01</span>监控范围</h3><div className="monitor-form-grid">
+  <section className="dialog-section"><h3>监控范围</h3><div className="monitor-form-grid">
    <label>监控目录<Select value={draft.rootId} disabled={busy} onChange={e=>{const nextRootId=e.target.value;const nextProfile=fallbackProfileFor(nextRootId,draft.profileId);setDraft({...draft,rootId:nextRootId,profileId:nextProfile});setConfirmed(false);}}>{(()=>{const counts=new Map<string,number>();for(const item of roots){const base=item.name||displayPath(item.path).split(/[\\/]/).filter(Boolean).pop()||displayPath(item.path);counts.set(base,(counts.get(base)||0)+1);}return roots.map(r=>{const clean=displayPath(r.path);const parts=clean.split(/[\\/]/).filter(Boolean);const base=r.name||parts[parts.length-1]||clean;const parent=parts.length>1?parts[parts.length-2]:'';const label=(counts.get(base)||0)>1&&parent?`${base} · ${parent}`:base;return <option key={r.id} value={r.id}>{label}{r.access!=='readWrite'?'（只读）':''}</option>;});})()}</Select></label>
-   <label>绑定方案<Select value={draft.profileId} disabled={busy} onChange={e=>{setDraft({...draft,profileId:e.target.value});setConfirmed(false);}}>{profiles.map(p=>{const ownedHere=Array.isArray(p.rootIds)&&p.rootIds.length===1&&p.rootIds[0]===draft.rootId;const ownedElsewhere=Array.isArray(p.rootIds)&&p.rootIds.length>0&&!p.rootIds.includes(draft.rootId);const suffix=p.enabled===false?'（已停用）':ownedHere?'（此目录专属）':ownedElsewhere?'（其他目录专属）':'';return <option key={p.id} value={p.id}>{p.name}{suffix}</option>;})}</Select></label>
-  </div>{selectedRoot&&<div className="monitor-selected-path" title={displayPath(selectedRoot.path)}><span>{displayPath(selectedRoot.path)}</span><em>{selectedRoot.access==='readWrite'?'读写':'只读'}</em></div>}{selectedRoot&&roots.length>1&&!profileForRoot(selectedRoot.id)&&<p className="dialog-note">提示：此目录尚未在「规则流」配置专属规则，当前暂用所选方案；建议先在「规则流」为它建立独立规则。</p>}</section>
-  <section className="dialog-section"><h3><span>02</span>扫描与稳定性</h3><div className="monitor-form-grid">
+   {dedicated&&draft.profileId===dedicated.id?<div className="monitor-selected-path"><span>使用此文件夹的整理规则</span><em>{dedicated.enabled===false?'已停用':dedicated.name}</em></div>:<label>适用规则（旧方案兼容）<Select value={draft.profileId} disabled={busy} onChange={e=>{setDraft({...draft,profileId:e.target.value});setConfirmed(false);}}><option value="" disabled>请选择适用方案</option>{profiles.map(p=>{const ownedHere=Array.isArray(p.rootIds)&&p.rootIds.length===1&&p.rootIds[0]===draft.rootId;const ownedElsewhere=Array.isArray(p.rootIds)&&p.rootIds.length>0&&!p.rootIds.includes(draft.rootId);const suffix=p.enabled===false?'（已停用）':ownedHere?'（此目录专属）':ownedElsewhere?'（其他目录专属）':'';return <option key={p.id} value={p.id} disabled={p.enabled===false||ownedElsewhere||!!(dedicated&&p.id!==dedicated.id)}>{p.name}{suffix}</option>;})}</Select></label>}
+  </div>{selectedRoot&&<div className="monitor-selected-path" title={displayPath(selectedRoot.path)}><span>{displayPath(selectedRoot.path)}</span><em>{selectedRoot.access==='readWrite'?'读写':'只读'}</em></div>}{selectedRoot&&roots.length>1&&!profileForRoot(selectedRoot.id)&&<p className="dialog-note">此目录尚未建立独立规则。建议先配置整理规则；仅在兼容旧配置时手动选择适用方案。</p>}</section>
+  <section className="dialog-section"><h3>处理范围</h3><details className="rule-editor-advanced lh-re-disclosure"><summary>高级：扫描与文件稳定时间</summary><div className="monitor-form-grid">
    <label>定期扫描间隔（秒）<input type="number" min="5" max="86400" value={draft.intervalSeconds} onChange={e=>{setDraft({...draft,intervalSeconds:Number(e.target.value)});setConfirmed(false);}}/></label>
    <label>文件稳定时间（秒）<input type="number" min="5" max="86400" value={draft.stableSeconds} onChange={e=>{setDraft({...draft,stableSeconds:Number(e.target.value)});setConfirmed(false);}}/></label>
-  </div><p>文件停止变化满稳定时间后触发，事件监听辅以定期补漏。</p>
+  </div><p>文件停止变化满稳定时间后触发，事件监听辅以定期补漏。</p></details>
    <label className="workflow-check"><input type="checkbox" checked={draft.recursive} onChange={e=>{setDraft({...draft,recursive:e.target.checked});setConfirmed(false);}}/>扫描子文件夹</label>
    <label>排除目录（相对路径，每行一项）<textarea rows={3} placeholder={'例如：临时下载\n备份\n照片/原始文件'} value={excluded} onChange={e=>{setExcluded(e.target.value);setConfirmed(false);}}/></label>
   </section>
-  <section className="dialog-section"><h3><span>03</span>处理方式与授权</h3>
-   <label className="workflow-check"><input type="checkbox" checked={draft.automatic} onChange={e=>{setDraft({...draft,automatic:e.target.checked});setConfirmed(false);}}/>自动整理稳定文件，无需逐次确认</label>
+  <section className="dialog-section"><h3>处理方式</h3>
+   <label className="workflow-check"><input type="radio" name="monitor-handling" checked={!draft.automatic} onChange={()=>{setDraft({...draft,automatic:false});setConfirmed(false);}}/>发现新文件后生成待确认预览</label><label className="workflow-check"><input type="radio" name="monitor-handling" checked={draft.automatic} onChange={()=>{setDraft({...draft,automatic:true});setConfirmed(false);}}/>自动整理稳定文件，无需逐次确认</label>
    {draft.automatic?<div className="monitor-authority"><b>确认自动整理范围</b><p>目录：{displayPath(selectedRoot?.path)}<br/>方案：{profiles.find(p=>p.id===draft.profileId)?.name}</p><p>将按当前规则自动执行并写入可撤销历史；规则或方案变动后自动授权会失效。</p>{selectedRoot?.access!=='readWrite'&&<p className="monitor-error">需先授予读写权限，才能开启自动整理。{selectedRoot&&onRootsChange&&<button type="button" className="button-accent" style={{marginLeft:8}} disabled={busy} onClick={()=>setWriteRootId(selectedRoot.id)}>就地授予写入权限…</button>}</p>}<label className="workflow-check"><input type="checkbox" disabled={busy||selectedRoot?.access!=='readWrite'} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>我明确授权此监控按当前方案自动整理上述范围内的稳定文件。</label></div>:<p className="dialog-note">当前仅生成待确认预览。</p>}
   </section>{error&&<div role="alert" className="workflow-dialog-error">{error}</div>}
  </>}

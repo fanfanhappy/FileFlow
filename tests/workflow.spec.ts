@@ -29,7 +29,7 @@ test('execution and undo each require a separate checked confirmation; queued ta
   }}});
  });
  await page.goto('/');
- await page.locator('aside').getByRole('button',{name:/^待处理队列/}).click();await page.getByRole('button',{name:/^待生成预览/}).click();
+ await page.locator('aside').getByRole('button',{name:/^待处理队列/}).click();await page.getByRole('button',{name:/^待准备/}).click();
  await page.getByRole('button',{name:'检查并生成预览',exact:true}).click();
  await expect(page.getByText('docs\\a.pdf',{exact:true})).toBeVisible();
  expect(await page.evaluate(()=>(window as any).workflowCalls.filter((c:any)=>c.cmd==='plan_execute').length)).toBe(0);
@@ -80,11 +80,11 @@ test('write access requires confirmation; compound rule and monitored profile sa
  await permissions.getByRole('checkbox').check();await permissions.getByRole('button',{name:'确认变更'}).click();
  await expect(page.getByText('读写授权',{exact:true})).toBeVisible();
  await expect(page.getByRole('status')).toContainText('自动整理需重新授权');
- await page.locator('aside').getByRole('button',{name:/^测试目录/}).click();await page.getByRole('tab',{name:'规则流'}).click();await page.getByRole('button',{name:'管理规则方案',exact:true}).click();
+ await page.locator('aside').getByRole('button',{name:/^测试目录/}).click();await page.getByRole('tab',{name:'整理规则'}).click();await page.getByRole('button',{name:'管理规则方案',exact:true}).click();
  const scheme=page.getByRole('dialog',{name:'管理规则方案',exact:true});
  await scheme.getByRole('button',{name:'＋ 新建方案'}).click();await scheme.getByLabel('方案名称',{exact:true}).fill('发票方案');
  await scheme.getByLabel('D:\\Disposable',{exact:true}).check();await scheme.getByRole('button',{name:'保存方案'}).click();
- await expect(scheme).toHaveCount(0);await page.getByRole('button',{name:'管理规则方案',exact:true}).click();await expect(scheme.getByRole('button',{name:/^默认方案/})).toContainText('当前');await scheme.getByRole('button',{name:/^发票方案/}).click();await scheme.getByRole('button',{name:'使用此方案',exact:true}).click();
+ await expect(scheme).toHaveCount(0);await page.getByRole('button',{name:'管理规则方案',exact:true}).click();await expect(scheme.getByRole('button',{name:/^发票方案/})).toContainText('当前');await scheme.getByRole('button',{name:'关闭对话框'}).click();
  await page.getByRole('button',{name:'新建规则',exact:true}).click();const rule=page.getByRole('dialog',{name:'编辑规则',exact:true});
  await rule.getByLabel('规则名称',{exact:true}).fill('多条件归档');await rule.getByRole('combobox',{name:'文件属性',exact:true}).selectOption('all');
  await rule.getByRole('combobox',{name:'文件属性',exact:true}).nth(1).selectOption('extensions');await rule.getByLabel('扩展名（用逗号分隔）').fill('pdf,docx');

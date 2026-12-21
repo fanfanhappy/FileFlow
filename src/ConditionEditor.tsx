@@ -58,7 +58,7 @@ export function ConditionEditor({value,onChange,depth=0,explanation}:{value:Cond
   {(type==='extension'||type==='extensions')&&<div className="condition-preset-chips lh-cond-presets"><span>常用：</span>{EXT_PRESETS.map(([label,exts])=><button key={label} type="button" className="var-chip" title={exts.map(e=>'.'+e).join(' ')} onClick={()=>onChange({type:'extensions',values:exts})}>{label}</button>)}</div>}
   {type==='olderThanDays'&&<small className="lh-cond-hint">修改时间早于当前时间 {String(value.value)} 天（按预览时本机时间计算）。</small>}
   {type==='downloadUrl'&&<small className="lh-cond-hint">读取 Windows 下载标记（Zone.Identifier），适用于浏览器/微信/QQ 下载的文件。</small>}
-  {type==='contentContains'&&<small className="lh-cond-hint">仅检索纯文本、Markdown、CSV、JSON、代码与日志前 512 KB（不含 PDF；不可读时按“无法判断”处理）。</small>}
+  {type==='contentContains'&&<small className="lh-cond-hint">仅检索受支持的纯文本文件前 512 KB。不支持、不可读或超出范围仍未命中时，按“无法判断”处理。</small>}
   {type==='createdPeriod'&&<small className="lh-cond-hint">按本机日历判断创建时间；本周从周一零点开始，本月从 1 日零点开始。</small>}
   {type==='createdBetween'&&<small className="lh-cond-hint">按本机时间匹配创建起点至终点，包含边界；起点应早于终点。</small>}
   {['modifiedBefore','modifiedAfter'].includes(type)&&<small className="lh-cond-hint">以所选日期本机零点为分界；需包含整天请选择次日。</small>}

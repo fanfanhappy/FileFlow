@@ -20,7 +20,7 @@ test.beforeEach(async({page})=>{
    throw Error('Unexpected '+cmd);
   }}});
  });
- await page.goto('/');await page.getByRole('tab',{name:'规则流'}).click();
+ await page.goto('/');await page.getByRole('tab',{name:'整理规则'}).click();
 });
 
 test('card deletion can be cancelled and retried without opening the editor',async({page})=>{

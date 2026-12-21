@@ -54,7 +54,7 @@ export function CommandPalette({open,onClose,onNavigate,roots,rootId,onRootChang
  const commands=useMemo<PaletteCommand[]>(()=>{
   const list:PaletteCommand[]=[
    {id:'nav-scanner',group:'工作区',label:'文件（目录扫描）',hint:'分析目录与存储空间',keywords:'scan 扫描 文件 目录',icon:<ArrowRight size={14}/>,run:()=>onNavigate('scanner')},
-   {id:'nav-rules',group:'工作区',label:'规则流',hint:'编辑分类与重命名规则',keywords:'rules 规则 规则管理 模板',icon:<ListFilter size={14}/>,run:()=>onNavigate('rules')},
+   {id:'nav-rules',group:'工作区',label:'整理规则',hint:'编辑分类与重命名规则',keywords:'rules 规则 规则管理 模板',icon:<ListFilter size={14}/>,run:()=>onNavigate('rules')},
    {id:'nav-organizer',group:'工作区',label:'预览（文件整理）',hint:'核对目标并确认执行',keywords:'organizer 预览 整理 文件整理',icon:<ArrowRight size={14}/>,run:()=>onNavigate('organizer')},
    {id:'nav-tasks',group:'工作区',label:'待处理队列',hint:'查看拖入文件与待确认任务',keywords:'tasks 待处理 投递 队列',icon:<ArrowRight size={14}/>,run:()=>onNavigate('tasks')},
    {id:'nav-monitor',group:'工作区',label:'文件夹监控',hint:'后台稳定检测与自动整理',keywords:'monitor 监控',icon:<ArrowRight size={14}/>,run:()=>onNavigate('monitor')},
@@ -64,7 +64,7 @@ export function CommandPalette({open,onClose,onNavigate,roots,rootId,onRootChang
    {id:'nav-settings',group:'工作区',label:'设置与授权',hint:'目录权限、右键入口、外观与更新',keywords:'settings 设置 授权 右键',icon:<Settings size={14}/>,run:()=>onNavigate('settings')},
    {id:'nav-help',group:'工作区',label:'帮助与快速上手',hint:'场景配方、变量速查与 FAQ',keywords:'help 帮助 faq 文档',icon:<HelpCircle size={14}/>,run:onOpenHelp},
    {id:'act-scan',group:'快捷操作',label:'立即扫描当前目录',hint:hasRoot?(busy?'任务进行中':'F5'):'请先选择授权目录',keywords:'scan refresh 刷新扫描',icon:<Play size={14}/>,disabled:!hasRoot||busy,run:()=>{onScan();}},
-   {id:'act-empty',group:'快捷操作',label:'清理空文件夹',hint:hasRoot?(busy?'任务进行中':'仅删除确认后的空目录'):'请先选择授权目录',keywords:'empty clean 空文件夹',icon:<FolderX size={14}/>,disabled:!hasRoot||busy,run:()=>{onEmptyFolders();}},
+   {id:'act-empty',group:'快捷操作',label:'检查空文件夹',hint:hasRoot?(busy?'任务进行中':'仅删除确认后的空目录'):'请先选择授权目录',keywords:'empty clean 空目录 清理空文件夹',icon:<FolderX size={14}/>,disabled:!hasRoot||busy,run:()=>{onEmptyFolders();}},
    {id:'act-theme',group:'快捷操作',label:resolvedTheme==='dark'?'切换为浅色主题':'切换为深色主题',hint:`当前：${themeMode==='system'?`跟随系统（${resolvedTheme==='dark'?'深色':'浅色'}）`:themeMode==='dark'?'深色':'浅色'}`,keywords:'dark light theme 深色 浅色 暗黑',icon:resolvedTheme==='dark'?<Sun size={14}/>:<Moon size={14}/>,run:onToggleTheme},
    {id:'act-guide',group:'快捷操作',label:'重新播放交互式新手引导',hint:'聚光灯分步演示',keywords:'guide tour 引导 新手',icon:<Sparkles size={14}/>,disabled:busy,run:onReplayGuide},
    ...(onOpenProfileManager?[{id:'act-profiles',group:'快捷操作',label:'管理规则方案与模板（高级）',hint:'查看、导出、备份全部规则方案',keywords:'profile scheme 方案 模板 备份',icon:<SlidersHorizontal size={14}/>,disabled:busy,run:onOpenProfileManager}]:[]),

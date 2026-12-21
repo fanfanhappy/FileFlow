@@ -34,7 +34,10 @@ pub fn pending_summary(app: tauri::AppHandle) -> Result<serde_json::Value, Strin
         )
         .map_err(|e| e.to_string())?;
     let (ready,expired):(u64,u64)=c.query_row("SELECT COALESCE(SUM(CASE WHEN json_valid(payload) AND COALESCE(json_extract(payload,'$.expiresAt'),0)>=?1 THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN json_valid(payload) AND COALESCE(json_extract(payload,'$.expiresAt'),0)>=?1 THEN 0 ELSE 1 END),0) FROM batches WHERE status='preview'",[core::now()],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|e|e.to_string())?;
-    Ok(serde_json::json!({"discovered":discovered,"ready":ready,"expired":expired}))
+    let actionable: u64 = c.query_row("SELECT COUNT(*) FROM batches b WHERE b.status='preview' AND json_valid(b.payload) AND COALESCE(json_extract(b.payload,'$.expiresAt'),0)>=?1 AND EXISTS(SELECT 1 FROM operations o WHERE o.batch_id=b.id AND o.state IN ('ready','conflict','blocked'))", [core::now()], |r| r.get(0)).map_err(|e|e.to_string())?;
+    Ok(
+        serde_json::json!({"discovered":discovered,"ready":ready,"expired":expired,"actionable":actionable}),
+    )
 }
 fn disk_footprint(app: &tauri::AppHandle) -> (u64, u64, u64) {
     let Ok(dir) = super::data_directory(app) else {
@@ -206,7 +209,7 @@ pub async fn maintenance_compact(confirmed: bool, app: tauri::AppHandle) -> Resu
         }
         let _guard = BusyGuard(&s.busy);
         let mut c = s.db.lock().map_err(|e| e.to_string())?;
-        let _ = r::shrink_legacy_payloads(&mut c);
+        r::shrink_legacy_payloads(&mut c)?;
         let (busy, _log, _remaining): (i64, i64, i64) = c
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -218,7 +221,12 @@ pub async fn maintenance_compact(confirmed: bool, app: tauri::AppHandle) -> Resu
         c.execute_batch("VACUUM;PRAGMA optimize;")
             .map_err(|e| format!("数据库未能完成收缩，请检查磁盘余量并稍后重试：{e}"))?;
         // In WAL mode, VACUUM writes all rebuilt pages into the WAL file; truncate it immediately.
-        let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        let busy: i64 = c
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if busy != 0 {
+            return Err("数据库已重建，但日志文件仍被占用，请稍后重试收缩".into());
+        }
         Ok(())
     })
     .await

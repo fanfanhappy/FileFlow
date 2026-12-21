@@ -214,6 +214,21 @@ pub fn save_profile(c: &Connection, p: &Profile) -> Result<()> {
     {
         return Err("方案包含未授权目录".into());
     }
+    if p.root_ids.len() == 1 {
+        let existing = profiles(c)?;
+        // Keep existing legacy configurations editable, but never create an
+        // additional dedicated scheme for a directory that already owns one.
+        let unchanged_scope = existing
+            .iter()
+            .any(|v| v.id == p.id && v.root_ids == p.root_ids);
+        if !unchanged_scope
+            && existing
+                .iter()
+                .any(|v| v.id != p.id && v.root_ids == p.root_ids)
+        {
+            return Err("当前目录已有独立方案，请编辑该方案或复制规则，不重复绑定".into());
+        }
+    }
     sql(c.execute(
         "INSERT INTO profiles VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
         params![p.id, json(p)?],
@@ -653,6 +668,15 @@ pub fn create_custom_preview(
     profile_id: &str,
     rules: Option<Vec<Rule>>,
 ) -> Result<Page> {
+    create_custom_preview_with_metadata(c, scan, profile_id, rules, serde_json::json!({}))
+}
+pub(crate) fn create_custom_preview_with_metadata(
+    c: &mut Connection,
+    scan: &Scan,
+    profile_id: &str,
+    rules: Option<Vec<Rule>>,
+    metadata: serde_json::Value,
+) -> Result<Page> {
     let custom_rules = rules.as_ref().map(json).transpose()?;
     let profile = profiles(c)?
         .into_iter()
@@ -673,9 +697,22 @@ pub fn create_custom_preview(
         rules_hash: rules_hash(c, &profile)?,
     };
     let tx = sql(c.transaction())?;
+    if let Some(original) = metadata.get("retryOf").and_then(|v| v.as_str()) {
+        let replaced = metadata
+            .get("supersedes")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let other: bool = sql(tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM batches WHERE id<>?1 AND json_extract(payload,'$.retryOf')=?2 AND status NOT IN ('discarded','superseded'))",
+            params![replaced, original], |r| r.get(0),
+        ))?;
+        if other {
+            return Err("该批次已有其他重试记录，请从最新记录继续".into());
+        }
+    }
     sql(tx.execute(
-        "INSERT INTO batches VALUES(?1,?2,'preview',?3)",
-        params![batch.id, json(&batch)?, batch.created_at],
+        "INSERT INTO batches VALUES(?1,json_patch(?2,?4),'preview',?3)",
+        params![batch.id, json(&batch)?, batch.created_at, json(&metadata)?],
     ))?;
     if let Some(custom) = custom_rules {
         sql(tx.execute(
@@ -690,6 +727,19 @@ pub fn create_custom_preview(
         for (i, op) in operations.iter().enumerate() {
             sql(q.execute(params![op.id, batch.id, i as i64, op.state, json(op)?]))?;
         }
+    }
+    // Creating a retry replaces the ability to resume a paused original.
+    if let Some(original) = metadata.get("retryOf").and_then(|v| v.as_str()) {
+        sql(tx.execute(
+            "UPDATE batches SET status='cancelled' WHERE id=?1 AND status='paused'",
+            [original],
+        ))?;
+    }
+    if let Some(old) = metadata.get("supersedes").and_then(|v| v.as_str()) {
+        sql(tx.execute(
+            "UPDATE batches SET status='superseded' WHERE id=?1 AND status='preview'",
+            [old],
+        ))?;
     }
     sql(tx.commit())?;
     page(
@@ -789,6 +839,118 @@ pub fn page(c: &Connection, id: &str, offset: u64, limit: u64, filter: &str) -> 
         offset,
     })
 }
+/// Expand selected operation IDs to complete ready action chains, including
+/// steps outside the current page. Reject stale or foreign IDs.
+pub fn expand_selection(c: &Connection, id: &str, selected: &[String]) -> Result<Vec<String>> {
+    let b = batch(c, id)?;
+    if b.status != "preview" || b.expires_at < core::now() {
+        return Err("预览已失效，请重新生成".into());
+    }
+    if selected.is_empty() || selected.len() > 10000 {
+        return Err("请选择1至10000项操作".into());
+    }
+    let selected_json = json(selected)?;
+    let n:u64=sql(c.query_row("SELECT COUNT(*) FROM operations WHERE batch_id=?1 AND state='ready' AND id IN (SELECT value FROM json_each(?2))",params![id,selected_json],|r|r.get(0)))?;
+    if n != selected.len() as u64 {
+        return Err("选择含非就绪或其他批次的操作".into());
+    }
+    let mut q=sql(c.prepare("WITH chains AS (SELECT json_extract(payload,'$.chainId') AS chain FROM operations WHERE batch_id=?1 AND id IN (SELECT value FROM json_each(?2))) SELECT id FROM operations WHERE batch_id=?1 AND state='ready' AND (id IN (SELECT value FROM json_each(?2)) OR json_extract(payload,'$.chainId') IN (SELECT chain FROM chains WHERE chain IS NOT NULL)) ORDER BY position LIMIT 10001"))?;
+    let rows = sql(q.query_map(params![id, selected_json], |r| r.get::<_, String>(0)))?;
+    let ids = sql(rows.collect::<rusqlite::Result<Vec<_>>>())?;
+    if ids.len() > 10000 {
+        return Err("完整动作链超过单批10000步，请减少选择".into());
+    }
+    Ok(ids)
+}
+
+/// Search the entire immutable preview, rather than only the loaded page.
+pub fn search_page(
+    c: &Connection,
+    id: &str,
+    offset: u64,
+    limit: u64,
+    filter: &str,
+    search: &str,
+) -> Result<Page> {
+    let search = search.trim().to_lowercase();
+    if search.is_empty() {
+        return page(c, id, offset, limit, filter);
+    }
+    if search.len() > 1000 {
+        return Err("搜索词过长".into());
+    }
+    const WHERE:&str=" FROM operations WHERE batch_id=?1 AND (?2='all' OR (?2='attention' AND state IN ('ready','conflict','blocked')) OR state=?2) AND (instr(lower(json_extract(payload,'$.source')),?3)>0 OR instr(lower(json_extract(payload,'$.target')),?3)>0 OR instr(lower(json_extract(payload,'$.rule')),?3)>0)";
+    let total = sql(c.query_row(
+        &format!("SELECT COUNT(*){WHERE}"),
+        params![id, filter, search],
+        |r| r.get(0),
+    ))?;
+    let mut q = sql(c.prepare(&format!(
+        "SELECT payload,state,error{WHERE} ORDER BY position LIMIT ?4 OFFSET ?5"
+    )))?;
+    let rows = sql(
+        q.query_map(params![id, filter, search, limit.min(500), offset], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        }),
+    )?
+    .map(|row| {
+        let (payload, state, error) = sql(row)?;
+        let mut op: Operation = decode(&payload)?;
+        op.state = state;
+        if let Some(error) = error {
+            op.reasons.push(error);
+        }
+        Ok(op)
+    })
+    .collect::<Result<Vec<_>>>()?;
+    Ok(Page {
+        batch: batch(c, id)?,
+        rows,
+        counts: counts(c, id)?,
+        total,
+        offset,
+    })
+}
+
+/// Only report directories whose missing write grant blocked an actual
+/// operation, across every page of this preview.
+pub fn blocked_write_roots(c: &Connection, id: &str) -> Result<Vec<String>> {
+    let b = batch(c, id)?;
+    if b.status != "preview" {
+        return Ok(vec![]);
+    }
+    let roots = roots(c)?;
+    let read_only = roots
+        .iter()
+        .filter(|r| r.access != "readWrite")
+        .map(|r| r.id.as_str())
+        .collect::<HashSet<_>>();
+    let mut q =
+        sql(c.prepare("SELECT payload FROM operations WHERE batch_id=?1 AND state='blocked'"))?;
+    let mut needed = HashSet::new();
+    for row in sql(q.query_map([id], |r| r.get::<_, String>(0)))? {
+        let op: Operation = decode(&sql(row)?)?;
+        if op.action != Action::Copy
+            && read_only.contains(op.source_root_id.as_str())
+            && op.reasons.iter().any(|r| r == "源目录只有读取权限")
+        {
+            needed.insert(op.source_root_id);
+        }
+        if read_only.contains(op.target_root_id.as_str())
+            && op.reasons.iter().any(|r| r == "目标目录只有读取权限")
+        {
+            needed.insert(op.target_root_id);
+        }
+    }
+    let mut ids = needed.into_iter().collect::<Vec<_>>();
+    ids.sort();
+    Ok(ids)
+}
+
 /// A bounded, read-only manifest of the exact selection shown at confirmation.
 pub fn selection_page(c: &Connection, id: &str, selected: &[String], offset: u64) -> Result<Page> {
     let unique: HashSet<_> = selected.iter().collect();
@@ -803,6 +965,9 @@ pub fn selection_page(c: &Connection, id: &str, selected: &[String], offset: u64
     if batch.status != "preview" || batch.expires_at < core::now() {
         return Err("预览已失效，请重新生成并检查".into());
     }
+    if expand_selection(c, id, selected)?.len() != selected.len() {
+        return Err("请选择完整动作链后再确认".into());
+    }
     let selection = json(selected)?;
     let total:u64=sql(c.query_row("SELECT COUNT(*) FROM operations WHERE batch_id=?1 AND state='ready' AND id IN (SELECT value FROM json_each(?2))",params![id,selection],|r|r.get(0)))?;
     if total != selected.len() as u64 {
@@ -812,10 +977,18 @@ pub fn selection_page(c: &Connection, id: &str, selected: &[String], offset: u64
     let rows = sql(q.query_map(params![id, selection, offset], |r| r.get::<_, String>(0)))?
         .map(|r| decode(&sql(r)?))
         .collect::<Result<Vec<Operation>>>()?;
+    // Selection-wide risk summary; never infer it from whichever page happens to be visible.
+    let (recycle, backup): (u64,u64) = sql(c.query_row(
+        "SELECT COALESCE(SUM(CASE WHEN json_extract(payload,'$.action')='recycle' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN json_extract(payload,'$.backupId') IS NOT NULL OR EXISTS(SELECT 1 FROM json_each(operations.payload,'$.reasons') WHERE value LIKE '%替换%' OR value LIKE '%覆盖%') THEN 1 ELSE 0 END),0) FROM operations WHERE batch_id=?1 AND id IN (SELECT value FROM json_each(?2))",
+        params![id, selection], |r| Ok((r.get(0)?,r.get(1)?)),
+    ))?;
+    let mut summary = counts(c, id)?;
+    summary.insert("selectedRecycle".into(), recycle);
+    summary.insert("selectedBackup".into(), backup);
     Ok(Page {
         batch,
         rows,
-        counts: counts(c, id)?,
+        counts: summary,
         total,
         offset,
     })
@@ -922,7 +1095,13 @@ pub fn rebuild_preview(c: &mut Connection, id: &str, token: Option<&str>) -> Res
     let (scan, full) = crate::freshness::refresh(c, &old, &AtomicBool::new(false))?;
     crate::freshness::complete(&scan)?;
     crate::freshness::store(c, &scan, full)?;
-    let result = create_custom_preview(c, &scan, &b.profile_id, custom)?;
+    let retry_of: Option<String> = sql(c.query_row(
+        "SELECT json_extract(payload,'$.retryOf') FROM batches WHERE id=?1",
+        [id],
+        |r| r.get(0),
+    ))?;
+    let metadata = serde_json::json!({"retryOf": retry_of, "supersedes": id});
+    let result = create_custom_preview_with_metadata(c, &scan, &b.profile_id, custom, metadata)?;
     sql(c.execute(
         "UPDATE batches SET status='superseded' WHERE id=?1 AND status='preview'",
         [id],
@@ -1002,6 +1181,27 @@ pub fn execute_controlled(
         return Err("每批请选择1至10000项操作".into());
     }
     let unique = selected.iter().collect::<HashSet<_>>();
+    if b.status == "paused" {
+        let remaining = resume_ids(c, id)?;
+        if remaining.iter().collect::<HashSet<_>>() != unique {
+            return Err("继续任务只能执行原确认范围内尚未完成的操作".into());
+        }
+    }
+    // A retry preview is invalid if its source batch has another live retry.
+    let retry_of: Option<String> = sql(c.query_row(
+        "SELECT json_extract(payload,'$.retryOf') FROM batches WHERE id=?1",
+        [id],
+        |r| r.get(0),
+    ))?;
+    if let Some(original) = retry_of {
+        let other: bool = sql(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM batches WHERE id<>?1 AND json_extract(payload,'$.retryOf')=?2 AND status NOT IN ('discarded','superseded'))",
+            params![id, original], |r| r.get(0),
+        ))?;
+        if other {
+            return Err("该批次已有其他重试记录，请从最新记录继续".into());
+        }
+    }
     if unique.len() != selected.len() {
         return Err("选择包含重复项".into());
     }
@@ -1046,6 +1246,21 @@ pub fn execute_controlled(
     }
     drop(q);
     ops.sort_by_key(|op: &Operation| positions[&op.id]);
+    let isolation_proof = if ops
+        .iter()
+        .any(|op| op.rule_id == "duplicate-isolation" || op.rule == "重复文件隔离")
+    {
+        let proof: Option<String> = sql(c.query_row(
+            "SELECT json_extract(payload,'$.duplicateProof') FROM batches WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        ))?;
+        Some(decode::<crate::duplicates::IsolationProof>(&proof.ok_or(
+            "预览缺少重复文件校验凭据，请重新检测内容并选择副本",
+        )?)?)
+    } else {
+        None
+    };
     if b.status == "preview" {
         sql(c.execute(
             "UPDATE batches SET payload=json_set(payload,'$.selected',json(?1)) WHERE id=?2",
@@ -1123,7 +1338,13 @@ pub fn execute_controlled(
                 let receipt: Receipt = decode(&payload.ok_or("前一步缺少执行记录")?)?;
                 expected = receipt.target_fingerprint;
             }
-            secure::transfer(
+            // Hold a verified original open until the isolated copy finishes.
+            let retained = isolation_proof
+                .as_ref()
+                .map(|proof| proof.lock_retained(&source, &op.source))
+                .transpose()?;
+            let expected_hash = retained.as_ref().map(|(hash, _, _)| hash.as_str());
+            secure::transfer_verified(
                 secure::Transfer {
                     source_root: &source,
                     target_root: &target,
@@ -1132,6 +1353,7 @@ pub fn execute_controlled(
                     expected: &expected,
                     copy: op.action == Action::Copy,
                 },
+                expected_hash,
                 |receipt| write_receipt(c, &op.id, receipt, false),
             )?;
             Ok::<(), String>(())
@@ -1435,6 +1657,22 @@ mod tests {
         let page = selection_page(&c, &p.batch.id, std::slice::from_ref(&id), 0).unwrap();
         assert_eq!(page.total, 1);
         assert_eq!(page.rows[0].source, "a.pdf");
+        assert_eq!(
+            search_page(&c, &p.batch.id, 0, 1, "all", "A.PDF")
+                .unwrap()
+                .total,
+            1
+        );
+        assert_eq!(
+            search_page(&c, &p.batch.id, 0, 1, "all", "%")
+                .unwrap()
+                .total,
+            0
+        );
+        assert_eq!(
+            expand_selection(&c, &p.batch.id, std::slice::from_ref(&id)).unwrap(),
+            vec![id.clone()]
+        );
         assert!(selection_page(&c, &p.batch.id, &[], 0).is_err());
         assert!(selection_page(&c, &p.batch.id, &[id.clone(), id.clone()], 0).is_err());
         assert!(selection_page(&c, &p.batch.id, &["foreign-operation".into()], 0).is_err());
@@ -1446,6 +1684,27 @@ mod tests {
         c.execute("UPDATE operations SET state='blocked' WHERE id=?1", [&id])
             .unwrap();
         assert!(selection_page(&c, &p.batch.id, std::slice::from_ref(&id), 0).is_err());
+    }
+    #[test]
+    fn manifest_summary_includes_risk_outside_requested_page() {
+        let (_root, _db, mut c, scan) = fixture("copy");
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let mut selected = vec![p.rows[0].id.clone()];
+        for i in 1..=100 {
+            let mut op = p.rows[0].clone();
+            op.id = format!("manifest-{i}");
+            if i == 100 {
+                op.action = Action::Recycle;
+                op.reasons = vec!["原目标备份后替换".into()];
+            }
+            c.execute("INSERT INTO operations(id,batch_id,position,state,payload) VALUES(?1,?2,?3,'ready',?4)",params![op.id,p.batch.id,i,json(&op).unwrap()]).unwrap();
+            selected.push(op.id);
+        }
+        let first = selection_page(&c, &p.batch.id, &selected, 0).unwrap();
+        assert_eq!(first.rows.len(), 100);
+        assert!(!first.rows.iter().any(|op| op.action == Action::Recycle));
+        assert_eq!(first.counts["selectedRecycle"], 1);
+        assert_eq!(first.counts["selectedBackup"], 1);
     }
     #[test]
     fn attention_page_contains_ready_conflict_and_blocked_but_not_unmatched() {
@@ -1461,6 +1720,27 @@ mod tests {
         assert_eq!(attention.total, 0);
         assert!(attention.rows.is_empty());
         assert_eq!(page(&c, &p.batch.id, 0, 10, "all").unwrap().total, 1);
+    }
+    #[test]
+    fn preview_search_filters_before_pagination() {
+        let (root, _db, mut c, _) = fixture("copy");
+        for i in 0..5 {
+            fs::write(root.path().join(format!("extra-{i}.pdf")), b"disposable").unwrap();
+        }
+        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let found = search_page(&c, &p.batch.id, 0, 1, "attention", "extra-4").unwrap();
+        assert_eq!(found.total, 1);
+        assert_eq!(found.rows[0].source, "extra-4.pdf");
+        let second = search_page(&c, &p.batch.id, 1, 1, "attention", "extra-").unwrap();
+        assert_eq!(second.total, 5);
+        assert_eq!(second.rows.len(), 1);
+        assert_eq!(
+            search_page(&c, &p.batch.id, 0, 1, "unmatched", "extra-")
+                .unwrap()
+                .total,
+            0
+        );
     }
     #[test]
     fn archived_flag_comes_from_record_not_the_list_filter() {
@@ -1610,6 +1890,16 @@ mod tests {
         assert_eq!(result.counts["done"], 1);
         let remaining = resume_ids(&c, &p.batch.id).unwrap();
         assert_eq!(remaining, vec![ids[1].clone()]);
+        let unselected = p.rows.iter().find(|o| !ids.contains(&o.id)).unwrap();
+        assert!(execute(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            std::slice::from_ref(&unselected.id),
+            &AtomicBool::new(false),
+            |_| {}
+        )
+        .is_err());
         let done = execute(
             &mut c,
             &p.batch.id,
@@ -1797,6 +2087,57 @@ mod tests {
         assert_eq!(fs::read(root.path().join("b.pdf")).unwrap(), b"second");
     }
     #[test]
+    fn retry_replaces_paused_resume_and_refuses_journaled_uncertainty() {
+        let (root, _db, mut c, _) = fixture("copy");
+        fs::write(root.path().join("b.pdf"), b"b").unwrap();
+        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
+        let p = create_preview(&mut c, &scan, "default").unwrap();
+        let ids = p.rows.iter().map(|o| o.id.clone()).collect::<Vec<_>>();
+        let pause = AtomicBool::new(true);
+        let paused = execute_controlled(
+            &mut c,
+            &p.batch.id,
+            &p.batch.token,
+            &ids,
+            &AtomicBool::new(false),
+            Some(&pause),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(paused.batch.status, "paused");
+        // Simulate an uncertain operation with a durable but unverifiable receipt.
+        let bad_receipt = Receipt {
+            source: "a.pdf".into(),
+            target: "missing.pdf".into(),
+            source_root: root.path().to_string_lossy().into(),
+            target_root: root.path().to_string_lossy().into(),
+            source_root_identity: "invalid".into(),
+            target_root_identity: "invalid".into(),
+            hash: "invalid".into(),
+            target_fingerprint: p.rows[0].fingerprint.clone().unwrap(),
+            stage: "publishing".into(),
+            temporary: None,
+        };
+        c.execute(
+            "UPDATE operations SET state='failed',receipt=?1 WHERE id=?2",
+            params![json(&bad_receipt).unwrap(), ids[0]],
+        )
+        .unwrap();
+        assert!(retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).is_err());
+        // Resolve the synthetic receipt, leaving only the unexecuted selection.
+        c.execute(
+            "UPDATE operations SET state='ready',receipt=NULL WHERE id=?1",
+            [&ids[0]],
+        )
+        .unwrap();
+        let retry = retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).unwrap();
+        assert_eq!(retry.batch.status, "preview");
+        assert_eq!(retry.rows.len(), 2);
+        assert_eq!(batch(&c, &p.batch.id).unwrap().status, "cancelled");
+        assert!(resume_ids(&c, &p.batch.id).is_err());
+        assert!(retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).is_err());
+    }
+    #[test]
     fn cancellation_retry_only_previews_unfinished_selected_files() {
         let (root, _db, mut c, _) = fixture("copy");
         for name in ["b.pdf", "c.pdf"] {
@@ -1821,6 +2162,12 @@ mod tests {
         assert_eq!(retry.batch.status, "preview");
         assert_eq!(retry.rows.len(), 1);
         assert_eq!(retry.rows[0].source, "b.pdf");
+        assert!(retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).is_err());
+        let rebuilt = rebuild_preview(&mut c, &retry.batch.id, Some(&retry.batch.token)).unwrap();
+        assert_eq!(batch(&c, &retry.batch.id).unwrap().status, "superseded");
+        assert_eq!(rebuilt.rows.len(), 1);
+        assert_eq!(rebuilt.rows[0].source, "b.pdf");
+        assert!(retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).is_err());
         assert!(!root.path().join("docs/new_b.pdf").exists());
         assert!(!root.path().join("docs/new_c.pdf").exists());
         assert_eq!(
@@ -2011,6 +2358,7 @@ mod tests {
         set_access(&c, "root", "readOnly", true).unwrap();
         let p = create_preview(&mut c, &scan, "default").unwrap();
         assert_eq!(p.counts.get("blocked"), Some(&1));
+        assert_eq!(blocked_write_roots(&c, &p.batch.id).unwrap(), vec!["root"]);
         set_access(&c, "root", "readWrite", true).unwrap();
         let p = create_preview(&mut c, &scan, "default").unwrap();
         c.execute(
@@ -2094,6 +2442,9 @@ mod tests {
             interval_seconds: 30,
         };
         save_profile(&c, &profile).unwrap();
+        let mut competing = profile.clone();
+        competing.id = "competing".into();
+        assert!(save_profile(&c, &competing).is_err());
         assert_eq!(
             create_preview(&mut c, &scan, "work")
                 .unwrap()
@@ -2313,6 +2664,15 @@ pub fn retry_preview(c: &mut Connection, id: &str, cancel: &AtomicBool) -> Resul
     if !["completed", "cancelled", "paused", "partialUndo"].contains(&b.status.as_str()) {
         return Err("当前状态不能重试".into());
     }
+    let child: bool = sql(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM batches WHERE json_extract(payload,'$.retryOf')=?1 AND status NOT IN ('discarded','superseded'))",
+        [id], |r| r.get(0),
+    ))?;
+    if child {
+        return Err("该批次已有重试记录，请从最新记录继续，避免重复执行".into());
+    }
+    // Reconcile journaled mutations first; never replay ambiguous file operations.
+    recover(c, id)?;
     let selected: Option<String> = sql(c.query_row(
         "SELECT json_extract(payload,'$.selected') FROM batches WHERE id=?1",
         [id],
@@ -2322,8 +2682,15 @@ pub fn retry_preview(c: &mut Connection, id: &str, cancel: &AtomicBool) -> Resul
         .map(|v| decode(&v))
         .transpose()?
         .unwrap_or_default();
+    let ambiguous: bool = sql(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM operations WHERE batch_id=?1 AND state IN ('running','failed','undoing') AND (receipt IS NOT NULL OR undo_receipt IS NOT NULL))",
+        [id], |r| r.get(0),
+    ))?;
+    if ambiguous {
+        return Err("部分操作可能已写入文件，请先核对历史和执行记录，禁止直接重试".into());
+    }
     let mut q = sql(c.prepare(
-        "SELECT payload FROM operations WHERE batch_id=?1 AND state IN ('failed','ready')",
+        "SELECT payload FROM operations WHERE batch_id=?1 AND state IN ('failed','ready') AND receipt IS NULL AND undo_receipt IS NULL",
     ))?;
     let rows = sql(q.query_map([id], |r| r.get::<_, String>(0)))?;
     let mut ops = rows
@@ -2360,12 +2727,13 @@ pub fn retry_preview(c: &mut Connection, id: &str, cancel: &AtomicBool) -> Resul
     }
     crate::freshness::complete(&scan)?;
     crate::freshness::store(c, &scan, false)?;
-    let page = create_custom_preview(c, &scan, &b.profile_id, custom)?;
-    sql(c.execute(
-        "UPDATE batches SET payload=json_set(payload,'$.retryOf',?1) WHERE id=?2",
-        params![id, page.batch.id],
-    ))?;
-    Ok(page)
+    create_custom_preview_with_metadata(
+        c,
+        &scan,
+        &b.profile_id,
+        custom,
+        serde_json::json!({"retryOf": id}),
+    )
 }
 
 fn space_available(c: &Connection, op: &Operation) -> Result<bool> {

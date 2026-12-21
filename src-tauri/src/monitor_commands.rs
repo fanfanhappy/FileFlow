@@ -7,6 +7,61 @@ use std::{
     time::Duration,
 };
 use tauri::{Emitter, Manager};
+
+/// Report actual batch scope when available. If a run failed after a possible
+/// mutation without a batch id, fall back to all potential profile targets.
+fn emit_monitor_files_changed(
+    app: &tauri::AppHandle,
+    c: &rusqlite::Connection,
+    m: &fm::Monitor,
+    run_id: &str,
+) {
+    if !m.automatic {
+        return;
+    }
+    let scope = (|| -> Result<HashSet<String>, String> {
+        let mut ids = HashSet::from([m.root_id.clone()]);
+        let batch_id: Option<String> = c
+            .query_row(
+                "SELECT json_extract(payload,'$.batchId') FROM folder_runs WHERE id=?1",
+                [run_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if let Some(batch_id) = batch_id {
+            let mut q = c.prepare("SELECT DISTINCT json_extract(payload,'$.sourceRootId'),json_extract(payload,'$.targetRootId') FROM operations WHERE batch_id=?1").map_err(|e| e.to_string())?;
+            let rows = q
+                .query_map([batch_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let (source, target) = row.map_err(|e| e.to_string())?;
+                ids.insert(source);
+                ids.insert(target);
+            }
+        } else {
+            for rule in organizer::load_rules(c)?
+                .into_iter()
+                .filter(|r| r.settings.profile_id == m.profile_id)
+            {
+                ids.extend(rule.settings.target_root_id);
+                ids.extend(
+                    rule.settings
+                        .actions
+                        .into_iter()
+                        .filter_map(|a| a.target_root_id),
+                );
+            }
+        }
+        Ok(ids)
+    })();
+    let payload = match scope {
+        Ok(ids) => serde_json::json!({"rootIds": ids}),
+        Err(_) => serde_json::Value::Null, // conservative fallback
+    };
+    let _ = app.emit("fileflow:files-changed", payload);
+}
 #[tauri::command]
 pub fn folder_monitor_list(s: tauri::State<State>) -> Result<Vec<fm::Monitor>, String> {
     fm::list(&*s.db.lock().map_err(|e| e.to_string())?)
@@ -680,10 +735,19 @@ pub fn start(app: tauri::AppHandle) {
                     )
                     .ok();
                 if let Some((run_id, status, msg, root_name)) = latest_run {
-                    if ["completed", "failed", "cancelled"].contains(&status.as_str()) {
-                        let _ = app.emit("fileflow:files-changed", ());
-                    }
                     if !run_id.is_empty() && run_id != runtime.last_notified_run_id {
+                        if [
+                            "completed",
+                            "failed",
+                            "cancelled",
+                            "paused",
+                            "error",
+                            "executing",
+                        ]
+                        .contains(&status.as_str())
+                        {
+                            emit_monitor_files_changed(&app, &c, m, &run_id);
+                        }
                         runtime.last_notified_run_id = run_id;
                         let label = if root_name.is_empty() {
                             "监控目录"
@@ -749,11 +813,16 @@ pub async fn folder_monitor_run_now(
         if monitor.state != "running" {
             return Err("请先启用此监控后再立即检查".into());
         }
+        let previous: Option<String> = c.query_row("SELECT id FROM folder_runs WHERE monitor_id=?1 ORDER BY created DESC,rowid DESC LIMIT 1", [&monitor.id], |r|r.get(0)).ok();
         let res = fm::process(&mut c, &monitor, &s.cancel);
         if let Err(ref error) = res {
             let _ = fm::record(&c, &monitor, "error", error, 0, None);
         }
-        let _ = app.emit("fileflow:files-changed", ());
+        if let Ok((id, status)) = c.query_row("SELECT id,json_extract(payload,'$.status') FROM folder_runs WHERE monitor_id=?1 ORDER BY created DESC,rowid DESC LIMIT 1", [&monitor.id], |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))) {
+            if previous.as_ref()!=Some(&id) && ["completed","failed","cancelled","paused","error","executing"].contains(&status.as_str()) {
+                emit_monitor_files_changed(&app, &c, &monitor, &id);
+            }
+        }
         let _ = app.emit("fileflow:queue-updated", ());
         res
     })

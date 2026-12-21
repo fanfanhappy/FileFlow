@@ -7,12 +7,12 @@ test('desktop shell, scanner hierarchy, rule saving and preview require explicit
   const file={path:'资料\\report.pdf',parent:'资料',name:'report.pdf',extension:'pdf',directory:false,size:1024,files:1,modified:1796260000,readonly:false,category:'文档',categories:{文档:1024}};
   const folder={...file,path:'资料',parent:'',name:'资料',directory:true};
   const scan={id:'scan',rootId:'fixture',entries:[{...folder,path:'',name:root.name},folder,file],warnings:[],skipped:0,cancelled:false,timestamp:1796260000};
-  const rules:unknown[]=[];
+  const rules:unknown[]=[];const profiles=[{id:'default',name:'默认方案',rootIds:[] as string[],monitorEnabled:false,intervalSeconds:60}];
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:Record<string,any>)=>{
    if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
-   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
-   if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;switch(cmd){case 'profiles_list':return[{id:'default',name:'默认方案',rootIds:[],monitorEnabled:false,intervalSeconds:60}];case 'root_list':return[root];case 'rules_list':return rules;case 'scan_latest':case 'scan_start':return scan;case 'rule_save':rules.push(args.rule);return;case 'preview_create':return{batch:{id:'batch',rootId:'fixture',profileId:'default',profileName:'默认方案',status:'preview',token:'token'},rows:[{id:'op',source:file.path,target:'文档归档\\report.pdf',targetRootName:root.name,rule:'PDF 文档归档',state:'blocked',action:'move',matchedRules:['PDF 文档归档'],reasons:['目标目录只有只读权限']}],counts:{blocked:1},total:1,offset:0};default:throw new Error('Unexpected command: '+cmd);}
+   if(cmd==='preview_blocked_write_roots')return [];if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
+   if(cmd==='preview_list')return[];if(cmd==='duplicates_latest')return null;switch(cmd){case 'profiles_list':return profiles;case 'profile_make_dedicated':profiles.push({id:'dedicated',name:args.name,rootIds:[args.rootId],monitorEnabled:false,intervalSeconds:60});return 'dedicated';case 'root_list':return[root];case 'rules_list':return rules;case 'scan_latest':case 'scan_start':return scan;case 'rule_save':rules.push(args.rule);return;case 'preview_create':return{batch:{id:'batch',rootId:'fixture',profileId:args.profileId,profileName:'文件夹规则',status:'preview',token:'token'},rows:[{id:'op',source:file.path,target:'文档归档\\report.pdf',targetRootName:root.name,rule:'PDF 文档归档',state:'blocked',action:'move',matchedRules:['PDF 文档归档'],reasons:['目标目录只有只读权限']}],counts:{blocked:1},total:1,offset:0};default:throw new Error('Unexpected command: '+cmd);}
   }}});
  });
  await page.goto('/');await page.locator('aside').getByRole('button',{name:/^FileFlow 测试/}).click();await page.getByRole('tab',{name:'文件',exact:true}).click();
@@ -21,7 +21,7 @@ test('desktop shell, scanner hierarchy, rule saving and preview require explicit
  await page.getByRole('button',{name:'展开',exact:true}).click();
  await expect(page.getByText('report.pdf',{exact:true})).toBeVisible();
  await page.screenshot({path:'work/scanner.png',fullPage:true});
- await page.getByRole('tab',{name:'规则流',exact:true}).click();
+ await page.getByRole('tab',{name:'整理规则',exact:true}).click();
  await page.getByRole('button',{name:'新建规则',exact:true}).click();
  await page.getByLabel('规则名称',{exact:true}).fill('PDF 文档归档');
  await page.getByRole('button',{name:'验证并保存'}).click();
@@ -31,7 +31,7 @@ test('desktop shell, scanner hierarchy, rule saving and preview require explicit
  await page.setViewportSize({width:1000,height:650});
  await page.screenshot({path:'work/rules-cards-compact.png',fullPage:true});
  await page.setViewportSize({width:1380,height:810});
- await page.getByRole('tab',{name:/^预览/}).click();
+ await page.getByRole('tab',{name:/^整理预览/}).click();
  await page.getByRole('button',{name:'生成预览'}).click();
  await expect(page.getByText('文档归档\\report.pdf',{exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'执行所选 0 项',exact:true})).toBeDisabled();
@@ -57,7 +57,7 @@ test('rule cards preserve independent drafts, save independently and keep JSON e
    throw Error('unexpected command '+cmd);
   }}});
  });
- await page.goto('/');await page.getByRole('tab',{name:'规则流',exact:true}).click();
+ await page.goto('/');await page.getByRole('tab',{name:'整理规则',exact:true}).click();
  const cards=page.locator('.compact-rule-card');
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
  await expect(cards).toHaveCount(3);
@@ -77,7 +77,7 @@ test('rule cards preserve independent drafts, save independently and keep JSON e
  expect(await page.evaluate(()=>(window as unknown as {savedRuleIds:string[]}).savedRuleIds)).toEqual(['rule-1']);
  await expect(cards.nth(0)).toContainText('文档归档（未保存）');
  await page.getByRole('tab',{name:'文件',exact:true}).click();
- await page.getByRole('tab',{name:'规则流',exact:true}).click();
+ await page.getByRole('tab',{name:'整理规则',exact:true}).click();
  await cards.nth(0).getByRole('button',{name:/^编辑规则/}).click();
  await expect(editor.getByLabel('规则名称',{exact:true})).toHaveValue('文档归档（未保存）');
  await page.keyboard.press('Escape');
@@ -115,7 +115,7 @@ test('rule cards preserve independent drafts, save independently and keep JSON e
  await cards.nth(0).getByRole('button',{name:/^编辑规则/}).click();
  await expect(editor.getByLabel('规则名称',{exact:true})).toHaveValue('文档归档（未保存）');
  await page.evaluate(()=>sessionStorage.setItem('reverseRuleOrder','yes'));
- await page.reload();await page.getByRole('tab',{name:'规则流',exact:true}).click();
+ await page.reload();await page.getByRole('tab',{name:'整理规则',exact:true}).click();
  await expect(cards).toHaveCount(3);
  expect(await cards.evaluateAll(items=>Object.fromEntries(items.map(item=>[item.getAttribute('data-rule-id'),item.getAttribute('data-tone')])))).toEqual(colorIdentity);
 });
@@ -135,7 +135,7 @@ test('rule switches save status only, block duplicate requests and roll back fai
    throw Error('unexpected command '+cmd);
   }}});
  });
- await page.goto('/');await page.getByRole('tab',{name:'规则流',exact:true}).click();
+ await page.goto('/');await page.getByRole('tab',{name:'整理规则',exact:true}).click();
  const cards=page.locator('.compact-rule-card');const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});
  await expect(cards).toHaveCount(8);
  await page.screenshot({path:'work/rules-color.png',fullPage:true});

@@ -75,6 +75,43 @@ pub fn approval(c: &Connection, m: &Monitor) -> Result<String> {
         )
     ))
 }
+/// A dedicated folder profile supersedes legacy shared/default bindings.
+fn require_current_profile(c: &Connection, m: &Monitor) -> Result<()> {
+    let profiles = organizer::profiles(c)?;
+    if profiles.iter().any(|p| p.root_ids == [m.root_id.as_str()])
+        && !profiles
+            .iter()
+            .any(|p| p.id == m.profile_id && p.root_ids == [m.root_id.as_str()])
+    {
+        return Err("此目录已有独立规则，请重新确认监控所用规则".into());
+    }
+    Ok(())
+}
+
+/// Called in the same configuration transaction as creation of a dedicated scheme.
+/// Never carry over an automatic approval to a new profile.
+pub fn rebind_dedicated(c: &Connection, root_id: &str, profile_id: &str) -> Result<()> {
+    for mut monitor in list(c)?
+        .into_iter()
+        .filter(|m| m.root_id == root_id && m.profile_id != profile_id)
+    {
+        monitor.profile_id = profile_id.into();
+        if monitor.state == "running" {
+            monitor.state = "paused".into();
+        }
+        monitor.approval.clear();
+        sql(c.execute(
+            "UPDATE folder_monitors SET payload=?1 WHERE id=?2",
+            params![json(&monitor)?, monitor.id],
+        ))?;
+        sql(c.execute(
+            "DELETE FROM folder_observations WHERE monitor_id=?1",
+            [&monitor.id],
+        ))?;
+    }
+    Ok(())
+}
+
 pub fn save(c: &mut Connection, mut m: Monitor, confirmed: bool) -> Result<()> {
     if m.id.is_empty()
         || m.id.len() > 100
@@ -111,6 +148,16 @@ pub fn save(c: &mut Connection, mut m: Monitor, confirmed: bool) -> Result<()> {
         .iter()
         .find(|r| r.id == m.root_id)
         .ok_or("监控目录未授权")?;
+    let profile = organizer::profiles(c)?
+        .into_iter()
+        .find(|p| p.id == m.profile_id)
+        .ok_or("绑定方案已删除")?;
+    if !profile.root_ids.is_empty() && !profile.root_ids.contains(&m.root_id) {
+        return Err("绑定方案不适用于此监控目录".into());
+    }
+    if m.state == "running" && !profile.enabled {
+        return Err("绑定方案已停用，请启用后再运行监控".into());
+    }
     if list(c)?
         .iter()
         .any(|x| x.id != m.id && x.root_id == m.root_id)
@@ -125,6 +172,7 @@ pub fn save(c: &mut Connection, mut m: Monitor, confirmed: bool) -> Result<()> {
             return Err("自动整理前请在设置中授予来源目录读写权限".into());
         }
     }
+    require_current_profile(c, &m)?;
     let hash = approval(c, &m)?;
     m.approval = if m.automatic { hash } else { String::new() };
     let tx = sql(c.transaction())?;
@@ -146,6 +194,21 @@ pub fn control(c: &mut Connection, id: &str, state: &str) -> Result<()> {
         .ok_or("监控不存在")?;
     if state == "running" && m.automatic && approval(c, &m)? != m.approval {
         return Err("规则或方案已变化，请重新编辑并确认自动整理授权".into());
+    }
+    if state == "running" {
+        require_current_profile(c, &m)?;
+        let profile = organizer::profiles(c)?
+            .into_iter()
+            .find(|p| p.id == m.profile_id)
+            .ok_or("绑定方案已删除")?;
+        if !profile.enabled
+            || (!profile.root_ids.is_empty() && !profile.root_ids.contains(&m.root_id))
+        {
+            return Err("绑定方案已停用或不适用于此监控目录".into());
+        }
+        if !organizer::roots(c)?.iter().any(|r| r.id == m.root_id) {
+            return Err("目录授权已撤销".into());
+        }
     }
     m.state = state.into();
     let tx = sql(c.transaction())?;
@@ -454,6 +517,7 @@ fn validate_monitor_run(c: &Connection, m: &Monitor) -> Result<organizer::Root> 
     if current.state != "running" || json(&current)? != json(m)? {
         return Err("监控配置已变化".into());
     }
+    require_current_profile(c, m)?;
     if m.automatic && (m.approval.is_empty() || approval(c, m)? != m.approval) {
         return Err("规则或方案已变化，自动整理授权已失效，请重新编辑并确认".into());
     }
@@ -463,6 +527,9 @@ fn validate_monitor_run(c: &Connection, m: &Monitor) -> Result<organizer::Root> 
         .ok_or("绑定方案已删除")?;
     if !profile.enabled {
         return Err("绑定方案已停用".into());
+    }
+    if !profile.root_ids.is_empty() && !profile.root_ids.contains(&m.root_id) {
+        return Err("绑定方案不适用于此监控目录".into());
     }
     organizer::roots(c)?
         .into_iter()
@@ -818,6 +885,51 @@ mod tests {
             [core::now() - 10],
         )
         .unwrap();
+    }
+    #[test]
+    fn dedicated_conversion_pauses_old_automatic_monitor_and_requires_new_authority() {
+        let (_dir, mut c, mut m) = fixture();
+        c.execute("INSERT INTO root_permissions VALUES('r','readWrite')", [])
+            .unwrap();
+        m.automatic = true;
+        save(&mut c, m.clone(), true).unwrap();
+        let id = crate::profiles::make_dedicated(&mut c, "r", "default", "独立规则").unwrap();
+        let rebound = list(&c).unwrap().remove(0);
+        assert_eq!(rebound.profile_id, id);
+        assert_eq!(rebound.state, "paused");
+        assert!(rebound.approval.is_empty());
+        assert!(control(&mut c, &m.id, "running").is_err());
+        assert!(save(&mut c, m, true).is_err());
+        let mut confirmed = rebound;
+        confirmed.state = "running".into();
+        assert!(save(&mut c, confirmed.clone(), false).is_err());
+        save(&mut c, confirmed, true).unwrap();
+        assert_eq!(list(&c).unwrap()[0].state, "running");
+    }
+    #[test]
+    fn monitor_refuses_disabled_or_foreign_profile() {
+        let (_dir, mut c, m) = fixture();
+        save(&mut c, m.clone(), false).unwrap();
+        control(&mut c, &m.id, "paused").unwrap();
+        let mut p = organizer::profiles(&c)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == m.profile_id)
+            .unwrap();
+        p.enabled = false;
+        organizer::save_profile(&c, &p).unwrap();
+        assert!(control(&mut c, &m.id, "running").is_err());
+        assert!(save(&mut c, m.clone(), false).is_err());
+        p.enabled = true;
+        c.execute(
+            "INSERT INTO roots VALUES('foreign','foreign','foreign')",
+            [],
+        )
+        .unwrap();
+        p.root_ids = vec!["foreign".into()];
+        organizer::save_profile(&c, &p).unwrap();
+        assert!(control(&mut c, &m.id, "running").is_err());
+        assert!(save(&mut c, m, false).is_err());
     }
     #[test]
     fn repeated_observation_is_one_span_and_errors_and_recovery_stay_separate() {

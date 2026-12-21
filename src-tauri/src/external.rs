@@ -160,6 +160,25 @@ pub fn prepare(
     profile: &str,
     cancel: &AtomicBool,
 ) -> Result<Vec<organizer::Page>, String> {
+    prepare_with_access(c, paths, profile, cancel, false)
+}
+/// Quick intake never creates an authorization or silently switches scheme.
+/// Every selected path must resolve to the same current dedicated folder.
+pub fn prepare_known(
+    c: &mut Connection,
+    paths: &[PathBuf],
+    profile: &str,
+    cancel: &AtomicBool,
+) -> Result<Vec<organizer::Page>, String> {
+    prepare_with_access(c, paths, profile, cancel, true)
+}
+fn prepare_with_access(
+    c: &mut Connection,
+    paths: &[PathBuf],
+    profile: &str,
+    cancel: &AtomicBool,
+    known_only: bool,
+) -> Result<Vec<organizer::Page>, String> {
     let authorization = authorization_roots(paths)?;
     let id = resolve_profile(c, Some(profile))?;
     if !organizer::profiles(c)?
@@ -174,6 +193,9 @@ pub fn prepare(
             .iter()
             .any(|r| core::authorized(Path::new(&r.path)).is_ok_and(|root| path.starts_with(root)));
         if !contained {
+            if known_only {
+                return Err("来源授权已变化，请重新检查投递范围".into());
+            }
             c.execute(
                 "INSERT OR IGNORE INTO roots VALUES(?1,?2,?3)",
                 params![
@@ -212,6 +234,19 @@ pub fn prepare(
             .map(|(r, _)| r)
             .ok_or("路径不在授权范围内")?;
         groups.entry(root.id.clone()).or_default().push(canonical);
+    }
+    if known_only {
+        let profile = organizer::profiles(c)?
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or("整理规则不存在")?;
+        if groups.len() != 1
+            || !groups
+                .keys()
+                .all(|root| profile.root_ids == [root.as_str()])
+        {
+            return Err("来源对应的独立规则已变化，请重新检查投递".into());
+        }
     }
     let mut scans = vec![];
     let mut entries = 0;
@@ -292,6 +327,46 @@ mod tests {
         )
         .is_err());
         assert!(parse(vec!["--profile".into()], &cwd).is_err());
+    }
+    #[test]
+    fn known_intake_requires_current_dedicated_root_without_creating_authorizations() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("known.pdf"), b"known").unwrap();
+        std::fs::write(outside.path().join("unknown.pdf"), b"outside").unwrap();
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT,payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
+        organizer::init(&c).unwrap();
+        c.execute(
+            "INSERT INTO roots VALUES('r',?1,'known')",
+            [dir.path().to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        let rule = serde_json::json!({"id":"rule","name":"PDF","enabled":true,"priority":100,"condition":{"type":"extension","value":"pdf"},"targetFolder":"归档","renameTemplate":"{name}"});
+        c.execute("INSERT INTO rules VALUES('rule',?1)", [rule.to_string()])
+            .unwrap();
+        let dedicated = crate::profiles::make_dedicated(&mut c, "r", "default", "known").unwrap();
+        let cancel = AtomicBool::new(false);
+        assert!(prepare_known(
+            &mut c,
+            &[outside.path().join("unknown.pdf")],
+            &dedicated,
+            &cancel
+        )
+        .is_err());
+        assert!(
+            prepare_known(&mut c, &[dir.path().join("known.pdf")], "default", &cancel).is_err()
+        );
+        let pages =
+            prepare_known(&mut c, &[dir.path().join("known.pdf")], &dedicated, &cancel).unwrap();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].batch.profile_id, dedicated);
+        assert_eq!(organizer::roots(&c).unwrap().len(), 1);
+        assert!(!dir.path().join("归档").exists());
+        assert_eq!(
+            std::fs::read(outside.path().join("unknown.pdf")).unwrap(),
+            b"outside"
+        );
     }
     #[test]
     fn selected_inputs_preview_only_and_keep_unselected_siblings() {

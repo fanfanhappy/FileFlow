@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
 };
 use tauri::Manager;
@@ -26,13 +26,15 @@ mod sendto;
 mod settings_commands;
 mod shell_menu;
 mod target_commands;
+mod task_control;
+use task_control::Kind;
 mod update;
 struct State {
     db: Mutex<Connection>,
     target_picks: Mutex<fileflow::target_location::Picks>,
     cancel: AtomicBool,
-    pause: AtomicBool,
-    busy: AtomicBool,
+    tasks: task_control::TaskSlot,
+    busy: Arc<AtomicBool>,
     progress: Mutex<Option<core::ScanProgress>>,
     operation_progress: Mutex<Option<organizer::Progress>>,
     duplicate_progress: Mutex<Option<fileflow::duplicates::Progress>>,
@@ -143,19 +145,17 @@ fn root_remove(
 async fn scan_start(
     root_id: String,
     include_special: Option<bool>,
+    job_id: String,
     app: tauri::AppHandle,
 ) -> Result<Scan, String> {
     let s = app.state::<State>();
-    if s.busy.swap(true, Ordering::SeqCst) {
-        return Err("已有扫描进行中".into());
-    }
-    s.cancel.store(false, Ordering::SeqCst);
+    let task = s.tasks.start(&s.busy, Kind::Scan, job_id)?;
     if let Ok(mut current) = s.progress.lock() {
         *current = None;
     }
     let result = tauri::async_runtime::spawn_blocking(move || {
         let s = app.state::<State>();
-        let _guard = BusyGuard(&s.busy);
+        let task = task;
         let result = (|| {
             let path = root_path(&s, &root_id)?;
             let include_special = match include_special {
@@ -165,12 +165,17 @@ async fn scan_start(
                     fileflow::settings::get(&c)?.values.include_special
                 }
             };
-            let mut scan =
-                core::scan_with_options(&path, root_id, &s.cancel, include_special, |progress| {
+            let mut scan = core::scan_with_options(
+                &path,
+                root_id,
+                &task.signals.cancel,
+                include_special,
+                |progress| {
                     if let Ok(mut current) = s.progress.lock() {
                         *current = Some(progress);
                     }
-                })?;
+                },
+            )?;
             let storage_started = std::time::Instant::now();
             let payload = fileflow::compact_json::encode_scan(&scan)?;
             {
@@ -196,24 +201,29 @@ async fn scan_start(
             scan.storage_ms = storage_started.elapsed().as_millis() as u64;
             Ok(scan)
         })();
-        s.busy.store(false, Ordering::SeqCst);
         result
     })
     .await;
     result.map_err(|e| e.to_string())?
 }
 #[tauri::command]
-fn scan_progress(root_id: String, s: tauri::State<State>) -> Option<core::ScanProgress> {
-    s.progress
-        .lock()
-        .ok()?
-        .as_ref()
-        .filter(|p| p.root_id == root_id)
-        .cloned()
+fn scan_progress(
+    root_id: String,
+    job_id: String,
+    s: tauri::State<State>,
+) -> Option<core::ScanProgress> {
+    s.tasks.read_if_active(Kind::Scan, &job_id, || {
+        s.progress
+            .lock()
+            .ok()?
+            .as_ref()
+            .filter(|p| p.root_id == root_id)
+            .cloned()
+    })
 }
 #[tauri::command]
-fn scan_cancel(s: tauri::State<State>) {
-    s.cancel.store(true, Ordering::SeqCst);
+fn scan_cancel(job_id: String, s: tauri::State<State>) {
+    s.tasks.signal(Kind::Scan, &job_id, false);
 }
 #[tauri::command]
 fn scan_latest(root_id: String, s: tauri::State<State>) -> Result<Option<Scan>, String> {
@@ -339,6 +349,7 @@ fn rule_delete(id: String, s: tauri::State<State>, app: tauri::AppHandle) -> Res
 struct EmptyFolderScanResult {
     ticket: String,
     expires_at: u64,
+    skipped_unreadable: usize,
     folders: Vec<fileflow::smart_meta::EmptyFolderItem>,
 }
 
@@ -356,25 +367,72 @@ fn empty_folder_ticket() -> &'static Mutex<Option<EmptyFolderTicket>> {
     TICKET.get_or_init(|| Mutex::new(None))
 }
 
+fn empty_folder_job() -> &'static Mutex<Option<String>> {
+    static JOB: std::sync::OnceLock<Mutex<Option<String>>> = std::sync::OnceLock::new();
+    JOB.get_or_init(|| Mutex::new(None))
+}
+struct EmptyFolderJobGuard;
+impl Drop for EmptyFolderJobGuard {
+    fn drop(&mut self) {
+        if let Ok(mut job) = empty_folder_job().lock() {
+            *job = None;
+        }
+    }
+}
+#[tauri::command]
+fn empty_folders_cancel(
+    job_id: String,
+    s: tauri::State<State>,
+    window: tauri::WebviewWindow,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可取消检测".into());
+    }
+    let job = empty_folder_job().lock().map_err(|e| e.to_string())?;
+    if job.as_deref() == Some(job_id.as_str()) {
+        s.cancel.store(true, Ordering::SeqCst);
+    }
+    Ok(())
+}
 #[tauri::command]
 async fn empty_folders_scan(
     root_id: String,
+    job_id: String,
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
 ) -> Result<EmptyFolderScanResult, String> {
     if window.label() != "main" {
         return Err("仅主窗口可扫描空文件夹".into());
     }
+    let s = app.state::<State>();
+    {
+        let mut job = empty_folder_job().lock().map_err(|e| e.to_string())?;
+        if s.busy.swap(true, Ordering::SeqCst) {
+            return Err("已有文件任务进行中，请稍后检查空文件夹".into());
+        }
+        s.cancel.store(false, Ordering::SeqCst);
+        *job = Some(job_id);
+    }
     tauri::async_runtime::spawn_blocking(move || {
+        let s = app.state::<State>();
+        let _busy = BusyGuard(&s.busy);
+        let _job = EmptyFolderJobGuard;
+        if let Ok(mut slot) = empty_folder_ticket().lock() {
+            *slot = None;
+        }
         let c = commands::open_db(&app)?;
         let root = organizer::roots(&c)?
             .into_iter()
             .find(|r| r.id == root_id)
             .ok_or("目录未授权")?;
-        let s = app.state::<State>();
-        s.cancel.store(false, Ordering::SeqCst);
         let guard = fileflow::secure::pin_root(std::path::Path::new(&root.path))?;
-        let folders = fileflow::smart_meta::scan_empty_folders_cancellable(&guard.path, &s.cancel)?;
+        let (mut folders, skipped_unreadable) =
+            fileflow::smart_meta::scan_empty_folders_report(&guard.path, &s.cancel)?;
+        let roots = organizer::roots(&c)?;
+        folders.retain(|item| !protected_authorized_subdir(&root, &roots, &item.path));
+        if s.cancel.load(Ordering::SeqCst) {
+            return Err("已取消空目录检测".into());
+        }
         let ticket = uuid::Uuid::new_v4().to_string();
         let expires_at = core::now() + 15 * 60;
         let fingerprints = folders
@@ -393,11 +451,40 @@ async fn empty_folders_scan(
         Ok(EmptyFolderScanResult {
             ticket,
             expires_at,
+            skipped_unreadable,
             folders,
         })
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Independently authorized nested folders and their ancestors must not be
+/// removed by a cleanup of the containing authorization.
+fn protected_authorized_subdir(
+    root: &organizer::Root,
+    roots: &[organizer::Root],
+    relative: &str,
+) -> bool {
+    fn key(path: &str) -> String {
+        let path = path.replace('\\', "/");
+        let path = path.trim_end_matches('/');
+        if cfg!(windows) {
+            path.to_lowercase()
+        } else {
+            path.to_string()
+        }
+    }
+    let base = key(&root.path);
+    let candidate = format!("{}/{}", base, key(relative));
+    let within =
+        |child: &str, parent: &str| child == parent || child.starts_with(&format!("{parent}/"));
+    roots.iter().filter(|r| r.id != root.id).any(|r| {
+        let other = key(&r.path);
+        other != base
+            && within(&other, &base)
+            && (within(&candidate, &other) || within(&other, &candidate))
+    })
 }
 
 #[tauri::command]
@@ -453,17 +540,32 @@ async fn empty_folders_clean(
             return Err("当前目录为只读授权，请先授予写入权限后再清理空文件夹".into());
         }
         let guard = fileflow::secure::pin_root(std::path::Path::new(&root.path))?;
+        if guard.path.parent().is_none() {
+            return Err("不支持直接清理整个磁盘根目录，请授权并检查具体子文件夹".into());
+        }
         if guard.fingerprint.id != active_ticket.root_fingerprint {
             return Err("授权目录身份已变化，请重新扫描空文件夹后再清理".into());
         }
-        let res = fileflow::smart_meta::clean_empty_folders(
+        let roots = organizer::roots(&c)?;
+        let (protected, folders): (Vec<_>, Vec<_>) = folders
+            .into_iter()
+            .partition(|f| protected_authorized_subdir(&root, &roots, f));
+        let mut res = fileflow::smart_meta::clean_empty_folders(
             &guard.path,
             &folders,
             Some(&active_ticket.fingerprints),
         )?;
+        res.skipped.extend(
+            protected
+                .into_iter()
+                .map(|p| format!("{p}（独立授权目录及其结构受保护）")),
+        );
         if !res.removed.is_empty() {
             use tauri::Emitter;
-            let _ = app.emit("fileflow:files-changed", ());
+            let _ = app.emit(
+                "fileflow:files-changed",
+                serde_json::json!({"rootIds": [root.id]}),
+            );
         }
         Ok(res)
     })
@@ -692,8 +794,8 @@ fn main() {
                 db: Mutex::new(c),
                 target_picks: Mutex::new(fileflow::target_location::Picks::default()),
                 cancel: AtomicBool::new(false),
-                pause: AtomicBool::new(false),
-                busy: AtomicBool::new(false),
+                tasks: task_control::TaskSlot::default(),
+                busy: Arc::new(AtomicBool::new(false)),
                 progress: Mutex::new(None),
                 operation_progress: Mutex::new(None),
                 duplicate_progress: Mutex::new(None),
@@ -797,8 +899,12 @@ fn main() {
             commands::profile_templates,
             commands::profile_from_template,
             commands::profile_import_template_rules,
+            commands::profile_make_dedicated,
+            commands::profile_copy_folder_rules,
             commands::preview_create,
             commands::preview_page,
+            commands::preview_expand_selection,
+            commands::preview_blocked_write_roots,
             commands::preview_selection,
             commands::preview_ready_ids,
             commands::rule_test,
@@ -812,6 +918,7 @@ fn main() {
             commands::exception_list,
             commands::operation_progress,
             commands::operation_cancel,
+            commands::rule_test_cancel,
             commands::history_list,
             commands::preview_list,
             commands::preview_resume,
@@ -851,6 +958,7 @@ fn main() {
             update::update_launch_installer,
             file_preview_data,
             empty_folders_scan,
+            empty_folders_cancel,
             empty_folders_clean
         ])
         .on_window_event(|window, event| {
@@ -956,8 +1064,8 @@ mod tests {
             db: Mutex::new(Connection::open(&path).unwrap()),
             target_picks: Mutex::new(fileflow::target_location::Picks::default()),
             cancel: AtomicBool::new(false),
-            pause: AtomicBool::new(false),
-            busy: AtomicBool::new(false),
+            tasks: task_control::TaskSlot::default(),
+            busy: Arc::new(AtomicBool::new(false)),
             progress: Mutex::new(None),
             operation_progress: Mutex::new(None),
             duplicate_progress: Mutex::new(None),

@@ -78,7 +78,7 @@ test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 a
    total:2,offset:0,
    counts:{ready:1,blocked:1,conflict:0,unmatched:0,ignored:0,skipped:0},
    rows:[
-    {id:'op1',sourceRootId:'r2',source:'Tencent Files\\3442669768\\nt_qq\\nt_data\\Emoji\\long-name-sample.jpg',targetRootId:'r2',targetRootName:'Documents',target:'.FileFlow_重复隔离\\2026-10-12\\long-name-sample.jpg',action:'move',state:'blocked',rule:'图片按拍摄年月整理',matchedRules:['图片按拍摄年月整理'],reasons:['源目录只有读取权限，需要授予写入权限后才能移动']},
+    {id:'op1',sourceRootId:'r2',source:'Tencent Files\\3442669768\\nt_qq\\nt_data\\Emoji\\long-name-sample.jpg',targetRootId:'r2',targetRootName:'Documents',target:'.FileFlow_重复隔离\\2026-10-12\\long-name-sample.jpg',action:'move',state:'blocked',rule:'图片按拍摄年月整理',matchedRules:['图片按拍摄年月整理'],reasons:['源目录只有读取权限']},
     {id:'op2',sourceRootId:'r2',source:'report-2026.pdf',targetRootId:'r1',targetRootName:'Downloads',target:'文档归档\\report-2026.pdf',action:'move',state:'ready',rule:'PDF 专属归档',matchedRules:['PDF 专属归档'],reasons:[]}
    ]
   };
@@ -86,7 +86,7 @@ test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 a
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
    if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
-   if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
+   if(cmd==='preview_blocked_write_roots')return ['r2'];if(cmd==='settings_get')return structuredClone((window as any).fileflowSettingsFixture);
    if(cmd==='app_info')return{version:'4.2.0',buildTimestamp:'1796260000',executable:'D:\\FileFlow.exe',dataDirectory:'D:\\Data',upgradeMode:'installer'};
    if(cmd==='root_list')return roots;
    if(cmd==='profiles_list')return[{id:'default',name:'默认方案',enabled:true,rootIds:['r1'],monitorEnabled:false,intervalSeconds:60},{id:'photos',name:'照片归档',enabled:true,rootIds:['r2'],monitorEnabled:false,intervalSeconds:60}];
@@ -125,12 +125,12 @@ test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 a
   await page.setViewportSize({width,height});
 
   // 1. Rules Flow (True Hazel 6 x Linear Edge-to-Edge)
-  await tabs.getByRole('tab',{name:'规则流'}).click();
+  await tabs.getByRole('tab',{name:'整理规则'}).click();
   await expect(page.locator('.lh-rule-warning')).toContainText('已覆盖此扩展名');
   await page.waitForTimeout(220);
   await auditLayout(page,`Rules-${label}`,issues);
   if(label==='wide'){
-   await page.getByRole('button',{name:'试跑',exact:true}).click();
+   await page.getByRole('button',{name:'检查规则匹配',exact:true}).click();
    await expect(page.locator('.lh-sim-strip')).toContainText('覆盖率 86%');
   }
 
@@ -140,7 +140,7 @@ test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 a
   await auditLayout(page,`Scanner-${label}`,issues);
 
   // 3. Organizer
-  await tabs.getByRole('tab',{name:/^预览/}).click();
+  await tabs.getByRole('tab',{name:/^整理预览/}).click();
   if(label==='compact'){
    await page.getByRole('button',{name:'生成预览',exact:true}).click();
    await expect(page.locator('.organizer-table tbody tr')).toHaveCount(2);
@@ -170,7 +170,7 @@ test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 a
 
  // Dark Mode Showcase
  await sidebar.getByRole('button',{name:'切换为深色模式'}).click();
- await tabs.getByRole('tab',{name:'规则流'}).click();
+ await tabs.getByRole('tab',{name:'整理规则'}).click();
  await page.waitForTimeout(220);
  await auditLayout(page,'Rules-dark',issues);
  await tabs.getByRole('tab',{name:'查重'}).click();

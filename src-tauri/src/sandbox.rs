@@ -6,11 +6,12 @@
 //! only ever remove a verified FileFlow sandbox directory.
 
 use super::{commands, BusyGuard, State};
-use fileflow::{core, organizer};
+use fileflow::{authorization, organizer, secure};
 use rusqlite::params;
 use serde::Serialize;
 use std::{
     fs,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::atomic::Ordering,
 };
@@ -78,15 +79,22 @@ fn is_verified_sandbox(dir: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(dir) else {
         return false;
     };
-    if !meta.is_dir() || meta.file_type().is_symlink() {
+    if !meta.is_dir() || fileflow::core::special(&meta) {
         return false;
     }
-    fs::read_to_string(dir.join(MARKER_FILE))
-        .map(|s| s.starts_with(MARKER_PREFIX))
-        .unwrap_or(false)
+    let Ok(root) = secure::pin_root(dir) else {
+        return false;
+    };
+    let Ok((_parent, mut file)) = secure::lock_file(&root, MARKER_FILE, false) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    file.fingerprint.size == (MARKER_PREFIX.len() + 1) as u64
+        && file.file.read_to_end(&mut bytes).is_ok()
+        && bytes == format!("{MARKER_PREFIX}\n").as_bytes()
 }
 
-fn populate_sandbox_files(dir: &Path) -> Result<usize, String> {
+fn sample_files() -> [(&'static str, &'static [u8]); 8] {
     let note = "FileFlow 安全演练示例文件\n\n\
 你可以零风险体验完整闭环：\n\
 1. 在「文件」页选中任意文件，按空格键快速预览\n\
@@ -96,7 +104,7 @@ fn populate_sandbox_files(dir: &Path) -> Result<usize, String> {
 5. 打开「查重」可检测到「旅行照片_示例.jpg」与副本完全一致\n\n\
 体验完成后，可在「帮助与关于 → 快速上手」中一键移除此演练目录。\n";
 
-    let files: [(&str, &[u8]); 8] = [
+    [
         ("2026_12_电子发票_示例.pdf", SAMPLE_PDF),
         ("合作协议_示例.docx", b"FileFlow sandbox demo docx content"),
         (
@@ -108,17 +116,91 @@ fn populate_sandbox_files(dir: &Path) -> Result<usize, String> {
         ("桌面截图_示例.png", SAMPLE_PNG),
         ("项目资料包_示例.zip", SAMPLE_ZIP),
         ("会议纪要_示例.txt", note.as_bytes()),
-    ];
+    ]
+}
 
+fn populate_sandbox_files(dir: &Path) -> Result<usize, String> {
+    let root = secure::pin_root(dir)?;
     let mut created = 0usize;
-    for (name, bytes) in files {
-        let target = dir.join(name);
-        if !target.exists() {
-            fs::write(&target, bytes).map_err(|e| format!("写入示例文件失败：{e}"))?;
-            created += 1;
+    for (name, bytes) in sample_files() {
+        let target = root.path.join(name);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(mut file) => {
+                file.write_all(bytes)
+                    .map_err(|e| format!("写入示例文件失败：{e}"))?;
+                created += 1;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("写入示例文件失败：{e}")),
         }
     }
     Ok(created)
+}
+
+/// Never recursively remove the sandbox. Only original, unchanged samples
+/// and the marker are eligible; lock and validate every candidate first.
+fn remove_verified_sandbox(dir: &Path) -> Result<(), String> {
+    if !is_verified_sandbox(dir) {
+        return Err("演练标记无效，已拒绝移除".into());
+    }
+    let root = secure::pin_root(dir)?;
+    let parent = secure::pin_root(dir.parent().ok_or("演练目录父路径无效")?)?;
+    let id = root.fingerprint.id.clone();
+    let marker = format!("{MARKER_PREFIX}\n");
+    let samples = sample_files();
+    let mut files = Vec::new();
+    let mut marker_handle = None;
+    for entry in fs::read_dir(&root.path).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        let name = name
+            .to_str()
+            .ok_or("发现无法识别的文件名，已保留演练目录")?;
+        let expected = if name == MARKER_FILE {
+            marker.as_bytes()
+        } else {
+            samples.iter().find(|(n, _)| *n == name).map(|(_, data)| *data)
+                .ok_or_else(|| format!("发现非原始示例内容：{name}。请先撤销演练整理、移出自带文件及子目录，再重试。"))?
+        };
+        let (_parent, mut locked) = secure::lock_file(&root, name, true)?;
+        let mut bytes = Vec::new();
+        secure::ensure_primary_stream_only(&locked.file)?;
+        if locked.fingerprint.size != expected.len() as u64
+            || locked.file.read_to_end(&mut bytes).is_err()
+            || bytes != expected
+        {
+            return Err(format!("示例文件已修改：{name}，已保留全部文件"));
+        }
+        if name == MARKER_FILE {
+            marker_handle = Some(locked);
+        } else {
+            files.push(locked);
+        }
+    }
+    let marker_handle = marker_handle.ok_or("演练标记已变化，已拒绝移除")?;
+    for locked in files {
+        secure::delete_handle(&locked.file)?;
+    }
+    // If files appeared meanwhile, keep the marker and refuse removing them.
+    if fs::read_dir(&root.path)
+        .map_err(|e| e.to_string())?
+        .any(|e| e.map_or(true, |entry| entry.file_name() != MARKER_FILE))
+    {
+        return Err("演练目录内容已变化，剩余文件已保留".into());
+    }
+    secure::delete_handle(&marker_handle.file)?;
+    drop(marker_handle);
+    drop(root);
+    let handle = secure::open_directory_for_delete(&parent.path.join(SANDBOX_DIR_NAME))?;
+    if secure::fingerprint(&handle)?.id != id {
+        return Err("演练目录身份已变化，已拒绝移除".into());
+    }
+    secure::delete_handle(&handle)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -130,16 +212,25 @@ pub async fn sandbox_create(app: tauri::AppHandle) -> Result<SandboxResult, Stri
         }
         let _guard = BusyGuard(&s.busy);
         let dir = sandbox_dir(&app)?;
-        if dir.exists() && !is_verified_sandbox(&dir) {
-            return Err(format!(
-                "目录 {} 已存在且非 FileFlow 演练目录，已中止以保护原有文件",
-                dir.display()
-            ));
-        }
-        fs::create_dir_all(&dir).map_err(|e| format!("无法创建演练目录：{e}"))?;
-        let marker_path = dir.join(MARKER_FILE);
-        if !marker_path.exists() {
-            fs::write(&marker_path, format!("{MARKER_PREFIX}\n"))
+        let parent = secure::pin_root(dir.parent().ok_or("演练目录父路径无效")?)?;
+        let dir = parent.path.join(SANDBOX_DIR_NAME);
+        let created = match fs::create_dir(&dir) {
+            Ok(()) => true,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists && is_verified_sandbox(&dir) =>
+            {
+                false
+            }
+            Err(e) => return Err(format!("无法创建安全演练目录（已有目录不会被覆盖）：{e}")),
+        };
+        let guard = secure::pin_root(&dir)?;
+        if created {
+            let marker_path = guard.path.join(MARKER_FILE);
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&marker_path)
+                .and_then(|mut f| f.write_all(format!("{MARKER_PREFIX}\n").as_bytes()))
                 .map_err(|e| format!("无法写入演练标记：{e}"))?;
             #[cfg(windows)]
             {
@@ -157,8 +248,12 @@ pub async fn sandbox_create(app: tauri::AppHandle) -> Result<SandboxResult, Stri
                 }
             }
         }
-        let created_files = populate_sandbox_files(&dir)?;
-        let authorized = core::authorized(&dir)?;
+        let created_files = if created {
+            populate_sandbox_files(&guard.path)?
+        } else {
+            0
+        };
+        let authorized = guard.path.clone();
         let auth_str = authorized.to_string_lossy().to_string();
         let name = authorized
             .file_name()
@@ -211,39 +306,24 @@ pub async fn sandbox_cleanup(
         }
         let _guard = BusyGuard(&s.busy);
         let dir = sandbox_dir(&app)?;
-        if dir.exists() && !is_verified_sandbox(&dir) {
-            return Err("目标目录缺少演练标记，已拒绝删除以保护文件".into());
-        }
-        let authorized_str = core::authorized(&dir)
-            .ok()
-            .map(|p| p.to_string_lossy().to_string());
+        let guard = secure::pin_root(&dir)?;
+        let authorized_str = guard.path.to_string_lossy().to_string();
         let mut c = s.db.lock().map_err(|e| e.to_string())?;
-        if let Some(auth_path) = authorized_str {
-            let root_id: Option<String> = c
-                .query_row("SELECT id FROM roots WHERE path=?1", [&auth_path], |r| {
-                    r.get(0)
-                })
-                .ok();
-            if let Some(id) = root_id {
-                let tx = c.transaction().map_err(|e| e.to_string())?;
-                let _ = tx.execute(
-                    "UPDATE batches SET status='discarded' WHERE status='preview' AND json_extract(payload,'$.rootId')=?1",
-                    [&id],
-                );
-                let _ = tx.execute(
-                    "DELETE FROM operations WHERE state='unmatched' AND batch_id IN (SELECT id FROM batches WHERE status IN ('discarded','superseded'))",
-                    [],
-                );
-                tx.execute("DELETE FROM roots WHERE id=?1", [&id])
-                    .map_err(|e| e.to_string())?;
-                tx.commit().map_err(|e| e.to_string())?;
-            }
-        }
-        let roots = organizer::roots(&c)?;
+        let selection = authorization::overview(&c)?
+            .into_iter()
+            .find(|item| item.root.path == authorized_str)
+            .map(|item| authorization::Selection {
+                id: item.root.id,
+                token: item.token,
+            });
+        drop(guard);
+        remove_verified_sandbox(&dir)?;
+        let roots = if let Some(selection) = selection {
+            authorization::change(&mut c, &[selection], "remove", true)?
+        } else {
+            organizer::roots(&c)?
+        };
         drop(c);
-        if dir.exists() && is_verified_sandbox(&dir) {
-            fs::remove_dir_all(&dir).map_err(|e| format!("移除演练目录失败：{e}"))?;
-        }
         commands::configuration_changed(&app);
         Ok(roots)
     })
@@ -254,6 +334,26 @@ pub async fn sandbox_cleanup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_cleanup_preserves_unknown_and_modified_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(SANDBOX_DIR_NAME);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join(MARKER_FILE), format!("{MARKER_PREFIX}\n")).unwrap();
+        populate_sandbox_files(&dir).unwrap();
+        fs::write(dir.join("私人文件.txt"), b"keep").unwrap();
+        assert!(remove_verified_sandbox(&dir).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 10);
+        fs::remove_file(dir.join("私人文件.txt")).unwrap();
+        let (name, original) = sample_files()[0];
+        fs::write(dir.join(name), b"modified").unwrap();
+        assert!(remove_verified_sandbox(&dir).is_err());
+        assert_eq!(fs::read(dir.join(name)).unwrap(), b"modified");
+        fs::write(dir.join(name), original).unwrap();
+        remove_verified_sandbox(&dir).unwrap();
+        assert!(!dir.exists());
+    }
 
     #[test]
     fn sandbox_marker_guard_refuses_unmarked_directories() {

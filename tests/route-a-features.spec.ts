@@ -78,7 +78,7 @@ test('Route A: large-file view with virtual scroll, nested condition group + liv
  expect(domRows).toBeLessThan(90);
 
  // 2. Rules: open rule editor, add nested condition group, select live sample & see green/red live pills
- await page.locator('.lh-workspace-tabs').getByRole('tab',{name:'规则流'}).click();
+ await page.locator('.lh-workspace-tabs').getByRole('tab',{name:'整理规则'}).click();
  await page.getByRole('button',{name:/编辑规则：财务归档/}).click();
  await page.getByRole('button',{name:'+ 条件组',exact:true}).click();
  await expect(page.locator('.lh-cond-node.is-group[data-depth="1"]')).toBeVisible();

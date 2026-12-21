@@ -2,6 +2,7 @@ import {Folder,FolderOpen,Inbox,History,Settings,Settings2,RefreshCw,ShieldCheck
 import type {AttentionSummary} from './useNavigationStatus';
 import type {Root} from './domain';
 import {displayPath} from './Presentation';
+import type {FolderActionsAnchor} from './FolderActionsMenu';
 import './sidebar.css';
 
 const displayCount=(count:number)=>count>999?'999+':String(count);
@@ -23,6 +24,8 @@ export function Sidebar({
  roots=[],
  rootId='',
  onSelectRoot,
+ onFolderActions,
+ folderActionsRootId,
  onPickFolder,
  onManageDirectories,
  monitoredRootIds,
@@ -40,6 +43,8 @@ export function Sidebar({
  roots?:Root[];
  rootId?:string;
  onSelectRoot?:(id:string)=>void;
+ onFolderActions?:(anchor:FolderActionsAnchor)=>void;
+ folderActionsRootId?:string;
  onPickFolder?:()=>void;
  onManageDirectories?:()=>void;
  monitoredRootIds?:Set<string>;
@@ -62,7 +67,7 @@ export function Sidebar({
    {onToggleTheme&&<button type="button" className="lh-icon-btn" title={resolvedTheme==='dark'?'切换为浅色模式':'切换为深色模式'} aria-label={resolvedTheme==='dark'?'切换为浅色模式':'切换为深色模式'} onClick={onToggleTheme}>{resolvedTheme==='dark'?<Sun size={14}/>:<Moon size={14}/>}</button>}
   </div>
 
-  {onCommandPalette&&<button type="button" className="lh-cmdk-btn" onClick={onCommandPalette} title="快速搜索命令、切换目录或方案（Ctrl+K）"><Search size={12}/><span>快速跳转…</span><kbd>Ctrl+K</kbd></button>}
+  {onCommandPalette&&<button type="button" className="lh-cmdk-btn" onClick={onCommandPalette} title="快速搜索命令或切换目录（Ctrl+K）"><Search size={12}/><span>快速跳转…</span><kbd>Ctrl+K</kbd></button>}
 
   <div className="lh-sidebar-body">
    <section className="lh-side-section lh-folder-section" data-tour="folder-select" aria-label="文件夹列表">
@@ -79,7 +84,7 @@ export function Sidebar({
       const monitored=monitoredRootIds?.has(r.id);
       const label=rootDisplayName(r);
       const dupParent=(nameCounts.get(label)||0)>1?rootParentHint(r):'';
-      return <button key={r.id} type="button" className={`lh-side-item${active?' is-active':''}`} title={`${displayPath(r.path)}${r.access==='readWrite'?' · 可读写':' · 只读'}${monitored?' · 监控中':''}`} aria-current={active?'location':undefined} onClick={()=>onSelectRoot?.(r.id)}>
+      return <button key={r.id} type="button" className={`lh-side-item${active?' is-active':''}`} title={`${displayPath(r.path)}${r.access==='readWrite'?' · 可读写':' · 只读'}${monitored?' · 监控中':''}${onFolderActions?' · 右键查看操作':''}`} aria-current={active?'location':undefined} aria-haspopup={onFolderActions?'menu':undefined} aria-expanded={onFolderActions?folderActionsRootId===r.id:undefined} onClick={()=>onSelectRoot?.(r.id)} onContextMenu={event=>{if(!onFolderActions)return;event.preventDefault();const rect=event.currentTarget.getBoundingClientRect();onFolderActions({rootId:r.id,x:event.clientX||rect.left+12,y:event.clientY||rect.bottom,align:'start',trigger:event.currentTarget});}} onKeyDown={event=>{if(!onFolderActions||!(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')))return;event.preventDefault();const rect=event.currentTarget.getBoundingClientRect();onFolderActions({rootId:r.id,x:rect.left+12,y:rect.bottom,align:'start',trigger:event.currentTarget});}}>
        {active?<FolderOpen size={14} strokeWidth={1.85}/>:<Folder size={14} strokeWidth={1.75}/>}
        <span className="lh-side-item-label">{label}{dupParent&&<em className="lh-side-parent"> · {dupParent}</em>}</span>
        {monitored?<span className="lh-side-dot is-green" title="正在监控"/>:r.access!=='readWrite'&&<span className="lh-side-meta">只读</span>}

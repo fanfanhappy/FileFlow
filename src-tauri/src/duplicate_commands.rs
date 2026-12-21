@@ -1,4 +1,4 @@
-use super::{commands, BusyGuard, State};
+use super::{commands, BusyGuard, Kind, State};
 use fileflow::{core, duplicates, organizer};
 use rusqlite::params;
 use std::{path::Path, sync::atomic::Ordering};
@@ -16,26 +16,24 @@ fn report(c: &rusqlite::Connection, id: &str) -> Result<duplicates::Report, Stri
 #[tauri::command]
 pub async fn duplicates_start(
     root_id: String,
+    job_id: String,
     app: tauri::AppHandle,
 ) -> Result<duplicates::Page, String> {
     let s = app.state::<State>();
-    if s.busy.swap(true, Ordering::SeqCst) {
-        return Err("请先结束当前任务".into());
-    }
-    s.cancel.store(false, Ordering::SeqCst);
+    let task = s.tasks.start(&s.busy, Kind::Duplicates, job_id)?;
     if let Ok(mut p) = s.duplicate_progress.lock() {
         *p = Some(Default::default());
     }
     tauri::async_runtime::spawn_blocking(move || {
         let s = app.state::<State>();
-        let _guard = BusyGuard(&s.busy);
+        let task = task;
         let c = commands::open_db(&app)?;
         let root = organizer::roots(&c)?
             .into_iter()
             .find(|r| r.id == root_id)
             .ok_or("目录未授权")?;
-        let scan = core::scan(Path::new(&root.path), root.id.clone(), &s.cancel)?;
-        let result = duplicates::detect(Path::new(&root.path), &scan, &s.cancel, |p| {
+        let scan = core::scan(Path::new(&root.path), root.id.clone(), &task.signals.cancel)?;
+        let result = duplicates::detect(Path::new(&root.path), &scan, &task.signals.cancel, |p| {
             if let Ok(mut current) = s.duplicate_progress.lock() {
                 *current = Some(p);
             }
@@ -69,12 +67,14 @@ pub async fn duplicates_start(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub fn duplicates_progress(s: tauri::State<State>) -> Option<duplicates::Progress> {
-    s.duplicate_progress.lock().ok()?.clone()
+pub fn duplicates_progress(job_id: String, s: tauri::State<State>) -> Option<duplicates::Progress> {
+    s.tasks.read_if_active(Kind::Duplicates, &job_id, || {
+        s.duplicate_progress.lock().ok()?.clone()
+    })
 }
 #[tauri::command]
-pub fn duplicates_cancel(s: tauri::State<State>) {
-    s.cancel.store(true, Ordering::SeqCst);
+pub fn duplicates_cancel(job_id: String, s: tauri::State<State>) {
+    s.tasks.signal(Kind::Duplicates, &job_id, false);
 }
 #[tauri::command]
 pub async fn duplicates_latest(

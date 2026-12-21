@@ -218,6 +218,12 @@ mod tests {
             serde_json::json!([{"action":"rename","renameTemplate":"新_{name}"},{"action":"move","targetFolder":"归档"},{"action":"recycle"}]),
         );
         let p = organizer::create_preview(&mut c, &scan, "default").unwrap();
+        let expanded =
+            organizer::expand_selection(&c, &p.batch.id, &[p.rows[0].id.clone()]).unwrap();
+        assert_eq!(
+            expanded,
+            p.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>()
+        );
         assert!(organizer::execute(
             &mut c,
             &p.batch.id,

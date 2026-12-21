@@ -14,6 +14,7 @@ pub fn duplicate(c: &mut Connection, id: &str) -> Result<String, String> {
     profile.name.push_str("（副本）");
     profile.enabled = false;
     profile.monitor_enabled = false;
+    profile.root_ids.clear();
     let tx = c.transaction().map_err(|e| e.to_string())?;
     organizer::save_profile(&tx, &profile)?;
     for mut rule in rules.into_iter().filter(|r| r.settings.profile_id == id) {
@@ -31,6 +32,180 @@ pub fn duplicate(c: &mut Connection, id: &str) -> Result<String, String> {
     tx.commit().map_err(|e| e.to_string())?;
     Ok(profile.id)
 }
+/// Convert a legacy/shared scheme to a dedicated folder scheme without
+/// modifying the original. Only rules that actually applied to this folder
+/// are inherited; explicit target paths keep their existing meaning.
+pub fn make_dedicated(
+    c: &mut Connection,
+    root_id: &str,
+    source_id: &str,
+    name: &str,
+) -> Result<String, String> {
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    let profiles = organizer::profiles(&tx)?;
+    if let Some(existing) = profiles.iter().find(|p| p.root_ids == [root_id]) {
+        let id = existing.id.clone();
+        crate::folder_monitor::rebind_dedicated(&tx, root_id, &id)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        return Ok(id);
+    }
+    let source = profiles
+        .iter()
+        .find(|p| p.id == source_id)
+        .ok_or("原方案不存在")?;
+    if !source.root_ids.is_empty() && !source.root_ids.iter().any(|id| id == root_id) {
+        return Err("原方案不适用于当前目录，请使用复制规则".into());
+    }
+    let mut profile = source.clone();
+    profile.id = uuid::Uuid::new_v4().to_string();
+    profile.name = name.into();
+    profile.root_ids = vec![root_id.into()];
+    profile.monitor_enabled = false;
+    organizer::save_profile(&tx, &profile)?;
+    for mut rule in organizer::load_rules(&tx)?.into_iter().filter(|r| {
+        r.settings.profile_id == source_id
+            && (r.settings.source_root_ids.is_empty()
+                || r.settings.source_root_ids.iter().any(|id| id == root_id))
+    }) {
+        rule.id = uuid::Uuid::new_v4().to_string();
+        rule.settings.profile_id = profile.id.clone();
+        rule.settings.source_root_ids.clear();
+        organizer::validate_rule_scope(&tx, &rule)?;
+        tx.execute(
+            "INSERT INTO rules VALUES(?1,?2)",
+            params![
+                rule.id,
+                serde_json::to_string(&rule).map_err(|e| e.to_string())?
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    crate::folder_monitor::rebind_dedicated(&tx, root_id, &profile.id)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(profile.id)
+}
+
+/// Copy portable rules only. External target and source directory references
+/// are deliberately reset to the receiving folder; the original is untouched.
+pub fn copy_folder_rules(
+    c: &mut Connection,
+    source_id: &str,
+    target_id: &str,
+    root_id: &str,
+) -> Result<usize, String> {
+    if source_id == target_id {
+        return Err("不能将规则复制到原方案".into());
+    }
+    let profiles = organizer::profiles(c)?;
+    if !profiles.iter().any(|p| p.id == source_id) {
+        return Err("来源方案不存在".into());
+    }
+    if !profiles
+        .iter()
+        .any(|p| p.id == target_id && p.root_ids == [root_id])
+    {
+        return Err("目标必须为当前目录的独立方案".into());
+    }
+    let mut rules = organizer::load_rules(c)?
+        .into_iter()
+        .filter(|r| r.settings.profile_id == source_id)
+        .collect::<Vec<_>>();
+    rules.sort_by_key(|r| std::cmp::Reverse(r.priority));
+    for rule in &mut rules {
+        rule.id = uuid::Uuid::new_v4().to_string();
+        rule.settings.profile_id = target_id.into();
+        rule.settings.source_root_ids.clear();
+        rule.settings.target_root_id = None;
+        for step in &mut rule.settings.actions {
+            step.target_root_id = None;
+        }
+    }
+    append_unique_rules(c, target_id, rules)
+}
+
+fn rule_signature(rule: &core::Rule) -> Result<serde_json::Value, String> {
+    let mut value = serde_json::to_value(rule).map_err(|e| e.to_string())?;
+    if let Some(object) = value.as_object_mut() {
+        object.remove("id");
+        object.remove("priority");
+    }
+    Ok(value)
+}
+
+fn append_unique_rules(
+    c: &mut Connection,
+    target: &str,
+    rules: Vec<core::Rule>,
+) -> Result<usize, String> {
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    let existing: Vec<_> = organizer::load_rules(&tx)?
+        .into_iter()
+        .filter(|r| r.settings.profile_id == target)
+        .collect();
+    let mut signatures = existing
+        .iter()
+        .map(rule_signature)
+        .collect::<Result<Vec<_>, _>>()?;
+    let catch_all = existing
+        .iter()
+        .filter(|r| matches!(r.condition, core::Condition::Always))
+        .map(|r| r.priority)
+        .max();
+    let specific = existing
+        .iter()
+        .filter(|r| !matches!(r.condition, core::Condition::Always))
+        .map(|r| r.priority)
+        .min();
+    let mut tail = existing.iter().map(|r| r.priority).min();
+    let mut rules = rules;
+    // Stable sort: keep incoming specific rules ahead of any fallback rule.
+    rules.sort_by_key(|r| {
+        (
+            matches!(r.condition, core::Condition::Always),
+            std::cmp::Reverse(r.priority),
+        )
+    });
+    let mut count = 0usize;
+    for mut rule in rules {
+        let signature = rule_signature(&rule)?;
+        if signatures.contains(&signature) {
+            continue;
+        }
+        if !existing.is_empty() {
+            rule.priority = if matches!(rule.condition, core::Condition::Always) {
+                tail.unwrap_or(rule.priority)
+                    .checked_sub(1)
+                    .ok_or("规则优先级已达下限，请先调整顺序")?
+            } else {
+                match (specific, catch_all) {
+                    (Some(s), Some(f)) if s <= f => {
+                        return Err("请先将总是匹配规则移至具体规则之后，再导入规则".into())
+                    }
+                    (Some(s), _) => s,
+                    (None, Some(f)) => {
+                        f.checked_add(1).ok_or("规则优先级已达上限，请先调整顺序")?
+                    }
+                    _ => rule.priority,
+                }
+            };
+        }
+        tail = Some(tail.map_or(rule.priority, |p| p.min(rule.priority)));
+        organizer::validate_rule_scope(&tx, &rule)?;
+        tx.execute(
+            "INSERT INTO rules VALUES(?1,?2)",
+            params![
+                rule.id,
+                serde_json::to_string(&rule).map_err(|e| e.to_string())?
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        signatures.push(signature);
+        count += 1;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(count)
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Backup {
@@ -199,20 +374,7 @@ pub fn import_template_rules(
         return Err("目标规则方案不存在".into());
     }
     let rules = build_template_rules(template_id, target_profile_id)?;
-    let count = rules.len();
-    let tx = c.transaction().map_err(|e| e.to_string())?;
-    for rule in rules {
-        tx.execute(
-            "INSERT INTO rules VALUES(?1,?2)",
-            params![
-                rule.id,
-                serde_json::to_string(&rule).map_err(|e| e.to_string())?
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(count)
+    append_unique_rules(c, target_profile_id, rules)
 }
 pub(crate) fn insert_template(c: &Connection, id: &str) -> Result<String, String> {
     let template = templates()
@@ -431,6 +593,44 @@ mod tests {
         }
     }
     #[test]
+    fn dedicated_profile_is_idempotent_and_portable_copy_resets_bindings() {
+        let mut c = db();
+        for id in ["a", "b"] {
+            c.execute("INSERT INTO roots(id,path,name) VALUES(?1,?1,?1)", [id])
+                .unwrap();
+        }
+        let source = from_template(&mut c, "archive").unwrap();
+        let a = make_dedicated(&mut c, "a", &source, "目录A").unwrap();
+        assert_eq!(make_dedicated(&mut c, "a", &source, "重复").unwrap(), a);
+        let b = make_dedicated(&mut c, "b", "default", "目录B").unwrap();
+        let mut rule = organizer::load_rules(&c)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.settings.profile_id == a)
+            .unwrap();
+        rule.settings.source_root_ids = vec!["a".into()];
+        rule.settings.actions[0].target_root_id = Some("a".into());
+        c.execute(
+            "UPDATE rules SET payload=?1 WHERE id=?2",
+            params![serde_json::to_string(&rule).unwrap(), rule.id],
+        )
+        .unwrap();
+        assert_eq!(copy_folder_rules(&mut c, &a, &b, "b").unwrap(), 1);
+        assert_eq!(copy_folder_rules(&mut c, &a, &b, "b").unwrap(), 0);
+        let copied = organizer::load_rules(&c)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.settings.profile_id == b)
+            .unwrap();
+        assert!(copied.settings.source_root_ids.is_empty());
+        assert!(copied
+            .settings
+            .actions
+            .iter()
+            .all(|s| s.target_root_id.is_none()));
+        assert_ne!(copied.id, rule.id);
+    }
+    #[test]
     fn import_template_rules_appends_to_target_profile_without_creating_extra_profile() {
         let mut c = db();
         let before_profiles = organizer::profiles(&c).unwrap().len();
@@ -443,6 +643,30 @@ mod tests {
             .filter(|r| r.settings.profile_id == "default")
             .collect();
         assert_eq!(default_rules.len(), 5);
+        assert_eq!(
+            import_template_rules(&mut c, "wechat", "default").unwrap(),
+            0
+        );
+        assert_eq!(organizer::load_rules(&c).unwrap().len(), 5);
         assert!(import_template_rules(&mut c, "wechat", "missing-id").is_err());
+    }
+    #[test]
+    fn import_specific_rules_keeps_existing_fallback_last() {
+        let mut c = db();
+        let fallback: core::Rule = serde_json::from_value(serde_json::json!({"id":"fallback","name":"其他文件","enabled":true,"priority":1,"condition":{"type":"always"},"targetFolder":"其他","renameTemplate":"{name}"})).unwrap();
+        c.execute(
+            "INSERT INTO rules VALUES(?1,?2)",
+            params![fallback.id, serde_json::to_string(&fallback).unwrap()],
+        )
+        .unwrap();
+        assert_eq!(
+            import_template_rules(&mut c, "downloads", "default").unwrap(),
+            3
+        );
+        assert!(organizer::load_rules(&c)
+            .unwrap()
+            .iter()
+            .filter(|r| r.id != "fallback")
+            .all(|r| r.priority > fallback.priority));
     }
 }
