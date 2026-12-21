@@ -1,6 +1,62 @@
 use crate::{core, organizer, rule_package};
 use rusqlite::{params, Connection};
 use serde::Serialize;
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleOrderItem {
+    pub id: String,
+    pub priority: i32,
+}
+/// Apply a complete ordering without overwriting rule drafts or other fields.
+/// Expected priorities detect concurrent reorder/save/delete operations.
+pub fn reorder_rules(
+    c: &mut Connection,
+    profile_id: &str,
+    items: &[RuleOrderItem],
+    expected: &[RuleOrderItem],
+) -> Result<(), String> {
+    let tx = c
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    if !organizer::profiles(&tx)?.iter().any(|p| p.id == profile_id) {
+        return Err("规则方案不存在".into());
+    }
+    let rules: Vec<_> = organizer::load_rules(&tx)?
+        .into_iter()
+        .filter(|r| r.settings.profile_id == profile_id)
+        .collect();
+    if items.len() > 10000 || items.len() != rules.len() || expected.len() != rules.len() {
+        return Err("规则列表已变化，请刷新后重试".into());
+    }
+    let ids: std::collections::HashSet<_> = items.iter().map(|r| &r.id).collect();
+    let expected_ranks: std::collections::HashMap<_, _> =
+        expected.iter().map(|r| (&r.id, r.priority)).collect();
+    let new_ranks: std::collections::HashMap<_, _> =
+        items.iter().map(|r| (&r.id, r.priority)).collect();
+    let ranks: std::collections::HashSet<_> = items.iter().map(|r| r.priority).collect();
+    if ids.len() != items.len()
+        || expected_ranks.len() != expected.len()
+        || ranks.len() != items.len()
+        || !items.windows(2).all(|w| w[0].priority > w[1].priority)
+    {
+        return Err("排序包含重复或无效项目".into());
+    }
+    for rule in &rules {
+        if !ids.contains(&rule.id) || expected_ranks.get(&rule.id) != Some(&rule.priority) {
+            return Err("规则顺序已被修改，请刷新后重试".into());
+        }
+    }
+    for rule in rules {
+        let priority = *new_ranks.get(&rule.id).ok_or("规则列表已变化")?;
+        tx.execute(
+            "UPDATE rules SET payload=json_set(payload,'$.priority',?1) WHERE id=?2",
+            params![priority, rule.id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
 pub fn duplicate(c: &mut Connection, id: &str) -> Result<String, String> {
     let mut profile = organizer::profiles(c)?
         .into_iter()
@@ -526,6 +582,107 @@ mod tests {
         c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT REFERENCES roots(id),payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
         organizer::init(&c).unwrap();
         c
+    }
+    fn order(c: &Connection, profile_id: &str) -> Vec<RuleOrderItem> {
+        let mut rules: Vec<_> = organizer::load_rules(c)
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.settings.profile_id == profile_id)
+            .collect();
+        rules.sort_by_key(|r| std::cmp::Reverse(r.priority));
+        rules
+            .into_iter()
+            .map(|r| RuleOrderItem {
+                id: r.id,
+                priority: r.priority,
+            })
+            .collect()
+    }
+    fn payloads(c: &Connection) -> Vec<(String, String)> {
+        c.prepare("SELECT id,payload FROM rules ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+    #[test]
+    fn reorder_is_profile_scoped_and_only_changes_priority() {
+        let mut c = db();
+        let id = from_template(&mut c, "downloads").unwrap();
+        from_template(&mut c, "office").unwrap();
+        c.execute(
+            "UPDATE rules SET payload=json_set(payload,'$.futureField','保留扩展数据')",
+            [],
+        )
+        .unwrap();
+        let before = payloads(&c);
+        let expected = order(&c, &id);
+        let mut items = expected.clone();
+        items.reverse();
+        for (i, r) in items.iter_mut().enumerate() {
+            r.priority = 100 - i as i32 * 10;
+        }
+        reorder_rules(&mut c, &id, &items, &expected).unwrap();
+        assert_eq!(
+            order(&c, &id).iter().map(|r| &r.id).collect::<Vec<_>>(),
+            items.iter().map(|r| &r.id).collect::<Vec<_>>()
+        );
+        for ((id, old), (_, new)) in before.iter().zip(payloads(&c)) {
+            let mut old: serde_json::Value = serde_json::from_str(old).unwrap();
+            let new: serde_json::Value = serde_json::from_str(&new).unwrap();
+            if let Some(r) = items.iter().find(|r| &r.id == id) {
+                old["priority"] = serde_json::json!(r.priority);
+            }
+            assert_eq!(old, new);
+        }
+    }
+    #[test]
+    fn reorder_rejects_stale_incomplete_duplicate_and_foreign_lists() {
+        let mut c = db();
+        let id = from_template(&mut c, "downloads").unwrap();
+        let other = from_template(&mut c, "office").unwrap();
+        let expected = order(&c, &id);
+        let before = payloads(&c);
+        let mut items = expected.clone();
+        items[0].priority += 1;
+        let mut stale = expected.clone();
+        stale[0].priority -= 1;
+        assert!(reorder_rules(&mut c, &id, &items, &stale).is_err());
+        assert!(reorder_rules(&mut c, &id, &items[1..], &expected).is_err());
+        let mut duplicate = items.clone();
+        duplicate[1].id = duplicate[0].id.clone();
+        assert!(reorder_rules(&mut c, &id, &duplicate, &expected).is_err());
+        let mut foreign = items.clone();
+        foreign[0].id = order(&c, &other)[0].id.clone();
+        assert!(reorder_rules(&mut c, &id, &foreign, &expected).is_err());
+        let mut invalid = items.clone();
+        invalid[1].priority = invalid[0].priority;
+        assert!(reorder_rules(&mut c, &id, &invalid, &expected).is_err());
+        items.reverse();
+        assert!(reorder_rules(&mut c, &id, &items, &expected).is_err());
+        assert!(reorder_rules(&mut c, "missing", &[], &[]).is_err());
+        assert_eq!(before, payloads(&c));
+    }
+    #[test]
+    fn reorder_rolls_back_every_update_when_database_write_fails() {
+        let mut c = db();
+        let id = from_template(&mut c, "downloads").unwrap();
+        let before = payloads(&c);
+        let expected = order(&c, &id);
+        let mut items = expected.clone();
+        items.reverse();
+        for (i, r) in items.iter_mut().enumerate() {
+            r.priority = 500 - i as i32 * 10;
+        }
+        c.execute_batch("CREATE TEMP TABLE reorder_writes(n INTEGER);INSERT INTO reorder_writes VALUES(0);CREATE TEMP TRIGGER reject_second_update BEFORE UPDATE ON rules BEGIN UPDATE reorder_writes SET n=n+1;SELECT CASE WHEN (SELECT n FROM reorder_writes)>1 THEN RAISE(ABORT,'owned injected failure') END;END;").unwrap();
+        assert!(reorder_rules(&mut c, &id, &items, &expected).is_err());
+        assert_eq!(before, payloads(&c));
+        assert_eq!(
+            c.query_row("SELECT n FROM reorder_writes", [], |r| r.get::<_, i32>(0))
+                .unwrap(),
+            0
+        );
     }
     #[test]
     fn templates_duplicate_delete_and_backup_restore_are_isolated() {

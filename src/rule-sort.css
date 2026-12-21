@@ -1,0 +1,15 @@
+/* Pointer sorting stays inside the WebView; native file drops remain enabled. */
+.lh-sort-toolbar { border:0; padding:0; margin:0; min-width:0; }
+.lh-rank-cell.lh-sort-handle { min-width:34px; width:34px; height:32px; min-height:32px; padding:0; border:0; background:transparent; box-shadow:none; touch-action:none; border-radius:5px; }
+.lh-rank-cell.lh-sort-handle:not(:disabled) { cursor:grab; }
+.lh-rank-cell.lh-sort-handle:disabled { cursor:default; opacity:.65; }
+.lh-rank-cell.lh-sort-handle:focus-visible { outline:2px solid var(--ff-accent); outline-offset:2px; }
+.lh-sort-handle:focus-visible .lh-rank-num.is-draggable { display:none; }
+.lh-sort-handle:focus-visible .lh-rank-grip.is-draggable { display:inline-flex; }
+.lh-rule-row.is-sort-source { opacity:.45; background:var(--ff-accent-soft, #f0f0fc) !important; }
+.lh-rule-row.sort-before,.lh-rule-row.sort-after { position:relative; }
+.lh-rule-row.sort-before::before,.lh-rule-row.sort-after::after { content:''; position:absolute; z-index:2; left:8px; right:8px; height:3px; pointer-events:none; background:var(--ff-accent); border-radius:3px; }
+.lh-rule-row.sort-before::before { top:0; }
+.lh-rule-row.sort-after::after { bottom:0; }
+.rule-pointer-sorting,.rule-pointer-sorting * { cursor:grabbing !important; user-select:none !important; }
+.lh-sort-feedback { color:var(--ff-ink-muted); font-size:12px; }

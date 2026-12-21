@@ -873,6 +873,7 @@ fn main() {
             scan_latest,
             rules_list,
             rule_save,
+            commands::rules_reorder,
             rule_set_enabled,
             rule_delete,
             profile_simulate,

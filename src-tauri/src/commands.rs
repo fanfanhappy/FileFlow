@@ -19,6 +19,24 @@ pub(super) fn open_db(app: &tauri::AppHandle) -> Result<Connection, String> {
     Ok(c)
 }
 #[tauri::command]
+pub fn rules_reorder(
+    profile_id: String,
+    items: Vec<fileflow::profiles::RuleOrderItem>,
+    expected: Vec<fileflow::profiles::RuleOrderItem>,
+    s: tauri::State<State>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("请先结束当前文件任务，再调整规则顺序".into());
+    }
+    let _guard = BusyGuard(&s.busy);
+    let mut c = s.db.lock().map_err(|e| e.to_string())?;
+    fileflow::profiles::reorder_rules(&mut c, &profile_id, &items, &expected)?;
+    drop(c);
+    configuration_changed(&app);
+    Ok(())
+}
+#[tauri::command]
 pub fn preview_ready_ids(id: String, s: tauri::State<State>) -> Result<Vec<String>, String> {
     let c = s.db.lock().map_err(|e| e.to_string())?;
     let b = organizer::batch(&c, &id)?;
