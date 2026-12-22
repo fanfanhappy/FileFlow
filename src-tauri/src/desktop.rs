@@ -146,8 +146,14 @@ pub fn blocked(app: &tauri::AppHandle) -> bool {
     let s = app.state::<Desktop>();
     s.paused.load(Ordering::SeqCst) || s.quitting.load(Ordering::SeqCst)
 }
+pub fn hide_to_tray(app: &tauri::AppHandle) -> Result<(), String> {
+    let w = app.get_webview_window("main").ok_or("主窗口不可用")?;
+    let _ = w.set_skip_taskbar(true);
+    w.hide().map_err(|e| e.to_string())
+}
 pub fn show(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_skip_taskbar(false);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -223,10 +229,7 @@ pub fn desktop_close(exit: bool, confirmed: bool, app: tauri::AppHandle) -> Resu
         )?
     };
     if !should_exit {
-        app.get_webview_window("main")
-            .ok_or("主窗口不可用")?
-            .hide()
-            .map_err(|e| e.to_string())?;
+        hide_to_tray(&app)?;
         return Ok("hidden".into());
     }
     if !confirmed {

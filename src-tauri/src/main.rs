@@ -795,9 +795,7 @@ fn main() {
     tauri::Builder::default()
         .setup(move |app| {
             if launch.background {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.hide();
-                }
+                let _ = desktop::hide_to_tray(app.handle());
             }
             app.manage(launch.lock);
             let c = initialize_database(&launch.directory)

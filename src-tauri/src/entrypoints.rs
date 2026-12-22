@@ -339,11 +339,7 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> Result<
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 fn focus(app: &tauri::AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
+    crate::desktop::show(app);
 }
 pub fn start(app: tauri::AppHandle, initial: Option<Request>) {
     if let Some(request) = initial {
