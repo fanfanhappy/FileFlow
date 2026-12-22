@@ -87,7 +87,7 @@ export function Sidebar({
       return <button key={r.id} type="button" className={`lh-side-item${active?' is-active':''}`} title={`${displayPath(r.path)}${r.access==='readWrite'?' · 可读写':' · 只读'}${monitored?' · 监控中':''}${onFolderActions?' · 右键查看操作':''}`} aria-current={active?'location':undefined} aria-haspopup={onFolderActions?'menu':undefined} aria-expanded={onFolderActions?folderActionsRootId===r.id:undefined} onClick={()=>onSelectRoot?.(r.id)} onContextMenu={event=>{if(!onFolderActions)return;event.preventDefault();const rect=event.currentTarget.getBoundingClientRect();onFolderActions({rootId:r.id,x:event.clientX||rect.left+12,y:event.clientY||rect.bottom,align:'start',trigger:event.currentTarget});}} onKeyDown={event=>{if(!onFolderActions||!(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')))return;event.preventDefault();const rect=event.currentTarget.getBoundingClientRect();onFolderActions({rootId:r.id,x:rect.left+12,y:rect.bottom,align:'start',trigger:event.currentTarget});}}>
        {active?<FolderOpen size={14} strokeWidth={1.85}/>:<Folder size={14} strokeWidth={1.75}/>}
        <span className="lh-side-item-label">{label}{dupParent&&<em className="lh-side-parent"> · {dupParent}</em>}</span>
-       {monitored?<span className="lh-side-dot is-green" title="正在监控"/>:r.access!=='readWrite'&&<span className="lh-side-meta">只读</span>}
+       {r.access!=='readWrite'&&<span className="lh-side-meta">只读</span>}{monitored&&<span className="lh-side-dot is-green" title="监控已启用；是否自动整理以监控设置为准"/>}
       </button>;
      }):<button type="button" className="lh-side-empty-btn" onClick={onPickFolder}><Plus size={13}/><span>添加本地文件夹</span></button>}
     </div>

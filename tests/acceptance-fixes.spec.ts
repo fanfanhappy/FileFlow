@@ -54,7 +54,7 @@ test('restored snapshots show time, successful refresh clears history marker and
 test('cancelled scan is explicitly incomplete',async({page})=>{
  await page.evaluate(()=>{(window as any).nextScan='cancel';});
  await page.getByRole('button',{name:'扫描',exact:true}).click();
- await expect(page.getByRole('status',{name:'扫描快照状态'})).toContainText('扫描未完成');
+ await expect(page.getByRole('status',{name:'扫描快照状态'})).toContainText('本次扫描已取消');await expect(page.getByRole('status',{name:'扫描快照状态'})).toContainText('保留上次结果');
 });
 
 test('Chinese profile name length validation explains the boundary before saving',async({page})=>{

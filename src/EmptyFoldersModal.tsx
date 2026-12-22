@@ -14,10 +14,11 @@ export function EmptyFoldersModal({open,root,call,onClose,onCleaned}:{open:boole
  const [folders,setFolders]=useState<EmptyFolderItem[]>([]),[selected,setSelected]=useState<Set<string>>(new Set()),[offset,setOffset]=useState(0);
  const [loading,setLoading]=useState(false),[elapsed,setElapsed]=useState(0),[cleaning,setCleaning]=useState(false),[cancelling,setCancelling]=useState(false);
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[scanned,setScanned]=useState(false),[result,setResult]=useState<CleanResult|null>(null);
+ const [confirmRemove,setConfirmRemove]=useState(false),[removeChecked,setRemoveChecked]=useState(false);
  const [now,setNow]=useState(Date.now());
  const scanGen=useRef(0),job=useRef<string|null>(null);
  useEffect(()=>{
-  if(!open||!root){scanGen.current++;setTicket('');setFolders([]);setSelected(new Set());setError('');setNotice('');setResult(null);setScanned(false);setOffset(0);}
+  if(!open||!root){scanGen.current++;setConfirmRemove(false);setRemoveChecked(false);setTicket('');setFolders([]);setSelected(new Set());setError('');setNotice('');setResult(null);setScanned(false);setOffset(0);}
  },[open,root?.id]);
  useEffect(()=>{if(!open)return;const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[open]);
  const expired=!!ticket&&expiresAt*1000<=now;
@@ -50,11 +51,11 @@ export function EmptyFoldersModal({open,root,call,onClose,onCleaned}:{open:boole
  }
  function close(){if(cleaning||loading)return;onClose();}
  async function clean(){
-  if(!root||!canClean||!selected.size||cleaning)return;
+  if(!root||!canClean||!selected.size||cleaning||!removeChecked)return;
   setCleaning(true);setError('');
   try{
    const res=await call<CleanResult>('empty_folders_clean',{ticket,rootId:root.id,folders:[...selected],confirmed:true});
-   setResult(res);setTicket('');
+   setConfirmRemove(false);setRemoveChecked(false);setResult(res);setTicket('');
    const removed=new Set(res.removed);
    setFolders(cur=>cur.filter(f=>!removed.has(f.path)));setSelected(new Set());setOffset(0);
    if(res.removed.length)onCleaned(res.removed.length);
@@ -62,10 +63,10 @@ export function EmptyFoldersModal({open,root,call,onClose,onCleaned}:{open:boole
   finally{setCleaning(false);}
  }
  const page=folders.slice(offset,offset+PAGE);
- return <Modal open={open} title="检查空文件夹" description={root?`范围：${path}（整个授权目录，不受文件搜索影响）`:''} tone="warning" busy={loading||cleaning} onClose={close} actions={<>
+ return <><Modal open={open} title="检查空文件夹" description={root?`范围：${path}（整个授权目录，不受文件搜索影响）`:''} tone="warning" busy={loading||cleaning} onClose={close} actions={<>
   <button disabled={cleaning||loading} onClick={close}>关闭</button>
   {loading?<button type="button" disabled={cancelling} onClick={()=>void cancel()}>{cancelling?'正在取消…':'取消检查'}</button>:<button disabled={!root||cleaning} className={!scanned?'primary':undefined} onClick={()=>void scan()}><RefreshCw size={13}/>{scanned?'重新检查':'开始检查'}</button>}
-  {folders.length>0&&<button className="primary" disabled={loading||cleaning||!selected.size||!canClean} onClick={()=>void clean()}>{cleaning?'正在移除…':`永久移除所选 ${selected.size} 个空文件夹`}</button>}
+  {folders.length>0&&<button className="button-danger-quiet" disabled={loading||cleaning||!selected.size||!canClean} onClick={()=>{setRemoveChecked(false);setConfirmRemove(true);}}>{cleaning?'正在移除…':`永久移除所选 ${selected.size} 个空文件夹`}</button>}
  </>}>
   <div className="notice lh-ef-notice">只检查无文件的子目录。移除后无法从历史撤销，请保留有用途的空文件夹。隐藏、系统及受保护目录不参与清理。</div>
   {(readOnly||volumeRoot)&&<div className="notice lh-ef-notice">{volumeRoot?'整个磁盘或共享根目录仅用于检查；需要清理时请单独授权具体子文件夹。':'当前为只读授权，仅可检查。'}</div>}
@@ -89,5 +90,5 @@ export function EmptyFoldersModal({open,root,call,onClose,onCleaned}:{open:boole
    </div>
    {folders.length>PAGE&&<div className="workflow-pager"><span>{offset+1}–{Math.min(offset+PAGE,folders.length)} / {folders.length}</span><button disabled={offset===0||cleaning} onClick={()=>setOffset(Math.max(0,offset-PAGE))}>上一页</button><button disabled={offset+PAGE>=folders.length||cleaning} onClick={()=>setOffset(offset+PAGE)}>下一页</button></div>}
   </>}
- </Modal>;
+ </Modal><Modal open={open&&confirmRemove} title="确认永久移除空文件夹" description="仅处理已检查并选中的目录，不能从历史撤销" tone="danger" busy={cleaning} onClose={()=>setConfirmRemove(false)} actions={<><button disabled={cleaning} onClick={()=>setConfirmRemove(false)}>返回检查</button><button className="rule-danger-button" disabled={cleaning||!removeChecked||!canClean||!selected.size} onClick={()=>void clean()}>确认永久移除 {selected.size} 个目录</button></>}><p>范围：{path}</p><ul>{[...selected].slice(0,20).map(p=><li key={p}>{p}</li>)}</ul>{selected.size>20&&<p>另有 {selected.size-20} 个目录。</p>}<label className="workflow-check"><input type="checkbox" checked={removeChecked} disabled={cleaning} onChange={e=>setRemoveChecked(e.target.checked)}/>我已核对上述空文件夹，理解此操作不可撤销。</label>{!canClean&&<p role="alert">检查已过期或权限已变化，请返回重新检查。</p>}{error&&<p role="alert">{error}</p>}</Modal></>;
 }

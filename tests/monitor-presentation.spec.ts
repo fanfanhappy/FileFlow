@@ -105,7 +105,7 @@ test('switching cards resets filters and footer settings do not open records',as
  await expect(dialog).toContainText('自动整理授权已失效');await expect(dialog).not.toContainText('发现3个稳定文件');
  await dialog.getByRole('button',{name:'历史记录',exact:true}).click();
  await expect(dialog).not.toBeVisible();await expect(page.locator('.history-page:visible')).toBeVisible();await expect(page.getByRole('tab',{name:'全部历史',exact:true})).toHaveAttribute('aria-selected','true');
- await page.locator('aside').getByRole('button',{name:/^文件夹监控/}).click();
+ await page.getByRole('button',{name:'返回监控运行记录',exact:true}).click();await expect(dialog).toBeVisible();await dialog.getByRole('button',{name:'关闭',exact:true}).click();
  await page.locator('[data-monitor-id="m2"]').getByRole('button',{name:'设置',exact:true}).click();
  await expect(page.getByRole('dialog',{name:'设置文件夹监控',exact:true})).toBeVisible();
  await expect(dialog).not.toBeVisible();

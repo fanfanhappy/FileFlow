@@ -1,0 +1,58 @@
+/* Stable, readable actions across workspaces. Navigation and file-path truncation remain independent. */
+:root .app :is(.lh-sub-bar,.panel-head,.workflow-dialog-actions,.rule-card-actions,.settings-inline-actions,.record-actions,.monitor-row-controls,.workflow-toolbar,.workflow-pager,.lh-scan-foot-actions,.lh-list-footer,.settings-savebar,.profile-template-actions) :is(button,summary):not(.lh-icon-btn):not(.lh-re-close):not(.window-control):not(.compact-rule-open):not(.lh-sort-handle):not(.lh-split-dropdown>summary) {
+ width:auto !important; min-width:0; max-width:100%; height:auto !important; min-height:34px !important;
+ padding:6px 11px !important; line-height:1.45 !important; font-size:13px !important;
+ white-space:normal !important; overflow:visible !important; text-overflow:clip !important;
+ flex-shrink:0; overflow-wrap:anywhere; -webkit-line-clamp:unset;
+}
+:root .app :is(.workflow-dialog-actions,.rule-card-actions,.settings-inline-actions,.record-actions,.monitor-row-controls,.workflow-toolbar,.workflow-pager,.lh-scan-foot-actions,.settings-savebar) { flex-wrap:wrap; gap:8px; min-width:0; }
+:root .app :is(.lh-sub-bar,.panel-head) { height:auto !important; min-height:48px; row-gap:8px; }
+:root .app .lh-sub-bar { padding-top:8px; padding-bottom:8px; }
+:root .app .lh-sub-bar-right { flex:0 1 auto; min-width:0; max-width:100%; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
+:root .app .lh-search-wrap { min-height:32px; min-width:140px; flex:1 1 190px; }
+:root .app input.lh-flat-search { min-height:32px !important; height:32px !important; }
+:root .app :is(.primary,.button-accent).lh-run-rules-btn,
+:root .app :is(.workflow-dialog-actions,.rule-card-actions) button.primary { min-height:36px !important; min-width:90px; }
+:root .app :is(button,summary)>svg { flex-shrink:0; }
+:root .app :is(.lh-icon-btn,.lh-re-close,.rule-order-btn,.rule-delete-shortcut) { width:32px !important; height:32px !important; min-height:32px !important; min-width:32px; padding:0 !important; display:inline-flex; align-items:center; justify-content:center; }
+:root .app .lh-side-heading-action { width:28px !important; height:28px !important; min-height:28px !important; }
+:root .app .lh-side-item { min-height:32px !important; height:32px; }
+:root .app .lh-split-primary { flex:0 0 auto; }
+:root .app .lh-split-dropdown>summary { width:32px; min-width:32px; height:100%; min-height:34px; }
+:root .app .lh-sub-bar :is(.panel-more-menu>summary,.lh-split-dropdown>summary) { min-height:34px !important; min-width:32px; display:inline-flex; align-items:center; justify-content:center; }
+:root .app .workflow-dialog-actions { flex-shrink:0; align-items:center; }
+:root .app .workflow-dialog-actions>button { flex:0 0 auto; }
+:root .app .rule-editor-footer { min-height:60px !important; height:auto !important; flex-wrap:wrap; gap:8px; }
+:root .app .rule-card-feedback { flex:1 1 180px; min-width:0; }
+:root .app .rule-card-actions { margin-left:auto; justify-content:flex-end; }
+:root .app .record-actions { align-items:center; }
+:root .app :is(.settings-inline-actions,.profile-template-actions,.monitor-row-controls) { align-items:center; }
+:root .app :is(button,summary):focus-visible { outline:2px solid var(--ff-accent); outline-offset:2px; }
+.file-table tr:focus-visible,.file-table .sortable-th:focus-visible { outline:2px solid var(--ff-accent); outline-offset:-2px; }
+.lh-selection-scope { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; color:var(--ff-ink-secondary); }
+.lh-draft-label { flex:0 0 auto; font-size:11px; line-height:1.5; padding:1px 5px; border-radius:4px; color:var(--ff-amber); background:var(--ff-amber-soft); white-space:nowrap; }
+.lh-draft-banner,.tasks-incoming-summary { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:8px 20px; color:var(--ff-ink-secondary); background:var(--ff-surface-subtle); border-bottom:1px solid var(--ff-line); font-size:12px; line-height:1.6; flex-shrink:0; }
+.profile-scope-hint { margin:0 0 12px; padding:8px 10px; font-size:12px; line-height:1.6; color:var(--ff-ink-secondary); background:var(--ff-surface-subtle); border-radius:6px; }
+.setting-field-error { display:block; margin:6px 0 0; color:var(--ff-red); font-size:12px; line-height:1.5; }
+.global-setting-row.has-error input { border-color:var(--ff-red) !important; }
+.settings-save-state { color:var(--ff-ink-secondary); font-size:12px; line-height:1.5; }
+.workflow-dialog[data-dialog-tone='danger'] .workflow-dialog-actions button.rule-danger-button { background:var(--ff-red); color:#fff; border-color:var(--ff-red-border); }
+@media(max-width:1150px) {
+ :root .app .lh-sub-bar-right { flex-basis:100%; margin-left:0; }
+ :root .app .lh-search-wrap { max-width:none; }
+ :root .app .lh-sub-bar { padding-left:14px; padding-right:14px; }
+ :root .app .lh-workspace-tabs>button { min-width:0; padding-left:9px !important; padding-right:9px !important; }
+ :root .app .lh-org-search { flex-basis:160px; }
+ :root .app .monitor-row-controls { max-width:100%; justify-content:flex-start; }
+ :root .app .lh-dup-filters { flex-wrap:wrap; }
+ :root .app .lh-scan-foot { gap:8px; flex-wrap:wrap; }
+}
+@media(prefers-reduced-motion:reduce) { .app :is(button,summary,dialog) { transition:none !important; animation:none !important; } }
+/* Inline business actions use the same readable hit area as toolbar actions. */
+:root .app :is(.organizer-row-btn,.organizer-fix-btn,.run-preview-action,.reveal-btn,.lh-inline-link-btn) { height:auto !important; min-height:32px !important; max-width:100%; padding:5px 8px !important; font-size:12px !important; line-height:1.5; white-space:normal !important; overflow:visible !important; text-overflow:clip !important; }
+:root .app .organizer-inline-actions { display:flex; flex-wrap:wrap; gap:4px; min-width:0; }
+:root .app :is(.lh-hover-actions,.monitor-row-controls,.profile-template-actions) { flex-wrap:wrap; }
+:root .app .lh-hover-actions { gap:2px; }
+.lh-chain-context { display:block; font-size:12px; color:var(--ff-ink-secondary); line-height:1.6; margin:4px 0 8px; }
+:root .app .panel-head { flex-wrap:wrap; }
+:root .app .lh-tasks-tabs { flex-wrap:wrap; }

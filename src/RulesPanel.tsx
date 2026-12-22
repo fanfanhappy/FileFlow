@@ -4,7 +4,7 @@ import {useEditSession} from './EditSessions';
 import {TargetLocation} from './TargetLocation';
 import {TemplatePreview} from './TemplatePreview';
 import {Select} from './Select';
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {AlertTriangle,ArrowDown,ArrowRight,ArrowUp,Check,ChevronDown,Copy,GripVertical,LoaderCircle,MoreHorizontal,Play,Plus,Search,SlidersHorizontal,Sparkles,Trash2,X} from 'lucide-react';
 import {Modal} from './Modal';
 import {displayPath} from './Presentation';
@@ -220,7 +220,7 @@ function describeRulePlain(rule:Rule,roots:Root[]){
  const dest=`${rootPrefix}${rule.targetFolder||'.'}`;
  return `当文件满足「${cond}」时，${action==='copy'?'复制':'移动'}到「${dest}」，${renamePart}，${conflictText}。`;
 }
-function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visible,expanded,onOpen,onRestoreOpen,onClose,onSave,onDelete,onToggle,onMovePriority,canMoveUp,canMoveDown,onSortPointer,sortDisabled,sorting,sortPosition,isSortingSource,roots,rootId,profiles,call,onDuplicate,selectionMode,selected,onSelect,onRootsChange}:{orderRank?:number;warning?:RuleWarning;hitInfo?:RuleHitSummary;onFixWarning?:()=>void;onRootsChange?:Props['onRootsChange'];onMovePriority?:(delta:-1|1)=>void;canMoveUp?:boolean;canMoveDown?:boolean;onSortPointer:(e:import('react').PointerEvent<HTMLButtonElement>)=>void;sortDisabled:boolean;sorting:boolean;sortPosition?:'before'|'after';isSortingSource:boolean;rule:Rule;color:string;saved:boolean;visible:boolean;expanded:boolean;onOpen:()=>void;onRestoreOpen:()=>void;onClose:()=>void;onSave:Props['onSave'];onDelete:()=>void;selectionMode:boolean;selected:boolean;onSelect:()=>void;onToggle:Props['onToggle'];roots:Root[];rootId:string;profiles:Profile[];call:Call;onDuplicate:Props['onDuplicate']}){
+function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visible,expanded,onOpen,onRestoreOpen,onClose,onSave,onDelete,onToggle,onMovePriority,canMoveUp,canMoveDown,onSortPointer,sortDisabled,sorting,sortPosition,isSortingSource,onDraftState,roots,rootId,profiles,call,onDuplicate,selectionMode,selected,onSelect,onRootsChange}:{orderRank?:number;warning?:RuleWarning;hitInfo?:RuleHitSummary;onFixWarning?:()=>void;onRootsChange?:Props['onRootsChange'];onMovePriority?:(delta:-1|1)=>void;canMoveUp?:boolean;canMoveDown?:boolean;onSortPointer:(e:import('react').PointerEvent<HTMLButtonElement>)=>void;sortDisabled:boolean;sorting:boolean;sortPosition?:'before'|'after';isSortingSource:boolean;onDraftState:(id:string,dirty:boolean)=>void;rule:Rule;color:string;saved:boolean;visible:boolean;expanded:boolean;onOpen:()=>void;onRestoreOpen:()=>void;onClose:()=>void;onSave:Props['onSave'];onDelete:()=>void;selectionMode:boolean;selected:boolean;onSelect:()=>void;onToggle:Props['onToggle'];roots:Root[];rootId:string;profiles:Profile[];call:Call;onDuplicate:Props['onDuplicate']}){
  const dialog=useRef<HTMLDialogElement>(null),content=useRef<HTMLElement>(null);
  useEffect(()=>{const element=dialog.current;if(!element)return;if(expanded&&!element.open)element.showModal();else if(!expanded&&element.open)element.close();},[expanded]);
  const [variableError,setVariableError]=useState('');
@@ -231,6 +231,7 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
  const ruleBaseline=useRef(rule);
  let dirty=!saved;try{dirty=dirty||signature(advanced?parseRule(json,rule.id):draft)!==signature(ruleBaseline.current);}catch{dirty=true;}
  useEffect(()=>{let current:Rule;try{current=advanced?parseRule(json,rule.id):draft;}catch{return;}if(signature(current)===signature(ruleBaseline.current)||signature(current)===signature(rule)){ruleBaseline.current=rule;setDraft(rule);setVariablesText(formatVariables(rule.variables));if(advanced)setJson(JSON.stringify(rule,null,2));}else if(current.priority===ruleBaseline.current.priority&&signature({...rule,priority:ruleBaseline.current.priority})===signature(ruleBaseline.current)){ruleBaseline.current=rule;const merged={...current,priority:rule.priority};setDraft(merged);if(advanced)setJson(JSON.stringify(merged,null,2));}else setNotice('已保存的规则有更新，当前编辑草稿仍保留；请核对后再保存。');},[signature(rule)]);
+ useEffect(()=>{onDraftState(rule.id,dirty);return()=>onDraftState(rule.id,false);},[rule.id,dirty,onDraftState]);
  useEditSession({id:'rule:'+rule.id,label:'规则：'+(draft.name||rule.name),page:'rules',dirty,busy:pending||toggling,show:onRestoreOpen,discard:()=>{if(!saved)onDelete();else{ruleBaseline.current=rule;setDraft(rule);setVariablesText(formatVariables(rule.variables));setJson(JSON.stringify(rule,null,2));setError('');setVariableError('');}}});
  const [singleConfirm,setSingleConfirm]=useState(false),[actionUndo,setActionUndo]=useState<Rule['actions']>(),[varMenu,setVarMenu]=useState<'dir'|'tpl'|null>(null);
  useEffect(()=>{if(!varMenu)return;const onDown=(e:MouseEvent)=>{const el=e.target instanceof Element?e.target:null;if(el?.closest('.lh-var-popover,.lh-var-btn'))return;setVarMenu(null);};document.addEventListener('pointerdown',onDown);return()=>document.removeEventListener('pointerdown',onDown);},[varMenu]);
@@ -286,7 +287,7 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
    <span className="lh-rule-identity">
     <span className="compact-rule-top">
      <strong title={draft.name}>{draft.name||'未命名规则'}</strong>
-     {dirty&&<span className="lh-dirty-dot" title="有未保存修改"/>}
+     {saved&&dirty&&<span className="lh-draft-label">未保存</span>}
     </span>
     <span className="lh-cond-line" title={summary}>{renderConditionPills(draft.condition)}</span>
    </span>
@@ -386,7 +387,7 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
     <div className="lh-re-test-bar">
      <Select className="lh-re-test-select" aria-label="本次试算来源" disabled={working} value={testRootId} onChange={e=>{setTestRootId(e.target.value);testGeneration.current++;setTestResult(null);setSamplePath('');setLiveExplain(null);}}><option value="">选择试算目录（不改规则范围）</option>{testRootId&&!roots.some(r=>r.id===testRootId)&&<option value={testRootId}>原来源授权已失效，请重新选择</option>}{roots.map(r=><option key={r.id} value={r.id}>{r.name||displayPath(r.path)}</option>)}</Select>
      {(sampleFiles.length>0||samplePath)&&<Select className="lh-re-sample-select" aria-label="单样本实时调试文件" disabled={working||advanced} value={samplePath} onChange={e=>setSamplePath(e.target.value)}><option value="">选择单样本实时亮灯…</option>{samplePath&&!sampleFiles.includes(samplePath)&&<option value={samplePath}>{samplePath}</option>}{sampleFiles.map(f=><option key={f} value={f}>{f}</option>)}</Select>}
-     <button type="button" className="rule-test-button" disabled={!roots.some(r=>r.id===testRootId)||working} onClick={()=>void testRule()}>{testing?'测试中…':'测试当前规则'}</button>
+     <button type="button" className="rule-test-button" disabled={!roots.some(r=>r.id===testRootId)||working} onClick={()=>void testRule()}>{testing?'测试中…':'测试当前草稿'}</button>
      {testing&&<button type="button" onClick={()=>void call('rule_test_cancel',{jobId:testJob.current}).catch(e=>setError(String(e)))}>取消试算</button>}
     </div>
     {testResult&&<RuleTestResults result={testResult} filter={testFilter} busy={working} activeSample={samplePath} onPickSample={p=>setSamplePath(p)} onPage={(offset,filter)=>void testRule(offset,filter,true)}/>}
@@ -409,6 +410,8 @@ export function RulesPanel({onFolderChange,profileManagerRequest,draftSeed,onDra
  const [newRules,setNewRules]=useState<Rule[]>([]),[openId,setOpenId]=useState<string|null>(null);
  useEffect(()=>{if(openRequest){setSearch(openRequest.id?'':openRequest.name);setOpenId(openRequest.id);}},[openRequest?.revision]);
  useEffect(()=>{if(!draftSeed||!defaults)return;setSearch('');const base=createRule(profileId,defaults);const seeded:Rule={...base,...draftSeed.rule,id:base.id,profileId,sourceRootIds:[],priority:nextPriorityForNew(),name:draftSeed.name,condition:draftSeed.condition,targetFolder:draftSeed.targetFolder};draftRoots.current.set(seeded.id,rootId);setNewRules(current=>[...current,seeded]);setOpenId(seeded.id);onDraftSeedHandled?.();},[draftSeed?.revision]);
+ const [dirtyRuleIds,setDirtyRuleIds]=useState<Set<string>>(new Set());
+ const reportDraft=useCallback((id:string,dirty:boolean)=>setDirtyRuleIds(current=>{if(current.has(id)===dirty)return current;const next=new Set(current);dirty?next.add(id):next.delete(id);return next;}),[]);
  const [returning,setReturning]=useState(false);
  const [search,setSearch]=useState(''),[manageProfiles,setManageProfiles]=useState(false),[manageTab,setManageTab]=useState<'settings'|'templates'|'backups'>('settings'),[pageError,setPageError]=useState('');
  useEffect(()=>{if(profileManagerRequest){setManageTab(profileManagerRequest.tab);setManageProfiles(true);}},[profileManagerRequest?.revision]);
@@ -505,7 +508,7 @@ export function RulesPanel({onFolderChange,profileManagerRequest,draftSeed,onDra
    if(saved.some(r=>r.priority!==rules.find(old=>old.id===r.id)?.priority))await call('rules_reorder',{profileId,items:saved.map(({id,priority})=>({id,priority})),expected:profileSaved.map(({id,priority})=>({id,priority}))});
    const ranks=new Map(ranked.map(r=>[r.id,r.priority]));
    setNewRules(current=>current.map(r=>ranks.has(r.id)?{...r,priority:ranks.get(r.id)!}:r));
-   setSim(null);setSortNotice(ranked.some(r=>!savedIds.has(r.id))?'顺序已更新 · 草稿仍需保存后生效':'执行顺序已保存');
+   setSim(null);setSortNotice(ranked.some(r=>!savedIds.has(r.id))?'顺序已更新 · 草稿仍需保存后生效':'执行顺序已保存 · 用于自动整理的监控需重新确认授权');
    if(saved.length)try{await onRefresh();}catch(e){setPageError('顺序已保存，但刷新失败，请重新加载规则：'+String(e));}
   }catch(e){setPageError('排序未保存，原顺序已保留：'+String(e));}
   finally{sortLock.current=false;setSorting(false);}
@@ -542,7 +545,7 @@ export function RulesPanel({onFolderChange,profileManagerRequest,draftSeed,onDra
    {warningMap.size>0&&<span className="lh-inline-warn" title="存在兜底错位或条件被上方覆盖的规则"><AlertTriangle size={12}/>{warningMap.size} 处顺序冲突</span>}
    {selectionMode?<div className="lh-sub-bar-right"><button type="button" className="lh-ghost-btn" onClick={()=>setSelectedIds(new Set(visibleCards.map(r=>r.id)))}>全选</button><button type="button" className="lh-ghost-btn" disabled={!selectedVisible.length} onClick={()=>setSelectedIds(new Set())}>清空</button><span className="lh-page-stat">已选 {selectedVisible.length}</span><button type="button" className="rule-danger-button" disabled={!selectedVisible.length} onClick={()=>requestDelete(selectedVisible)}>删除所选规则</button><button type="button" className="lh-ghost-btn" onClick={()=>{setSelectionMode(false);setSelectedIds(new Set());}}>完成</button></div>
    :<div className="lh-sub-bar-right">
-    <button type="button" className="lh-ghost-btn" disabled={simBusy||!roots.length||!profileSaved.some(r=>r.enabled)} title="在当前目录只读试跑整套规则，查看每条规则命中数，绝不修改文件" onClick={()=>void runSimulation()}><Play size={12}/>{simBusy?'检查中…':'检查规则匹配'}</button>
+    <button type="button" className="lh-ghost-btn" disabled={simBusy||!roots.length||!profileSaved.some(r=>r.enabled)} title="在当前目录只读试跑整套规则，查看每条规则命中数，绝不修改文件" onClick={()=>void runSimulation()}><Play size={12}/>{simBusy?'检查中…':'检查已保存规则'}</button>
     {onPreviewProfile&&<button type="button" className="button-accent lh-run-rules-btn" disabled={simBusy||!roots.length||activeProfileDisabled||!profileSaved.some(r=>r.enabled)} title="先生成只读整理预览，确认后立即执行，无需开启监控" onClick={()=>onPreviewProfile(simRootId||rootId||roots[0]?.id)}><Play size={12}/>生成整理预览</button>}
     <button type="button" className="lh-icon-btn" title="高级：管理规则方案、备份与模板" aria-label="管理规则方案" onClick={()=>{setManageTab('settings');setManageProfiles(true);}}><SlidersHorizontal size={14}/></button>
     <details className="panel-more-menu">
@@ -572,11 +575,12 @@ export function RulesPanel({onFolderChange,profileManagerRequest,draftSeed,onDra
    </div>}
   </div>
   </fieldset>
+  {allCurrent.some(r=>dirtyRuleIds.has(r.id))&&<div className="lh-draft-banner" role="note">当前有 {allCurrent.filter(r=>dirtyRuleIds.has(r.id)).length} 条未保存修改 · 整套检查和整理预览使用已保存规则；请进入编辑器测试当前草稿。</div>}
   {deleteNotice&&<div className="rule-delete-notice" role="status">{deleteNotice}</div>}{pageError&&<div className="error" role="alert">{pageError}</div>}
   {returnTaskLabel&&<div className="rule-return-banner"><span>正在处理：{returnTaskLabel} · 仅已保存的规则参与预览</span><button disabled={returning} onClick={()=>{setReturning(true);void onReturnTask?.().catch(e=>setPageError(String(e))).finally(()=>setReturning(false));}}>{returning?'正在生成…':'返回原任务重新预览'}</button></div>}
   {sim&&<div className="lh-sim-strip" role="status">
    <div className="lh-sim-top">
-    <strong>试跑 · {sim.rootName||'所选目录'}</strong>
+    <strong>已保存规则检查 · {sim.rootName||'所选目录'}</strong>
     <span className="lh-sim-bar"><i style={{width:`${coveragePct}%`}}/></span>
     <span>覆盖率 <b>{coveragePct}%</b> · 命中 <b>{sim.matchedFiles}</b> / {sim.totalFiles} · 未命中 <b>{sim.unmatchedFiles}</b></span>
     <div className="lh-sim-actions">
@@ -591,7 +595,7 @@ export function RulesPanel({onFolderChange,profileManagerRequest,draftSeed,onDra
   </div>}
   <div className="rules-grid-scroll lh-edge-scroll" aria-busy={sorting}>
    <div className="rules-grid lh-rule-list" aria-label="规则卡片网格">
-    {(()=>{return cards.map(rule=>{const sIdx=visibleCards.findIndex(r=>r.id===rule.id);const warn=warningMap.get(rule.id);return <RuleCard key={rule.id} rule={rule} orderRank={enabledOrderMap.get(rule.id)} warning={warn} hitInfo={simHitMap.get(rule.id)} onFixWarning={warn?()=>void fixWarning(rule,warn):undefined} color={colorMap.get(rule.id)!} visible={isVisible(rule)} saved={savedIds.has(rule.id)} expanded={active&&isVisible(rule)&&openId===rule.id} roots={roots} rootId={simRootId||rootId} profiles={profiles} call={call} onRootsChange={onRootsChange} onDuplicate={onDuplicate} selectionMode={selectionMode} selected={selectionMode&&selectedIds.has(rule.id)} onSelect={()=>setSelectedIds(current=>{const next=new Set(current);next.has(rule.id)?next.delete(rule.id):next.add(rule.id);return next;})} onMovePriority={delta=>void movePriority(rule,delta)} canMoveUp={sIdx>0} canMoveDown={sIdx>=0&&sIdx<visibleCards.length-1} onSortPointer={e=>pointerSort.begin(e,rule.id)} sortDisabled={sortDisabled} sorting={sorting} sortPosition={pointerSort.drag?.target===rule.id?pointerSort.drag.side:undefined} isSortingSource={pointerSort.drag?.source===rule.id} onOpen={()=>setOpenId(rule.id)} onRestoreOpen={()=>{const draftRoot=draftRoots.current.get(rule.id);const owner=profiles.find(p=>p.id===(rule.profileId||'default'));const destination=draftRoot??(owner?.rootIds.length===1?owner.rootIds[0]:rootId);if(destination!==rootId)onFolderChange?.(destination);else onProfileChange(rule.profileId||'default');setSearch('');setOpenId(rule.id);}} onClose={()=>setOpenId(current=>current===rule.id?null:current)} onSave={async r=>{if(!savedIds.has(r.id)&&draftRoots.current.get(r.id)!==rootId)throw Error('草稿属于其他目录，请返回原目录后保存');await onSave(r);draftRoots.current.delete(r.id);setSim(null);}} onToggle={async(id,en)=>{const u=await onToggle(id,en);setSim(null);return u;}} onDelete={()=>{if(!savedIds.has(rule.id)){setNewRules(current=>current.filter(r=>r.id!==rule.id));setOpenId(null);}else requestDelete([rule]);}}/>;});})()}
+    {(()=>{return cards.map(rule=>{const sIdx=visibleCards.findIndex(r=>r.id===rule.id);const warn=dirtyRuleIds.has(rule.id)?undefined:warningMap.get(rule.id);return <RuleCard key={rule.id} rule={rule} orderRank={enabledOrderMap.get(rule.id)} warning={warn} hitInfo={dirtyRuleIds.has(rule.id)?undefined:simHitMap.get(rule.id)} onDraftState={reportDraft} onFixWarning={warn?()=>void fixWarning(rule,warn):undefined} color={colorMap.get(rule.id)!} visible={isVisible(rule)} saved={savedIds.has(rule.id)} expanded={active&&isVisible(rule)&&openId===rule.id} roots={roots} rootId={simRootId||rootId} profiles={profiles} call={call} onRootsChange={onRootsChange} onDuplicate={onDuplicate} selectionMode={selectionMode} selected={selectionMode&&selectedIds.has(rule.id)} onSelect={()=>setSelectedIds(current=>{const next=new Set(current);next.has(rule.id)?next.delete(rule.id):next.add(rule.id);return next;})} onMovePriority={delta=>void movePriority(rule,delta)} canMoveUp={sIdx>0} canMoveDown={sIdx>=0&&sIdx<visibleCards.length-1} onSortPointer={e=>pointerSort.begin(e,rule.id)} sortDisabled={sortDisabled} sorting={sorting} sortPosition={pointerSort.drag?.target===rule.id?pointerSort.drag.side:undefined} isSortingSource={pointerSort.drag?.source===rule.id} onOpen={()=>setOpenId(rule.id)} onRestoreOpen={()=>{const draftRoot=draftRoots.current.get(rule.id);const owner=profiles.find(p=>p.id===(rule.profileId||'default'));const destination=draftRoot??(owner?.rootIds.length===1?owner.rootIds[0]:rootId);if(destination!==rootId)onFolderChange?.(destination);else onProfileChange(rule.profileId||'default');setSearch('');setOpenId(rule.id);}} onClose={()=>setOpenId(current=>current===rule.id?null:current)} onSave={async r=>{if(!savedIds.has(r.id)&&draftRoots.current.get(r.id)!==rootId)throw Error('草稿属于其他目录，请返回原目录后保存');await onSave(r);draftRoots.current.delete(r.id);setSim(null);}} onToggle={async(id,en)=>{const u=await onToggle(id,en);setSim(null);return u;}} onDelete={()=>{if(!savedIds.has(rule.id)){setNewRules(current=>current.filter(r=>r.id!==rule.id));setOpenId(null);}else requestDelete([rule]);}}/>;});})()}
     {visibleCards.length===0&&search.trim()&&<div className="lh-empty-rules"><strong>没有匹配「{search.trim()}」的规则</strong><p>可清空搜索词恢复全部规则列表。</p><div className="rules-starter-actions"><button type="button" className="lh-subtle-btn" onClick={()=>setSearch('')}>清空搜索</button></div></div>}
     {visibleCards.length===0&&!search.trim()&&<div className="lh-empty-rules">
      <strong>{rootId&&activeFolderName?`「${activeFolderName}」还没有整理规则`:'当前还没有整理规则'}</strong>

@@ -48,9 +48,7 @@ async function auditLayout(page:Page,screen:string,issues:string[]){
  for(const item of found)issues.push(`[${screen}] ${item}`);
 }
 
-test.beforeEach(async({page})=>{await installSettingsFixture(page);});
-
-test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 and 1280x800 (Light & Dark)',async({page})=>{
+async function installLayoutFixture(page:Page){
  await page.addInitScript(()=>{
   window.localStorage.setItem('fileflow.themeMode','light');
   const roots=[
@@ -113,6 +111,12 @@ test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 a
   }}});
  });
 
+}
+
+test.beforeEach(async({page})=>{await installSettingsFixture(page);});
+
+test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 and 1280x800 (Light & Dark)',async({page})=>{
+ await installLayoutFixture(page);
  const issues:string[]=[];
  await page.goto('/');
  const sidebar=page.locator('aside');
@@ -130,7 +134,7 @@ test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 a
   await page.waitForTimeout(220);
   await auditLayout(page,`Rules-${label}`,issues);
   if(label==='wide'){
-   await page.getByRole('button',{name:'检查规则匹配',exact:true}).click();
+   await page.getByRole('button',{name:'检查已保存规则',exact:true}).click();
    await expect(page.locator('.lh-sim-strip')).toContainText('覆盖率 86%');
   }
 
@@ -187,4 +191,42 @@ test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 a
  await auditLayout(page,'Settings-dark',issues);
 
  expect(issues,issues.join('\n')).toEqual([]);
+});
+
+async function auditActionText(page:Page,screen:string){
+ const problems=await page.evaluate(()=>{
+  const issues:string[]=[];
+  const selector='.lh-sub-bar button:not(.lh-icon-btn):not(.compact-rule-open),.workflow-dialog-actions>button,.rule-card-actions>button,.settings-inline-actions>button,.record-actions>button,.monitor-row-controls>button';
+  for(const button of document.querySelectorAll<HTMLElement>(selector)){
+   const r=button.getBoundingClientRect();if(!r.width||!r.height||!button.checkVisibility()||button.closest('[hidden]'))continue;
+   const text=(button.textContent||'').trim();if(!text)continue;
+   if(button.scrollWidth>button.clientWidth+1||button.scrollHeight>button.clientHeight+1)issues.push(`content clipped: ${text}`);
+   if(r.height<31.5)issues.push(`small target: ${text} (${r.height})`);
+   const walk=document.createTreeWalker(button,NodeFilter.SHOW_TEXT);let node:Node|null;
+   while((node=walk.nextNode())){if(!node.textContent?.trim())continue;const range=document.createRange();range.selectNodeContents(node);for(const t of range.getClientRects()){if(t.width&&(t.left<r.left-1||t.right>r.right+1||t.top<r.top-1||t.bottom>r.bottom+1))issues.push(`text outside: ${text}`);}}
+   const container=button.closest('.lh-sub-bar,.workflow-dialog-actions,.record-actions,.monitor-row-controls');const parent=container?.getBoundingClientRect();
+   if(parent&&(r.left<parent.left-1||r.right>parent.right+1))issues.push(`action outside parent: ${text}`);
+  }
+  return [...new Set(issues)];
+ });
+ expect(problems,screen).toEqual([]);
+}
+test('action labels remain complete in compact workspaces and dialogs at 100, 125 and 150 percent display scales',async({browser})=>{
+ test.setTimeout(90000);
+ for(const scale of [1,1.25,1.5]){
+  const context=await browser.newContext({viewport:{width:960,height:580},deviceScaleFactor:scale});const page=await context.newPage();
+  try{
+   await installSettingsFixture(page);await installLayoutFixture(page);await page.goto('/');const sidebar=page.locator('aside'),tabs=page.locator('.lh-workspace-tabs');
+   await sidebar.getByRole('button',{name:/^Downloads/}).click();
+   await tabs.getByRole('tab',{name:'整理规则'}).click();await auditActionText(page,`rules @ ${scale}`);
+   await page.getByRole('button',{name:/^编辑规则/}).first().click();await auditActionText(page,`rule editor @ ${scale}`);await page.getByRole('button',{name:'关闭编辑',exact:true}).click();
+   await tabs.getByRole('tab',{name:/^整理预览/}).click();await page.getByRole('button',{name:'生成预览',exact:true}).click();await auditActionText(page,`organizer @ ${scale}`);
+   await tabs.getByRole('tab',{name:'查重'}).click();await auditActionText(page,`duplicates @ ${scale}`);
+   await sidebar.getByRole('button',{name:/^文件夹监控/}).click();await auditActionText(page,`monitor @ ${scale}`);
+   await sidebar.getByRole('button',{name:/^待处理队列/}).click();await auditActionText(page,`tasks @ ${scale}`);
+   await sidebar.getByRole('button',{name:/^历史与恢复/}).click();await auditActionText(page,`history @ ${scale}`);
+   await sidebar.getByRole('button',{name:'设置与授权',exact:true}).click();await auditActionText(page,`settings @ ${scale}`);
+   await page.screenshot({path:`work/experience-scale-${scale}.png`,fullPage:true});
+  }finally{await context.close();}
+ }
 });

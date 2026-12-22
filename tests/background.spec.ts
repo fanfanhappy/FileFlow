@@ -21,14 +21,13 @@ test.beforeEach(async({page})=>{
   }}});
  },settingsFixture);await page.goto('/');await page.getByRole('button',{name:'设置与授权',exact:true}).click();
 });
-test('closing with drafts allows staying and then saves before hiding in tray',async({page})=>{
- await page.getByRole('button',{name:'设置分组：常规与默认',exact:true}).click();
- const more=page.locator('.settings-flat-details');if(!await more.evaluate(el=>(el as HTMLDetailsElement).open))await more.locator(':scope>summary').click();
- await page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true}).fill('20');
- await page.evaluate(()=>(window as any).requestDesktop(false));const draft=page.getByRole('dialog',{name:'全局设置尚未保存',exact:true});await expect(draft).toBeVisible();await draft.getByRole('button',{name:'留在设置',exact:true}).click();expect((await page.evaluate(()=>(window as any).desktopResult())).hidden).toBe(false);
- await page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true}).fill('25');
- await page.evaluate(()=>(window as any).requestDesktop(false));await draft.getByRole('button',{name:'保存并关闭',exact:true}).click();await expect(draft).not.toBeVisible();expect((await page.evaluate(()=>(window as any).desktopResult())).hidden).toBe(true);expect((await page.evaluate(()=>(window as any).desktopResult())).exited).toBe(false);
+test('closing to tray preserves an unfinished preference without forcing a save or discard',async({page})=>{
+ await page.getByRole('button',{name:'设置分组：常规与默认',exact:true}).click();const more=page.locator('.settings-flat-details');await more.locator(':scope>summary').click();
+ const ttl=page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true});await ttl.fill('20');await page.evaluate(()=>(window as any).requestDesktop(false));
+ await expect.poll(()=>page.evaluate(()=>(window as any).desktopResult().hidden)).toBe(true);await expect(ttl).toHaveValue('20');await expect(page.getByRole('dialog',{name:'全局设置尚未保存',exact:true})).toHaveCount(0);
+ expect((await page.evaluate(()=>(window as any).desktopResult())).exited).toBe(false);
 });
+
 test('exit from tray preserves settings draft and requires explicit final confirmation',async({page})=>{
  await page.getByRole('button',{name:'设置分组：常规与默认',exact:true}).click();
  const more=page.locator('.settings-flat-details');if(!await more.evaluate(el=>(el as HTMLDetailsElement).open))await more.locator(':scope>summary').click();

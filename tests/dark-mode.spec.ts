@@ -129,7 +129,7 @@ test('dark mode has ZERO white leaks across every workspace, all 5 settings tabs
  await expect(cardTitles.nth(0)).toHaveText('非隐藏文档');
  await expect(cardTitles.nth(1)).toHaveText('兜底规则');
  await expect(page.locator('.compact-rule-card').nth(0)).toContainText('非隐藏文件');
- await page.getByRole('button',{name:'检查规则匹配',exact:true}).click();
+ await page.getByRole('button',{name:'检查已保存规则',exact:true}).click();
  await expect(page.locator('.lh-sim-strip')).toContainText('覆盖率 67%');
  await page.getByRole('button',{name:'未命中样本（1）',exact:true}).click();
  await expect(page.locator('.rule-sim-unmatched')).toContainText('misc/archive.zip');

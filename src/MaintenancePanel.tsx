@@ -36,9 +36,10 @@ export function MaintenancePanel({active,roots,call,busy,onLoadDefaults,onRestor
    <div className="settings-inline-actions">
     <button className="button-accent" disabled={locked} onClick={()=>void action(async()=>{await call('maintenance_backup');setNotice('已创建本地配置备份，建议另行导出一份保存。');await reload();})}>立即备份配置</button>
     <button disabled={locked} onClick={()=>void prepare()}><Upload size={13}/>恢复配置…</button>
+    <details className="panel-more-menu maintenance-backup-more"><summary>更多备份操作</summary><div className="panel-more-popover" onClick={e=>{if(e.target instanceof Element&&e.target.closest('button'))e.currentTarget.closest('details')?.removeAttribute('open');}}>
     <button disabled={locked} onClick={()=>void action(async()=>{if(await call<boolean>('maintenance_export',{diagnostic:false}))setNotice('已导出独立配置备份文件。');})}><Download size={13}/>导出备份文件</button>
     <button disabled={locked} onClick={()=>void action(async()=>{await call('maintenance_open',{location:'configBackups',rootId:null});})}><FolderOpen size={13}/>打开备份目录</button>
-    <button disabled={locked} onClick={onManageProfiles}>单方案备份</button>
+    <button disabled={locked} onClick={onManageProfiles}>单方案备份</button></div></details>
    </div>
    {!!overview?.backupIssues&&<p className="settings-maintenance-warning">有 {overview.backupIssues} 份备份未通过校验，原文件已保留。</p>}
    <details className="settings-more backup-history"><summary>查看本地备份历史（{totalBackups}）</summary>

@@ -40,7 +40,7 @@ test('one-off scope is explicit and duplicate keep preference survives paginatio
  await page.locator('.lh-empty-root-row').first().click();
  await page.getByText('a.pdf',{exact:true}).click();
  await page.getByText('b.pdf',{exact:true}).click({modifiers:['Control']});
- await page.getByRole('button',{name:'一次性整理…',exact:true}).click();
+ await page.getByRole('button',{name:'整理所选 2 项…',exact:true}).click();
  const modal=page.getByRole('dialog',{name:'一次性整理'});
  await expect(modal.getByText(/已选择 2 项/)).toBeVisible();
  await modal.getByRole('button',{name:'生成预览'}).click();

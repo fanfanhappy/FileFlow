@@ -117,10 +117,10 @@ export function EntryPointsPanel({
   {showModern&&<section className="settings-section compact-entry" id="setting-modernMenu" tabIndex={-1}>
    <div className="settings-card-title">
     <div><h3><PanelTop size={17}/>Windows 11 现代菜单</h3><p className="settings-scope">{modern?.message||'注册当前用户的 Windows 11 一级右键菜单。'}</p></div>
-    <StatusTag state={modern?.installed?(modern.needsUpdate?'expired':'enabled'):'stopped'} label={modern?.installed?(modern.needsUpdate?'需更新':'已注册'):'待安装'}/>
+    <StatusTag state={modern?.installed?(modern.needsUpdate?'expired':'enabled'):'stopped'} label={modern?.installed?(modern.needsUpdate?'需更新':'已注册'):!modern?.packageReady?'待签名':'待安装'}/>
    </div>
    <div className="settings-inline-actions">
-    <button className="button-accent" disabled={locked||!modern?.supported||!modern.extensionReady||!modern.packageReady} onClick={()=>ask('modern',true)}>安装现代菜单</button>
+    <button className="button-accent" title={!modern?.supported?'当前系统不支持':!modern?.packageReady?'签名身份包尚未就绪，暂不能安装':undefined} disabled={locked||!modern?.supported||!modern.extensionReady||!modern.packageReady} onClick={()=>ask('modern',true)}>安装现代菜单</button>
     <button className="button-danger-quiet" disabled={locked||!modern?.installed} onClick={()=>ask('modern',false)}>移除现代菜单</button>
    </div>
   </section>}

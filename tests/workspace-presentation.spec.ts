@@ -141,7 +141,7 @@ test('module filters, authorization tools, monitor records and input proposals o
   await openModule(page,'rules');await page.getByRole('button',{name:'新建规则',exact:true}).click();
   dialog=page.getByRole('dialog',{name:'编辑规则',exact:true});await dialog.getByRole('checkbox',{name:'多个动作（高级）',exact:true}).check();await inspect(dialog);
   await dialog.getByRole('button',{name:'关闭编辑',exact:true}).click();
-  await page.evaluate(()=>{(window as any).dialogDrop=true;});await openModule(page,'tasks');await page.getByRole('button',{name:'检查投递',exact:true}).click();dialog=page.getByRole('dialog',{name:'选择整理方案',exact:true});
+  await page.evaluate(()=>{(window as any).dialogDrop=true;});await openModule(page,'tasks');await page.getByRole('button',{name:/^待准备/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();dialog=page.getByRole('dialog',{name:'选择整理方案',exact:true});
   await inspect(dialog);await dialog.getByRole('button',{name:'稍后处理',exact:true}).click();
  }
 });
@@ -243,7 +243,7 @@ test('configuration, record and confirmation dialogs preserve hierarchy and fixe
   await dialog.getByRole('button',{name:'备份恢复',exact:true}).click();await expect(dialog.getByRole('button',{name:'恢复为新方案',exact:true})).toBeVisible();await inspect('管理规则方案','profile-backups');
   await dialog.getByRole('button',{name:'关闭对话框',exact:true}).click();
   await page.evaluate(()=>{(window as any).dialogDrop=true;});
-  await openModule(page,'tasks');await page.getByRole('button',{name:'检查投递',exact:true}).click();dialog=await inspect('选择整理方案','input-proposal');await expect(dialog.getByRole('button',{name:'生成整理预览',exact:true})).toBeEnabled();await dialog.getByRole('button',{name:'稍后处理',exact:true}).click();
+  await openModule(page,'tasks');await page.getByRole('button',{name:/^待准备/}).click();await page.getByRole('button',{name:'检查投递',exact:true}).click();dialog=await inspect('选择整理方案','input-proposal');await expect(dialog.getByRole('button',{name:'生成整理预览',exact:true})).toBeEnabled();await dialog.getByRole('button',{name:'稍后处理',exact:true}).click();
  }
  const calls=await page.evaluate(()=>(window as any).workspaceCalls);
  expect(calls.some((c:any)=>['plan_execute','batch_undo','plan_resume','root_permissions','shell_install','shell_remove','folder_monitor_save','folder_monitor_delete','rule_delete','profile_delete','drop_preview'].includes(c.cmd))).toBe(false);
@@ -294,7 +294,7 @@ test('long lists keep module actions, table headings, history filters and task s
    if(id==='organizer')await page.getByRole('button',{name:'生成预览',exact:true}).click();
    if(id==='duplicates'&&(await page.locator('.duplicate-expand').first().innerText()).startsWith('展开'))await page.locator('.duplicate-expand').first().click();
    const content=id==='scanner'?page.locator('.table-scroll'):id==='rules'?page.locator('.rules-grid-scroll'):page.locator('.workflow-page:not([hidden])>.workflow-body');
-   const viewport=id==='scanner'?page.locator('.lh-scanner-bar'):id==='rules'?page.locator('.rules-card-page>.lh-sub-bar'):['tasks','monitor'].includes(id)?page.locator('.workflow-page:not([hidden])>.panel-head'):page.locator('.workflow-page:not([hidden])>.lh-sub-bar');
+   const viewport=id==='scanner'?page.locator('.lh-scanner-bar'):id==='rules'?page.locator('.rules-card-page .lh-sub-bar'):['tasks','monitor'].includes(id)?page.locator('.workflow-page:not([hidden])>.panel-head'):page.locator('.workflow-page:not([hidden])>.lh-sub-bar');
    await expect.poll(()=>content.evaluate(el=>el.scrollHeight>el.clientHeight),{message:id+' has long results'}).toBe(true);const before=await viewport.boundingBox();await content.evaluate(el=>{el.scrollTop=0;});await content.hover();await page.mouse.wheel(0,850);
    await expect.poll(()=>content.evaluate(el=>el.scrollTop),{message:id+' scrolls'}).toBeGreaterThan(50);
    expect(Math.abs((await viewport.boundingBox())!.y-before!.y),id).toBeLessThan(1);

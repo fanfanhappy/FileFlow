@@ -4,9 +4,9 @@ test.beforeEach(async({page})=>{
  await installSettingsFixture(page);
  await page.addInitScript(()=>{
   let roots=[{id:'source',name:'下载',path:'D:\\下载',access:'readOnly'},{id:'archive',name:'资料库',path:'D:\\资料库',access:'readOnly'}];
-  let rules:any[]=[];let pick='child';const calls:{cmd:string;args:any}[]=[];
+  let rules:any[]=[];let pick='child',failGrant=false;const calls:{cmd:string;args:any}[]=[];
   const preview=(id:string,ready:boolean)=>({batch:{id,rootId:'source',profileId:'default',profileName:'默认方案',scanId:'selected-input',createdAt:Math.floor(Date.now()/1000),expiresAt:Math.floor(Date.now()/1000)+900,status:'preview',token:`token-${id}`},rows:[{id:'op',source:'仅投递.pdf',target:'归档/仅投递.pdf',sourceRootId:'source',targetRootId:'archive',targetRootName:'资料库',rule:'PDF归档',ruleId:'rule',matchedRules:['PDF归档'],action:'copy',size:10,state:ready?'ready':'blocked',reasons:ready?[]:['目标目录只有读取权限']}],counts:ready?{ready:1}:{blocked:1},total:1,offset:0});
-  Object.assign(window,{targetCalls:calls,setTargetPick:(v:string)=>{pick=v;},targetRules:()=>rules});
+  Object.assign(window,{rejectTargetGrant:(v:boolean)=>{failGrant=v;},targetCalls:calls,setTargetPick:(v:string)=>{pick=v;},targetRules:()=>rules});
   Object.defineProperty(window,'isTauri',{value:true});Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
    calls.push({cmd,args});
    if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
@@ -19,7 +19,7 @@ test.beforeEach(async({page})=>{
    if(cmd==='target_discard')return;
    if(cmd==='target_authorize'){if(!args.confirmed)throw Error('missing consent');roots.push({id:'new',name:'新目标',path:'E:\\新目标',access:'readOnly'});return{ticket:'new-ticket',path:'E:\\新目标',rootId:'new',folder:'.',access:'readOnly'};}
    if(cmd==='authorization_overview')return roots.map(root=>({root,token:'review-'+root.id,monitors:[],pendingBatches:1}));
-   if(cmd==='target_grant'){if(!args.confirmed||args.selection.token!=='review-'+args.selection.id)throw Error('bad consent');roots=roots.map(r=>r.id===args.selection.id?{...r,access:'readWrite'}:r);return{roots:structuredClone(roots),invalidatedBatches:['original']};}
+   if(cmd==='target_grant'){if(failGrant)throw Error('模拟写入权限失败');if(!args.confirmed||args.selection.token!=='review-'+args.selection.id)throw Error('bad consent');roots=roots.map(r=>r.id===args.selection.id?{...r,access:'readWrite'}:r);return{roots:structuredClone(roots),invalidatedBatches:['original']};}
    if(cmd==='rule_save'){rules=[{...args.rule}];return;}
    if(cmd==='rule_test')return{testId:'test',scannedAt:Math.floor(Date.now()/1000),matched:0,total:0,offset:0,rows:[]};
    if(cmd==='preview_create')return preview('original',false);
@@ -52,7 +52,7 @@ test('new target has separate readonly and write confirmations and retains the r
  expect(await page.evaluate(()=>(window as any).targetCalls.some((c:any)=>['scan_start','plan_execute','rule_save'].includes(c.cmd)))).toBe(false);
 });
 test('test source is selectable without a scan and does not change global source',async({page})=>{
- const dialog=await editor(page);await dialog.getByRole('combobox',{name:'本次试算来源',exact:true}).selectOption('archive');await dialog.getByRole('button',{name:'测试当前规则',exact:true}).click();
+ const dialog=await editor(page);await dialog.getByRole('combobox',{name:'本次试算来源',exact:true}).selectOption('archive');await dialog.getByRole('button',{name:'测试当前草稿',exact:true}).click();
  expect(await page.evaluate(()=>(window as any).targetCalls.find((c:any)=>c.cmd==='rule_test').args.rootId)).toBe('archive');
  await dialog.getByRole('button',{name:'关闭编辑',exact:true}).click();await page.getByRole('tab',{name:'文件'}).click();await expect(page.locator('.lh-folder-crumb strong')).toHaveText('下载');
 });
@@ -75,4 +75,14 @@ test('action chain target uses the same child selector and the following step fo
  const dialog=await editor(page);await dialog.getByLabel('多个动作（高级）',{exact:true}).check();const steps=dialog.locator('.action-step');await steps.first().getByRole('button',{name:'选择文件夹…',exact:true}).click();await dialog.getByRole('button',{name:'添加动作',exact:true}).click();
  await expect(steps.nth(1).locator('.target-destination')).toContainText('D:\\资料库');await expect(steps.nth(1).locator('.target-access')).toContainText('目标只读');
  await dialog.getByRole('button',{name:'验证并保存',exact:true}).click();expect((await page.evaluate(()=>(window as any).targetRules()[0])).actions[0].targetRootId).toBe('archive');
+});
+
+test('partial target authorization explains a failed write grant and preserves the readonly target and rule draft',async({page})=>{
+ const dialog=await editor(page);await dialog.getByLabel('规则名称',{exact:true}).fill('仍然保留的草稿');
+ await page.evaluate(()=>{(window as any).setTargetPick('new');(window as any).rejectTargetGrant(true);});
+ await dialog.getByRole('button',{name:'选择文件夹…',exact:true}).click();const consent=page.getByRole('dialog',{name:'添加目标目录',exact:true});
+ await consent.getByRole('checkbox').check();await consent.getByRole('button',{name:'确认添加并授予写入',exact:true}).click();
+ await expect(consent).toHaveCount(0);await expect(dialog.getByRole('alert')).toContainText('目录已添加，但写入授权失败');await expect(dialog.locator('.target-access')).toContainText('目标只读');
+ await expect(dialog.getByLabel('规则名称',{exact:true})).toHaveValue('仍然保留的草稿');
+ expect(await page.evaluate(()=>(window as any).targetCalls.some((c:any)=>['plan_execute','rule_save'].includes(c.cmd)))).toBe(false);
 });

@@ -20,12 +20,12 @@ test.beforeEach(async({page})=>{
    if(cmd==='pending_summary')return{discovered:0,ready:0,expired:0};if(cmd==='drop_list')return request?[request]:[];if(cmd==='drop_pending')return request;if(cmd==='drop_dismiss'){request=null;return;}
    if(cmd==='drop_preview'){request=null;return[preview()];}if(cmd==='scan_latest')return null;
    if(cmd==='scan_start')return{id:'scan',rootId:args.rootId,entries:[{path:'',parent:'',name:'工作资料',directory:true,size:100,files:1,categories:{}},{path:'a.pdf',parent:'',name:'a.pdf',directory:false,size:100,files:0,category:'文档',categories:{文档:100}}],warnings:[],skipped:0,cancelled:false,timestamp:Date.now()/1000};
-   if(cmd==='empty_folders_scan')return {ticket:'empty-ticket',expiresAt:Date.now()/1000+900,folders:[{path:'空目录',directEmpty:true}]};if(cmd==='scan_progress')return null;if(cmd==='preview_create'||cmd==='preview_rebuild'||cmd==='preview_regenerate'||cmd==='batch_retry')return preview();if(cmd==='preview_resume')return preview(args.id);
+   if(cmd==='empty_folders_clean')return{removed:args.folders,skipped:[]};if(cmd==='profile_simulate')return{rootId:'r',rootName:'工作资料',totalFiles:1,matchedFiles:1,unmatchedFiles:0,skipped:0,scannedAt:Date.now()/1000,byRule:[],unmatchedSamples:[]};if(cmd==='rule_test')return{testId:'draft-test',scannedAt:Date.now()/1000,matched:0,total:0,offset:0,rows:[]};if(cmd==='empty_folders_scan')return {ticket:'empty-ticket',expiresAt:Date.now()/1000+900,folders:[{path:'空目录',directEmpty:true}]};if(cmd==='scan_progress')return null;if(cmd==='preview_create'||cmd==='preview_rebuild'||cmd==='preview_regenerate'||cmd==='batch_retry')return preview();if(cmd==='preview_resume')return preview(args.id);
    if(cmd==='preview_blocked_write_roots')return[];if(cmd==='preview_page')return preview(args.id,args.filter,args.offset);if(cmd==='preview_ready_ids')return['a','c'];
    if(cmd==='preview_selection')return{...preview(),rows:args.selected.map((id:string)=>op(id)),total:args.selected.length,offset:args.offset};
    if(cmd==='plan_execute'){if(!args.confirmed)throw Error('confirmation required');completed=true;return preview();}
    if(cmd==='history_list'||cmd==='exception_list')return{items:[{batch:batch('h'),counts:{done:1}}],total:1,offset:0,limit:50};if(cmd==='history_archive'){archived=args.archived;return;}
-   if(cmd==='desktop_status')return{trayReady:true,monitoringPaused:false};if(cmd==='app_info')return{version:'3.1.0',buildTimestamp:'1796371200',executable:'FileFlow.exe',dataDirectory:'data'};if(cmd==='shell_status')return{installed:false,needsUpdate:false};
+   if(cmd==='desktop_close')return args.exit?'confirmExit':'hidden';if(cmd==='desktop_status')return{trayReady:true,monitoringPaused:false};if(cmd==='app_info')return{version:'3.1.0',buildTimestamp:'1796371200',executable:'FileFlow.exe',dataDirectory:'data'};if(cmd==='shell_status')return{installed:false,needsUpdate:false};
    if(['retention_hold','retention_release','dropzone_viewed'].includes(cmd))return;throw Error('Unexpected flow command '+cmd);
   }}});
  });await page.goto('/');
@@ -45,7 +45,7 @@ test('external requests do not change a rule editor or its profile and remain qu
 });
 
 test('filtering preserves selection with a compact hidden-count, cross-page selection has a manifest, execution stays on results and can return to the source',async({page})=>{
- await page.locator('aside').getByRole('button',{name:/^工作资料/}).click();await page.getByRole('button',{name:'扫描',exact:true}).click();await page.getByRole('button',{name:'生成整理预览',exact:true}).click();await page.getByRole('combobox',{name:'预览状态筛选'}).selectOption('blocked');const hidden=page.getByText('另有 1 项未显示',{exact:true});await expect(hidden).toBeVisible();await expect(hidden).toHaveClass('lh-page-stat');await expect(hidden).toHaveCSS('font-size','12px');await expect(page.getByRole('button',{name:'执行所选 1 项',exact:true})).toBeEnabled();await page.getByRole('combobox',{name:'预览状态筛选'}).selectOption('all');await page.getByRole('button',{name:'全批选就绪',exact:true}).click();await page.getByRole('button',{name:'执行所选 2 项',exact:true}).click();const confirm=page.getByRole('dialog',{name:'确认执行整理',exact:true});await expect(confirm.locator('.selection-manifest')).toContainText('c.pdf');await confirm.getByRole('button',{name:'确认执行',exact:true}).click();await expect(page.locator('.execution-result')).toContainText('成功 2 项');await expect(page.locator('.organizer-page')).toBeVisible();await page.getByRole('button',{name:'返回文件扫描',exact:true}).click();await expect(page.getByPlaceholder('筛选文件名或路径…')).toBeVisible();
+ await page.locator('aside').getByRole('button',{name:/^工作资料/}).click();await page.getByRole('button',{name:'扫描',exact:true}).click();await page.getByRole('button',{name:'生成整理预览',exact:true}).click();await page.getByRole('combobox',{name:'预览状态筛选'}).selectOption('blocked');const hidden=page.getByText('另有 1 项未显示',{exact:true});await expect(hidden).toBeVisible();await expect(hidden).toHaveClass('lh-page-stat');await expect(hidden).toHaveCSS('font-size','12px');await expect(page.getByRole('button',{name:'执行所选 1 项',exact:true})).toBeEnabled();await page.getByRole('combobox',{name:'预览状态筛选'}).selectOption('all');await page.getByRole('button',{name:'选择全部可执行项',exact:true}).click();await page.getByRole('button',{name:'执行所选 2 项',exact:true}).click();const confirm=page.getByRole('dialog',{name:'确认执行整理',exact:true});await expect(confirm.locator('.selection-manifest')).toContainText('c.pdf');await confirm.getByRole('button',{name:'确认执行',exact:true}).click();await expect(page.locator('.execution-result')).toContainText('成功 2 项');await expect(page.locator('.organizer-page')).toBeVisible();await page.getByRole('button',{name:'返回文件扫描',exact:true}).click();await expect(page.getByPlaceholder('筛选文件名或路径…')).toBeVisible();
  const calls=await page.evaluate(()=>(window as any).flowCalls);expect(calls.filter((c:any)=>c.cmd==='plan_execute').at(-1).args.selected).toEqual(['a','c']);
 });
 
@@ -141,4 +141,33 @@ test('known single dedicated intake skips redundant selection but requires known
  await expect(page.getByRole('tab',{name:'整理预览'})).toHaveAttribute('aria-selected','true');
  expect(await page.evaluate(()=>(window as any).flowCalls.find((c:any)=>c.cmd==='drop_preview').args)).toMatchObject({profileId:'default',knownOnly:true,confirmed:true});
  expect(await page.evaluate(()=>(window as any).flowCalls.some((c:any)=>c.cmd==='plan_execute'))).toBe(false);
+});
+
+test('hiding to tray preserves a rule draft while a real exit still requests a decision',async({page})=>{
+ await page.getByRole('tab',{name:'整理规则'}).click();await page.getByRole('button',{name:'编辑规则：组合规则',exact:true}).click();
+ const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByLabel('规则名称',{exact:true}).fill('托盘恢复的草稿');
+ await page.evaluate(()=>(window as any).flowEmit('fileflow:desktop-request','close'));
+ await expect.poll(()=>page.evaluate(()=>(window as any).flowCalls.some((c:any)=>c.cmd==='desktop_close'&&!c.args.exit&&!c.args.confirmed))).toBe(true);
+ await expect(page.getByRole('dialog',{name:'编辑内容尚未保存',exact:true})).toHaveCount(0);await expect(editor.getByLabel('规则名称',{exact:true})).toHaveValue('托盘恢复的草稿');
+ await page.evaluate(()=>(window as any).flowEmit('fileflow:desktop-request','exit'));await expect(page.getByRole('dialog',{name:'编辑内容尚未保存',exact:true})).toBeVisible();
+});
+test('saved-rule checks do not silently include an unsaved draft and the editor tests its current condition',async({page})=>{
+ await page.locator('aside').getByRole('button',{name:/^工作资料/}).click();await page.getByRole('tab',{name:'整理规则'}).click();await page.getByRole('button',{name:'编辑规则：组合规则',exact:true}).click();
+ const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByRole('textbox',{name:'匹配值',exact:true}).fill('jpg');
+ await editor.getByRole('button',{name:'测试当前草稿',exact:true}).click();
+ expect((await page.evaluate(()=>(window as any).flowCalls.find((c:any)=>c.cmd==='rule_test'))).args.rule.condition.conditions[0].value).toBe('jpg');
+ await editor.getByRole('button',{name:'关闭编辑',exact:true}).click();await expect(page.locator('.lh-draft-banner')).toContainText('使用已保存规则');
+ await page.getByRole('button',{name:'检查已保存规则',exact:true}).click();
+ const saved=await page.evaluate(async()=> (await (window as any).__TAURI_INTERNALS__.invoke('rules_list'))[0]);expect(saved.condition.conditions[0].value).toBe('pdf');
+ expect(await page.evaluate(()=>(window as any).flowCalls.some((c:any)=>c.cmd==='rule_save'))).toBe(false);
+});
+test('permanent empty-folder removal waits for its separate checked confirmation',async({page})=>{
+ await page.locator('aside').getByRole('button',{name:/^工作资料/}).click();await page.keyboard.press('Control+k');
+ const cmd=page.getByRole('dialog',{name:'快速命令面板'});await cmd.getByRole('textbox',{name:'搜索命令'}).fill('空文件夹');await cmd.getByRole('option').first().click();
+ const modal=page.getByRole('dialog',{name:'检查空文件夹',exact:true});await modal.getByRole('button',{name:'开始检查',exact:true}).click();await modal.locator('.empty-folder-item input').check();
+ await modal.getByRole('button',{name:'永久移除所选 1 个空文件夹',exact:true}).click();
+ const confirm=page.getByRole('dialog',{name:'确认永久移除空文件夹',exact:true});await expect(confirm.getByRole('button',{name:'确认永久移除 1 个目录',exact:true})).toBeDisabled();
+ expect(await page.evaluate(()=>(window as any).flowCalls.some((c:any)=>c.cmd==='empty_folders_clean'))).toBe(false);
+ await confirm.getByRole('checkbox').check();await confirm.getByRole('button',{name:'确认永久移除 1 个目录',exact:true}).click();await expect(confirm).toHaveCount(0);
+ expect((await page.evaluate(()=>(window as any).flowCalls.filter((c:any)=>c.cmd==='empty_folders_clean')))).toHaveLength(1);
 });

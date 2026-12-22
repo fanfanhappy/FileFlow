@@ -664,7 +664,8 @@ mod tests {
             .unwrap()
             .path
             .clone();
-        let pre = isolation_preview(&mut c, &report, &[original.clone()], "default").unwrap();
+        let pre =
+            isolation_preview(&mut c, &report, std::slice::from_ref(&original), "default").unwrap();
         assert!(crate::duplicate_policy::set(&c, "child", "", true, false).is_err());
         crate::duplicate_policy::set(&c, "child", "", true, true).unwrap();
         let policy = crate::duplicate_policy::get(&c, "root").unwrap();

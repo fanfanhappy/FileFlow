@@ -5,16 +5,16 @@ test.use({timezoneId:'Asia/Hong_Kong'});
 test.beforeEach(async({page})=>{
  await installEntryFixture(page);
  await page.addInitScript(initial=>{
-  let snapshot=structuredClone(initial);const calls:any[]=[];let backups:any[]=[];let rules:any[]=[];let profiles=[{id:'default',name:'默认方案',enabled:true,rootIds:[],monitorEnabled:false,intervalSeconds:60}];
+  let snapshot=structuredClone(initial);let failSave=false;const calls:any[]=[];let backups:any[]=[];let rules:any[]=[];let profiles=[{id:'default',name:'默认方案',enabled:true,rootIds:[],monitorEnabled:false,intervalSeconds:60}];
   const roots=[{id:'r',name:'测试资料',path:'D:\\测试资料',access:'readWrite'}];
-  Object.assign(window,{settingsCalls:calls,readSavedSettings:()=>structuredClone(snapshot),externalSettingsUpdate:()=>{snapshot.revision++;snapshot.values.previewTtlMinutes=25;}});
+  Object.assign(window,{rejectSettingsSave:(value:boolean)=>{failSave=value;},settingsCalls:calls,readSavedSettings:()=>structuredClone(snapshot),externalSettingsUpdate:()=>{snapshot.revision++;snapshot.values.previewTtlMinutes=25;}});
   Object.defineProperty(window,'isTauri',{value:true});
   Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async(cmd:string,args:any)=>{
    calls.push({cmd,args});
    if(cmd==='desktop_status')return{trayReady:true,monitoringPaused:false,quitting:false,running:2,paused:1,stopped:0,legacy:0,pending:3,error:''};
    if(['dropzone_status','sendto_status','modern_menu_status'].includes(cmd))return structuredClone((window as any).fileflowEntryFixture[cmd]);
    if(cmd==='settings_get')return structuredClone(snapshot);
-   if(cmd==='settings_set'){if(args.revision!==snapshot.revision)throw Error('设置已被其他操作更新，请重新加载');if(args.values.previewTtlMinutes<5||args.values.previewTtlMinutes>60)throw Error('新预览有效期应为5至60分钟');snapshot={...snapshot,values:structuredClone(args.values),revision:snapshot.revision+1};return structuredClone(snapshot);}
+   if(cmd==='settings_set'){if(failSave)throw Error('模拟保存失败');if(args.revision!==snapshot.revision)throw Error('设置已被其他操作更新，请重新加载');if(args.values.previewTtlMinutes<5||args.values.previewTtlMinutes>60)throw Error('新预览有效期应为5至60分钟');snapshot={...snapshot,values:structuredClone(args.values),revision:snapshot.revision+1};return structuredClone(snapshot);}
    if(cmd==='settings_reset'){const groups:Record<string,string[]>={general:['startupPage','defaultProfileId','closeBehavior','desktopNotifications'],scan:['includeSpecial','scanPageSize','previewPageSize','previewTtlMinutes','restoreSnapshot'],safety:['defaultConflict'],monitor:['monitorIntervalSeconds','monitorStableSeconds','monitorRecursive','monitorExcluded'],behavior:['includeSpecial','scanPageSize','previewPageSize','previewTtlMinutes','restoreSnapshot','defaultConflict','monitorIntervalSeconds','monitorStableSeconds','monitorRecursive','monitorExcluded']};const values=structuredClone(args.values);for(const key of groups[args.group])values[key]=(snapshot.defaults as any)[key];return values;}
    if(cmd==='root_list')return roots;if(cmd==='profiles_list')return profiles;if(cmd==='rules_list')return rules;
    if(cmd==='queue_list'||cmd==='preview_list'||cmd==='history_list')return[];
@@ -48,14 +48,14 @@ test('search locates settings, drafts survive groups and navigation requires a d
  await openPreferences(page);await page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）',exact:true}).fill('75');
  await page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）',exact:true}).blur();
  await expect.poll(()=>page.evaluate(()=>(window as any).readSavedSettings().values.monitorStableSeconds)).toBe(75);
- await page.getByRole('button',{name:'恢复默认',exact:true}).click();await expect(page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）',exact:true})).toHaveValue('30');
+ await page.getByRole('button',{name:'恢复常规默认值',exact:true}).click();await expect(page.getByRole('spinbutton',{name:'新监控默认稳定时间（秒）',exact:true})).toHaveValue('30');
  await expect.poll(()=>page.evaluate(()=>(window as any).readSavedSettings().values.monitorStableSeconds)).toBe(30);
 });
 
 test('invalid and conflicting saves preserve the draft and reload needs explicit discard',async({page})=>{
  await openPreferences(page);const ttl=page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true});await ttl.fill('4');
  await page.locator('aside').getByRole('button',{name:/^历史与恢复/}).click();await page.getByRole('dialog',{name:'全局设置尚未保存',exact:true}).getByRole('button',{name:'保存并离开',exact:true}).click();
- await expect(page.getByRole('alert')).toContainText('5至60');await expect(ttl).toHaveValue('4');await ttl.fill('10');
+ await expect(page.locator('#error-previewTtlMinutes')).toContainText('5–60');await expect(ttl).toHaveValue('4');await ttl.fill('10');
  await page.evaluate(()=>(window as any).externalSettingsUpdate());await page.getByRole('button',{name:'立即保存',exact:true}).click();await expect(page.getByRole('alert')).toContainText('重新加载');await expect(ttl).toHaveValue('10');
  await page.locator('.settings-header-more>summary').click();await page.getByRole('button',{name:'重新加载设置',exact:true}).click();const confirm=page.getByRole('dialog',{name:'重新加载已保存设置',exact:true});await confirm.getByRole('button',{name:'保留当前',exact:true}).click();await expect(ttl).toHaveValue('10');
  await page.locator('.settings-header-more>summary').click();await page.getByRole('button',{name:'重新加载设置',exact:true}).click();await confirm.getByRole('button',{name:'放弃并重新加载',exact:true}).click();await expect(ttl).toHaveValue('25');await expect(page.locator('.settings-savebar')).not.toBeVisible();
@@ -115,4 +115,23 @@ test('settings landing pages prioritize tasks, expose six honest destinations an
 test('search opens the actual retention editor and technical disclosure without misleading capabilities',async({page})=>{
  const search=page.getByRole('textbox',{name:'搜索全部设置',exact:true});await search.fill('保留天数');await page.locator('.settings-search-results>button').filter({hasText:'自定义保留规则'}).click();const policy=page.getByRole('dialog',{name:'自定义保留规则',exact:true});await expect(policy).toBeVisible();await expect(page.locator('.settings-savebar')).not.toBeVisible();await policy.getByRole('button',{name:'取消',exact:true}).click();
  await search.fill('exe');await page.locator('.settings-search-results>button').filter({hasText:'版本与运行信息'}).click();await expect(page.locator('#setting-runtimeInfo')).toHaveAttribute('open','');await expect(page.getByText('D:\\FileFlow.exe',{exact:true})).toBeVisible();
+});
+
+test('an invalid numeric draft does not block another preference and never shows all-saved feedback',async({page})=>{
+ await openPreferences(page);const ttl=page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true});await ttl.fill('4');await ttl.blur();
+ await expect(page.locator('#error-previewTtlMinutes')).toContainText('5–60');
+ await page.getByRole('checkbox',{name:'默认包含隐藏和系统项',exact:true}).check();
+ await expect.poll(()=>page.evaluate(()=>(window as any).readSavedSettings().values.includeSpecial)).toBe(true);
+ expect(await page.evaluate(()=>(window as any).readSavedSettings().values.previewTtlMinutes)).toBe(15);
+ await expect(ttl).toHaveValue('4');await expect(page.locator('.settings-autosaved-pill')).not.toBeVisible();
+ await ttl.fill('22');await ttl.blur();await expect.poll(()=>page.evaluate(()=>(window as any).readSavedSettings().values.previewTtlMinutes)).toBe(22);
+ await expect(page.locator('.settings-savebar')).not.toBeVisible();
+});
+test('a failed autosave retains input and retries without overwriting unrelated saved preferences',async({page})=>{
+ await openPreferences(page);await page.evaluate(()=>(window as any).rejectSettingsSave(true));
+ const ttl=page.getByRole('spinbutton',{name:'新预览有效期（分钟）',exact:true});await ttl.fill('23');await ttl.blur();
+ await expect(page.locator('.settings-group-content>.error')).toContainText('输入已保留');await expect(ttl).toHaveValue('23');
+ expect(await page.evaluate(()=>(window as any).readSavedSettings().values.previewTtlMinutes)).toBe(15);
+ await page.evaluate(()=>(window as any).rejectSettingsSave(false));await page.getByRole('button',{name:'立即保存',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>(window as any).readSavedSettings().values.previewTtlMinutes)).toBe(23);
 });
