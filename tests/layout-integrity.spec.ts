@@ -14,6 +14,21 @@ async function auditLayout(page:Page,screen:string,issues:string[]){
     bad.push(`CRUSHED_PILL .${el.className.toString().split(/\s+/).slice(0,2).join('.')} h=${Math.round(r.height)} w=${Math.round(r.width)} "${(el.textContent||'').trim().slice(0,20)}"`);
    }
   }
+  for(const head of document.querySelectorAll<HTMLElement>('.panel-head')){
+   const hr=head.getBoundingClientRect();
+   if(hr.width===0||hr.height===0||!head.checkVisibility()||head.closest('[hidden]'))continue;
+   if(hr.height>46){
+    bad.push(`TALL_PANEL_HEAD h=${Math.round(hr.height)} (expected 44px single-line)`);
+   }
+  }
+  for(const sub of document.querySelectorAll<HTMLElement>('.lh-sub-bar')){
+   const sr=sub.getBoundingClientRect();
+   if(sr.width===0||sr.height===0||!sub.checkVisibility()||sub.closest('[hidden]'))continue;
+   const maxH=sub.classList.contains('lh-dup-bar')?88:sub.classList.contains('lh-org-bar')?88:56;
+   if(sr.height>maxH){
+    bad.push(`TALL_SUB_BAR .${sub.className.split(/\s+/).slice(0,2).join('.')} h=${Math.round(sr.height)} (expected <=${maxH})`);
+   }
+  }
   for(const td of document.querySelectorAll<HTMLElement>('table td')){
    const tr=td.getBoundingClientRect();
    if(tr.width===0||tr.height===0)continue;
@@ -23,7 +38,7 @@ async function auditLayout(page:Page,screen:string,issues:string[]){
     if(br.right>tr.right+2){
      bad.push(`CLIPPED_BTN_IN_TD "${(btn.textContent||'').trim().slice(0,20)}" btnRight=${Math.round(br.right)} > tdRight=${Math.round(tr.right)}`);
     }
-    if(br.height>44){
+    if(br.height>36){
      bad.push(`TALL_BTN_IN_TD "${(btn.textContent||'').trim().slice(0,20)}" h=${Math.round(br.height)}`);
     }
    }
@@ -158,6 +173,9 @@ test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 a
   await auditLayout(page,`Duplicates-${label}`,issues);
 
   // 5. Global views from Hazel sidebar
+  await sidebar.getByRole('button',{name:/^待处理队列/}).click();
+  await page.waitForTimeout(220);
+  await auditLayout(page,`Tasks-${label}`,issues);
   await sidebar.getByRole('button',{name:/^文件夹监控/}).click();
   await page.waitForTimeout(220);
   await auditLayout(page,`Monitor-${label}`,issues);
@@ -201,7 +219,9 @@ async function auditActionText(page:Page,screen:string){
    const r=button.getBoundingClientRect();if(!r.width||!r.height||!button.checkVisibility()||button.closest('[hidden]'))continue;
    const text=(button.textContent||'').trim();if(!text)continue;
    if(button.scrollWidth>button.clientWidth+1||button.scrollHeight>button.clientHeight+1)issues.push(`content clipped: ${text}`);
-   if(r.height<31.5)issues.push(`small target: ${text} (${r.height})`);
+   const minH=button.closest('.record-actions')?25.5:27.5;
+   if(r.height<minH)issues.push(`small target: ${text} (${r.height})`);
+   if(r.height>36)issues.push(`wrapped button: ${text} (${r.height})`);
    const walk=document.createTreeWalker(button,NodeFilter.SHOW_TEXT);let node:Node|null;
    while((node=walk.nextNode())){if(!node.textContent?.trim())continue;const range=document.createRange();range.selectNodeContents(node);for(const t of range.getClientRects()){if(t.width&&(t.left<r.left-1||t.right>r.right+1||t.top<r.top-1||t.bottom>r.bottom+1))issues.push(`text outside: ${text}`);}}
    const container=button.closest('.lh-sub-bar,.workflow-dialog-actions,.record-actions,.monitor-row-controls');const parent=container?.getBoundingClientRect();

@@ -2515,7 +2515,7 @@ aside.app-sidebar .side-bottom button:focus-visible {
   border-radius: 6px;
   background: rgba(15, 23, 42, 0.04);
   color: #475569;
-  font-family: Consolas, ui-monospace, monospace;
+  font-family: var(--ff-font-mono);
   font-size: 11px;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -3886,7 +3886,7 @@ aside.app-sidebar .side-bottom button:focus-visible {
   padding: 0 7px !important;
   border-radius: 5px !important;
   font-size: 11px !important;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--ff-font-mono);
   background: #f1f5f9 !important;
   border: 1px solid #dbe2ec !important;
   color: #334155 !important;
@@ -3989,7 +3989,7 @@ aside.app-sidebar .side-bottom button:focus-visible {
   border-radius: 10px;
   border: 1px solid var(--ff-line);
   background: var(--ff-surface-subtle, #f8fafc);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--ff-font-mono);
   font-size: 12.5px;
   line-height: 1.55;
   white-space: pre-wrap;

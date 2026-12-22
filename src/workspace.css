@@ -111,7 +111,7 @@ tr[data-state=failed] .record-reasons p,tr[data-state=blocked] .record-reasons p
 .settings-root-identity small{font-size:10px;color:#8798a7;margin-top:4px}
 .settings-facts{margin:0}.settings-facts>div{padding:9px 0;border-bottom:1px solid #e5ebf1;display:grid;grid-template-columns:65px minmax(0,1fr);gap:12px;font-size:11px}
 .settings-facts>div:last-child{border:0}.settings-facts dt{color:#8496a7}.settings-facts dd{margin:0;color:#5d768e;min-width:0;overflow-wrap:anywhere}
-.settings-facts code{font-family:inherit;font-size:11px;background:#f1f5f9;border-radius:3px;padding:2px 5px;overflow-wrap:anywhere}
+.settings-facts code{font-family:var(--ff-font-mono);font-size:11px;background:#f1f5f9;border-radius:3px;padding:2px 5px;overflow-wrap:anywhere}
 .settings-shell-state{margin:12px 0}.settings-more{font-size:11px;color:#7a8fa3;margin-top:13px}.settings-more summary{cursor:pointer}.settings-more p{margin:8px 0;font-size:11px}
 .app-version{font-size:10px;font-weight:500;color:#5b7fa9;background:#edf4fc;border:1px solid #d4e1f1;padding:1px 7px;border-radius:3px}
 .duplicates-page .duplicate-mode-bar{padding:9px 18px;background:#f9fbfd;border-bottom:1px solid #dfe6ed;font-size:11px;color:#6d849a}
