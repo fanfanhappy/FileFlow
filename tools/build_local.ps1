@@ -20,11 +20,52 @@ try {
         if ($reader.ReadUInt16() -ne 2) { throw 'Expected Windows GUI subsystem; refusing a console executable.' }
     } finally { $reader.Dispose() }
     $entrypoint = Join-Path $projectPath 'FileFlow.exe'
-    try { Copy-Item -LiteralPath $binary -Destination $entrypoint -Force }
-    catch { throw 'Cannot update FileFlow.exe. Exit that program from its tray menu, then rerun this script. No process was terminated.' }
+    $targetPath = [IO.Path]::GetFullPath($entrypoint)
+    $running = @(Get-CimInstance Win32_Process -Filter "Name = 'FileFlow.exe'" -ErrorAction SilentlyContinue | Where-Object {
+        $_.ExecutablePath -and ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq $targetPath)
+    })
+    if ($running.Count -gt 0) {
+        Write-Output "Stopping $($running.Count) running instance(s) of $targetPath ..."
+        foreach ($procInfo in $running) {
+            $proc = Get-Process -Id $procInfo.ProcessId -ErrorAction SilentlyContinue
+            if ($proc -and $proc.MainWindowHandle -ne [IntPtr]::Zero) {
+                $null = $proc.CloseMainWindow()
+            }
+        }
+        $deadline = (Get-Date).AddSeconds(2)
+        while ((Get-Date) -lt $deadline) {
+            $alive = @($running | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object { $_ -and -not $_.HasExited })
+            if ($alive.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 150
+        }
+        foreach ($procInfo in $running) {
+            $proc = Get-Process -Id $procInfo.ProcessId -ErrorAction SilentlyContinue
+            if ($proc -and -not $proc.HasExited) {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
+        }
+        $waitExit = (Get-Date).AddSeconds(5)
+        while ((Get-Date) -lt $waitExit) {
+            $alive = @($running | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object { $_ -and -not $_.HasExited })
+            if ($alive.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 150
+        }
+    }
+    $copied = $false
+    for ($attempt = 1; $attempt -le 10; $attempt++) {
+        try {
+            Copy-Item -LiteralPath $binary -Destination $entrypoint -Force
+            $copied = $true
+            break
+        } catch {
+            if ($attempt -eq 10) { throw "Cannot update FileFlow.exe after stopping matching process: $($_.Exception.Message)" }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    if (-not $copied) { throw 'Failed to copy FileFlow.exe.' }
     $hash = (Get-FileHash -LiteralPath $entrypoint -Algorithm SHA256).Hash
     if ($hash -ne (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash) { throw 'Copied executable checksum mismatch.' }
     Write-Output "Local GUI ready: $entrypoint"
     Write-Output "SHA256: $hash"
-    Write-Output 'No ZIP, release tag, GitHub release, or application data was changed. Exit the old process before opening this executable.'
+    Write-Output 'No ZIP, release tag, GitHub release, or application data was changed.'
 } finally { Set-Location -LiteralPath $previousPath }
