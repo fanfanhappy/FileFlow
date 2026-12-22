@@ -61,7 +61,13 @@ pub async fn duplicates_start(
         )
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
-        Ok(duplicates::page(&result, 0))
+        let protection = fileflow::duplicate_policy::get(&c, &root_id)?;
+        Ok(duplicates::page_protected(
+            &result,
+            0,
+            &Default::default(),
+            protection,
+        ))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -81,7 +87,7 @@ pub async fn duplicates_latest(
     root_id: String,
     app: tauri::AppHandle,
 ) -> Result<Option<duplicates::Page>, String> {
-    tauri::async_runtime::spawn_blocking(move||{let c=commands::open_db(&app)?;let id:Option<String>=c.query_row("SELECT (SELECT id FROM duplicate_reports WHERE root_id=?1 ORDER BY created DESC,rowid DESC LIMIT 1)",[root_id],|r|r.get(0)).map_err(|e|e.to_string())?;id.map(|id|report(&c,&id).map(|r|duplicates::page(&r,0))).transpose()}).await.map_err(|e|e.to_string())?
+    tauri::async_runtime::spawn_blocking(move||{let c=commands::open_db(&app)?;let id:Option<String>=c.query_row("SELECT (SELECT id FROM duplicate_reports WHERE root_id=?1 ORDER BY created DESC,rowid DESC LIMIT 1)",[&root_id],|r|r.get(0)).map_err(|e|e.to_string())?;id.map(|id| {let r=report(&c,&id)?;let p=fileflow::duplicate_policy::get(&c,&root_id)?;Ok(duplicates::page_protected(&r,0,&Default::default(),p))}).transpose()}).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
 pub async fn duplicates_page(
@@ -98,11 +104,10 @@ pub async fn duplicates_page(
             category,
             sort,
         };
-        Ok(duplicates::page_filtered(
-            &report(&commands::open_db(&app)?, &id)?,
-            offset,
-            &filter,
-        ))
+        let c = commands::open_db(&app)?;
+        let r = report(&c, &id)?;
+        let protection = fileflow::duplicate_policy::get(&c, &r.root_id)?;
+        Ok(duplicates::page_protected(&r, offset, &filter, protection))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -127,4 +132,32 @@ pub async fn duplicates_preview(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn duplicate_protection_get(
+    root_id: String,
+    s: tauri::State<State>,
+) -> Result<fileflow::duplicate_policy::Protection, String> {
+    fileflow::duplicate_policy::get(&*s.db.lock().map_err(|e| e.to_string())?, &root_id)
+}
+#[tauri::command]
+pub fn duplicate_protection_set(
+    root_id: String,
+    relative_dir: String,
+    protected: bool,
+    confirmed: bool,
+    s: tauri::State<State>,
+) -> Result<fileflow::duplicate_policy::Protection, String> {
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("请先结束当前文件任务".into());
+    }
+    let _guard = BusyGuard(&s.busy);
+    fileflow::duplicate_policy::set(
+        &*s.db.lock().map_err(|e| e.to_string())?,
+        &root_id,
+        &relative_dir,
+        protected,
+        confirmed,
+    )
 }

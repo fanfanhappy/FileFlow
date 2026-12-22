@@ -73,6 +73,7 @@ pub struct Page {
     pub total: u64,
     pub offset: u64,
     pub reclaimable_bytes: u64,
+    pub protection: crate::duplicate_policy::Protection,
     pub warnings: Vec<String>,
     pub files_hashed: u64,
     pub bytes_hashed: u64,
@@ -106,6 +107,19 @@ pub fn page(report: &Report, offset: u64) -> Page {
 }
 
 pub fn page_filtered(report: &Report, offset: u64, filter: &PageFilter) -> Page {
+    page_protected(
+        report,
+        offset,
+        filter,
+        crate::duplicate_policy::Protection::default(),
+    )
+}
+pub fn page_protected(
+    report: &Report,
+    offset: u64,
+    filter: &PageFilter,
+    protection: crate::duplicate_policy::Protection,
+) -> Page {
     let min_size = filter.min_size.unwrap_or(0);
     let category = filter.category.as_deref().unwrap_or("");
     let mut filtered: Vec<Group> = report
@@ -124,12 +138,8 @@ pub fn page_filtered(report: &Report, offset: u64, filter: &PageFilter) -> Page 
                 .then_with(|| a.hash.cmp(&b.hash))
         }),
         _ => filtered.sort_by(|a, b| {
-            let ra = a
-                .size
-                .saturating_mul(a.files.len().saturating_sub(1) as u64);
-            let rb = b
-                .size
-                .saturating_mul(b.files.len().saturating_sub(1) as u64);
+            let ra = a.size.saturating_mul(protection.removable_count(a) as u64);
+            let rb = b.size.saturating_mul(protection.removable_count(b) as u64);
             rb.cmp(&ra)
                 .then_with(|| b.size.cmp(&a.size))
                 .then_with(|| a.hash.cmp(&b.hash))
@@ -137,10 +147,7 @@ pub fn page_filtered(report: &Report, offset: u64, filter: &PageFilter) -> Page 
     }
     let reclaimable_bytes = filtered
         .iter()
-        .map(|g| {
-            g.size
-                .saturating_mul(g.files.len().saturating_sub(1) as u64)
-        })
+        .map(|g| g.size.saturating_mul(protection.removable_count(g) as u64))
         .sum();
     let total = filtered.len() as u64;
     let groups = filtered
@@ -165,6 +172,7 @@ pub fn page_filtered(report: &Report, offset: u64, filter: &PageFilter) -> Page 
         total,
         offset,
         reclaimable_bytes,
+        protection,
         warnings: report.warnings.clone(),
         files_hashed: report.files_hashed,
         bytes_hashed: report.bytes_hashed,
@@ -450,6 +458,8 @@ pub fn detect(
 }
 #[derive(Serialize, Deserialize)]
 pub(crate) struct IsolationProof {
+    #[serde(default)]
+    pub(crate) protection_revision: u64,
     root_identity: String,
     groups: Vec<IsolationGroup>,
 }
@@ -513,6 +523,10 @@ pub fn isolation_preview(
         .ok_or("方案不存在")?;
     if !profile.root_ids.is_empty() && !profile.root_ids.contains(&root.id) {
         return Err("当前方案不包含此目录，请切换适用方案".into());
+    }
+    let protection = crate::duplicate_policy::get(c, &root.id)?;
+    if selected.iter().any(|path| protection.contains(path)) {
+        return Err("选择包含受保护原件，禁止隔离".into());
     }
     let mut verified = HashSet::new();
     let mut proof_groups = Vec::new();
@@ -578,6 +592,7 @@ pub fn isolation_preview(
     )
     .map_err(|e| e.to_string())?;
     let proof = IsolationProof {
+        protection_revision: protection.revision,
         root_identity: report.root_identity.clone(),
         groups: proof_groups,
     };
@@ -620,6 +635,66 @@ mod tests {
         .unwrap();
         organizer::set_access(&c, "root", "readWrite", true).unwrap();
         (dir, c, report)
+    }
+    #[test]
+    fn protected_overlap_and_changed_policy_block_isolation() {
+        let (dir, mut c, _r) = fixture();
+        fs::create_dir(dir.path().join("originals")).unwrap();
+        fs::rename(dir.path().join("a.pdf"), dir.path().join("originals/a.pdf")).unwrap();
+        c.execute(
+            "INSERT INTO roots VALUES('child',?1,'originals')",
+            [dir.path().join("originals").to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        let scan = core::scan(dir.path(), "root".into(), &AtomicBool::new(false)).unwrap();
+        c.execute(
+            "INSERT INTO scans VALUES(?1,'root',?2,?3)",
+            rusqlite::params![
+                scan.id,
+                serde_json::to_string(&scan).unwrap(),
+                scan.timestamp
+            ],
+        )
+        .unwrap();
+        let report = detect(dir.path(), &scan, &AtomicBool::new(false), |_| {}).unwrap();
+        let original = report.groups[0]
+            .files
+            .iter()
+            .find(|f| f.path.contains("originals"))
+            .unwrap()
+            .path
+            .clone();
+        let pre = isolation_preview(&mut c, &report, &[original.clone()], "default").unwrap();
+        assert!(crate::duplicate_policy::set(&c, "child", "", true, false).is_err());
+        crate::duplicate_policy::set(&c, "child", "", true, true).unwrap();
+        let policy = crate::duplicate_policy::get(&c, "root").unwrap();
+        assert!(policy.contains(&original));
+        assert!(!policy.contains("originals-other/a.pdf"));
+        assert!(isolation_preview(&mut c, &report, &[original], "default").is_err());
+        assert!(organizer::execute(
+            &mut c,
+            &pre.batch.id,
+            &pre.batch.token,
+            &[pre.rows[0].id.clone()],
+            &AtomicBool::new(false),
+            |_| {}
+        )
+        .is_err());
+        assert!(dir.path().join("originals/a.pdf").exists());
+        crate::duplicate_policy::set(&c, "root", "", true, true).unwrap();
+        assert!(crate::duplicate_policy::get(&c, "child")
+            .unwrap()
+            .contains("a.pdf"));
+        assert_eq!(
+            page_protected(
+                &report,
+                0,
+                &Default::default(),
+                crate::duplicate_policy::get(&c, "root").unwrap()
+            )
+            .reclaimable_bytes,
+            0
+        );
     }
     #[test]
     fn detects_content_not_names_or_only_size() {

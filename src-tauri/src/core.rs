@@ -77,6 +77,7 @@ pub struct ScanProgress {
     pub bytes: u64,
     pub elapsed_ms: u64,
     pub stage: &'static str,
+    pub preview_entries: Vec<Entry>,
 }
 pub fn now() -> u64 {
     std::time::SystemTime::now()
@@ -270,6 +271,7 @@ pub fn scan_selected(
     #[cfg(windows)]
     let root_guard = crate::secure::pin_root(&root)?;
     let metadata = fs::metadata(&root).map_err(|e| e.to_string())?;
+    let sample = ScanSample::default();
     let mut scan = Scan {
         id: uuid::Uuid::new_v4().to_string(),
         root_id,
@@ -378,6 +380,7 @@ pub fn scan_selected(
         shared_entries: None,
         shared_files: None,
         shared_bytes: None,
+        sample: &sample,
     };
     for path in selected {
         #[cfg(windows)]
@@ -446,6 +449,7 @@ fn scan_scoped(
     mut report: impl FnMut(ScanProgress),
 ) -> Result<Scan, String> {
     let started = Instant::now();
+    let sample = ScanSample::default();
     let root = authorized(root)?;
     #[cfg(windows)]
     let _root_guard = crate::secure::pin_root(&root)?;
@@ -519,6 +523,7 @@ fn scan_scoped(
         bytes: 0,
         elapsed_ms: 0,
         stage: "scanning",
+        preview_entries: vec![],
     });
 
     let mut top_dirs: Vec<(PathBuf, fs::Metadata)> = Vec::new();
@@ -578,6 +583,7 @@ fn scan_scoped(
             shared_entries: None,
             shared_files: None,
             shared_bytes: None,
+            sample: &sample,
         };
         for (child_path, meta) in top_files {
             if cancel.load(Ordering::Relaxed) {
@@ -613,6 +619,7 @@ fn scan_scoped(
             shared_entries: None,
             shared_files: None,
             shared_bytes: None,
+            sample: &sample,
         };
         walker.files = walker.scan.entries[0].files;
         walker.bytes = walker.scan.entries[0].size;
@@ -687,6 +694,7 @@ fn scan_scoped(
                             shared_entries: Some(&shared_entries),
                             shared_files: Some(&shared_files),
                             shared_bytes: Some(&shared_bytes),
+                            sample: &sample,
                         };
                         if let Err(err) = walker.visit(child_path, "", 1, Some(meta.clone())) {
                             if let Ok(mut g) = first_err.lock() {
@@ -712,6 +720,7 @@ fn scan_scoped(
                     bytes: shared_bytes.load(Ordering::Relaxed),
                     elapsed_ms: started.elapsed().as_millis() as u64,
                     stage: "scanning",
+                    preview_entries: sample.snapshot(),
                 });
             }
         });
@@ -745,11 +754,34 @@ fn scan_scoped(
         bytes: s.entries[0].size,
         elapsed_ms: started.elapsed().as_millis() as u64,
         stage: "saving",
+        preview_entries: sample.snapshot(),
     });
     s.cancelled = cancel.load(Ordering::Relaxed);
     s.duration_ms = started.elapsed().as_millis() as u64;
     s.metadata_ms = s.duration_ms;
     Ok(s)
+}
+// Bound transfer cost during scanning: initial discovered file sample, not a complete result.
+#[derive(Default)]
+struct ScanSample {
+    entries: std::sync::Mutex<Vec<Entry>>,
+    count: AtomicUsize,
+}
+impl ScanSample {
+    fn push(&self, e: &Entry) {
+        if self.count.load(Ordering::Relaxed) >= 512 {
+            return;
+        }
+        if let Ok(mut entries) = self.entries.lock() {
+            if entries.len() < 512 {
+                entries.push(e.clone());
+                self.count.store(entries.len(), Ordering::Relaxed);
+            }
+        }
+    }
+    fn snapshot(&self) -> Vec<Entry> {
+        self.entries.lock().map(|e| e.clone()).unwrap_or_default()
+    }
 }
 struct Walker<'a, F> {
     root: &'a Path,
@@ -765,6 +797,7 @@ struct Walker<'a, F> {
     shared_entries: Option<&'a AtomicUsize>,
     shared_files: Option<&'a AtomicU64>,
     shared_bytes: Option<&'a AtomicU64>,
+    sample: &'a ScanSample,
 }
 impl<F: FnMut(ScanProgress)> Walker<'_, F> {
     fn publish(&mut self, stage: &'static str) {
@@ -775,6 +808,11 @@ impl<F: FnMut(ScanProgress)> Walker<'_, F> {
             bytes: self.bytes,
             elapsed_ms: self.started.elapsed().as_millis() as u64,
             stage,
+            preview_entries: if self.shared_entries.is_none() {
+                self.sample.snapshot()
+            } else {
+                vec![]
+            },
         });
         self.last_report = Instant::now();
     }
@@ -968,6 +1006,9 @@ impl<F: FnMut(ScanProgress)> Walker<'_, F> {
             download_url_unreadable: false,
             content_matches: BTreeMap::new(),
         });
+        if m.is_file() {
+            self.sample.push(&s.entries[idx]);
+        }
         if m.is_dir() {
             match fs::read_dir(path) {
                 Ok(children) => {

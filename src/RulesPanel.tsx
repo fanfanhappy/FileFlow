@@ -21,7 +21,7 @@ import './rules-refinement.css';
 import './rules-editor.css';
 
 export type Rule={id:string;name:string;enabled:boolean;priority:number;condition:Record<string,unknown>;targetFolder:string;renameTemplate:string;action?:'move'|'copy'|'rename'|'recycle'|'ignore';actions?:ActionStep[];profileId?:string;sourceRootIds?:string[];targetRootId?:string|null;variables?:Record<string,string>;conflict?:'skip'|'autoRename'|'backupReplace';preserveStructure?:boolean};
-type DraftSeed={name:string;condition:Record<string,unknown>;targetFolder:string;revision:number};
+export type DraftSeed={name:string;condition:Record<string,unknown>;targetFolder:string;revision:number;rule?:Rule};
 type RuleHitSummary={ruleId:string;ruleName:string;enabled:boolean;matched:number;sampleFiles:string[]};
 type ProfileSimulation={rootId:string;rootName:string;totalFiles:number;matchedFiles:number;unmatchedFiles:number;skipped:number;scannedAt:number;byRule:RuleHitSummary[];unmatchedSamples:string[]};
 type RuleWarning={kind:'catchall'|'shadowed'|'duplicate';message:string;fix?:'toBottom'|'above';targetRuleId?:string};
@@ -408,7 +408,7 @@ export function RulesPanel({onFolderChange,profileManagerRequest,draftSeed,onDra
  const draftRoots=useRef(new Map<string,string>());
  const [newRules,setNewRules]=useState<Rule[]>([]),[openId,setOpenId]=useState<string|null>(null);
  useEffect(()=>{if(openRequest){setSearch(openRequest.id?'':openRequest.name);setOpenId(openRequest.id);}},[openRequest?.revision]);
- useEffect(()=>{if(!draftSeed||!defaults)return;setSearch('');const base=createRule(profileId,defaults);const seeded:Rule={...base,priority:nextPriorityForNew(),name:draftSeed.name,condition:draftSeed.condition,targetFolder:draftSeed.targetFolder};draftRoots.current.set(seeded.id,rootId);setNewRules(current=>[...current,seeded]);setOpenId(seeded.id);onDraftSeedHandled?.();},[draftSeed?.revision]);
+ useEffect(()=>{if(!draftSeed||!defaults)return;setSearch('');const base=createRule(profileId,defaults);const seeded:Rule={...base,...draftSeed.rule,id:base.id,profileId,sourceRootIds:[],priority:nextPriorityForNew(),name:draftSeed.name,condition:draftSeed.condition,targetFolder:draftSeed.targetFolder};draftRoots.current.set(seeded.id,rootId);setNewRules(current=>[...current,seeded]);setOpenId(seeded.id);onDraftSeedHandled?.();},[draftSeed?.revision]);
  const [returning,setReturning]=useState(false);
  const [search,setSearch]=useState(''),[manageProfiles,setManageProfiles]=useState(false),[manageTab,setManageTab]=useState<'settings'|'templates'|'backups'>('settings'),[pageError,setPageError]=useState('');
  useEffect(()=>{if(profileManagerRequest){setManageTab(profileManagerRequest.tab);setManageProfiles(true);}},[profileManagerRequest?.revision]);

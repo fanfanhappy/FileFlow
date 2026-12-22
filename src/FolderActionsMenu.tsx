@@ -1,12 +1,12 @@
 import {useEffect,useLayoutEffect,useRef} from 'react';
 import {createPortal} from 'react-dom';
-import {FolderX} from 'lucide-react';
+import {FolderX,ShieldCheck} from 'lucide-react';
 
 export type FolderActionsAnchor={rootId:string;x:number;y:number;align:'start'|'end';trigger:HTMLElement};
 
 // Render outside the sidebar's scrolling/clipping container; both entry points
 // use the same explicitly bound authorized root ID.
-export function FolderActionsMenu({anchor,onClose,onCheckEmptyFolders}:{anchor:FolderActionsAnchor;onClose:()=>void;onCheckEmptyFolders:(rootId:string)=>void}){
+export function FolderActionsMenu({anchor,onClose,onCheckEmptyFolders,onManageProtection}:{onManageProtection?:(rootId:string)=>void;anchor:FolderActionsAnchor;onClose:()=>void;onCheckEmptyFolders:(rootId:string)=>void}){
  const ref=useRef<HTMLDivElement>(null);
  const item=useRef<HTMLButtonElement>(null);
  useLayoutEffect(()=>{
@@ -23,12 +23,13 @@ export function FolderActionsMenu({anchor,onClose,onCheckEmptyFolders}:{anchor:F
   const key=(event:KeyboardEvent)=>{
    if(event.key==='Escape'){event.preventDefault();onClose();anchor.trigger.focus({preventScroll:true});}
    else if(event.key==='Tab')onClose();
-   else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();item.current?.focus({preventScroll:true});}
+   else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const items=Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('button')||[]);const i=items.indexOf(document.activeElement as HTMLButtonElement);const next=event.key==='Home'?0:event.key==='End'?items.length-1:event.key==='ArrowDown'?(i+1)%items.length:(i+items.length-1)%items.length;items[next]?.focus({preventScroll:true});}
   };
   window.addEventListener('pointerdown',outside);window.addEventListener('scroll',closeOnScroll,true);window.addEventListener('resize',onClose);window.addEventListener('keydown',key);
   return()=>{window.removeEventListener('pointerdown',outside);window.removeEventListener('scroll',closeOnScroll,true);window.removeEventListener('resize',onClose);window.removeEventListener('keydown',key);};
  },[anchor,onClose]);
  return createPortal(<div ref={ref} id="folder-actions-menu" role="menu" aria-label="文件夹操作" className="panel-more-popover lh-folder-actions-menu">
   <button ref={item} type="button" role="menuitem" onClick={()=>{onClose();onCheckEmptyFolders(anchor.rootId);}}><FolderX size={14} aria-hidden="true"/>检查空文件夹</button>
+  {onManageProtection&&<button type="button" role="menuitem" onClick={()=>{onClose();onManageProtection(anchor.rootId);}}><ShieldCheck size={14} aria-hidden="true"/>查重原件保护…</button>}
  </div>,document.body);
 }

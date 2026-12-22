@@ -19,6 +19,7 @@ mod entrypoints;
 mod input;
 mod lifecycle_commands;
 mod maintenance_commands;
+mod manual_commands;
 mod modern_menu;
 mod monitor_commands;
 mod sandbox;
@@ -72,7 +73,8 @@ struct Root {
 }
 fn db_init(c: &Connection) -> Result<(), String> {
     c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS roots(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,name TEXT NOT NULL); CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY,root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,payload TEXT NOT NULL,timestamp INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS rules(id TEXT PRIMARY KEY,payload TEXT NOT NULL);").map_err(|e|e.to_string())?;
-    organizer::init(c)
+    organizer::init(c)?;
+    fileflow::scan_index::init(c)
 }
 #[tauri::command]
 fn root_list(s: tauri::State<State>) -> Result<Vec<organizer::Root>, String> {
@@ -189,13 +191,14 @@ async fn scan_start(
                 fileflow::retention::tag_scan(
                     &tx,
                     &scan.id,
-                    "full",
+                    if scan.cancelled { "partial" } else { "full" },
                     if include_special {
                         "include-special"
                     } else {
                         "regular"
                     },
                 )?;
+                fileflow::scan_index::sync(&tx, &scan)?;
                 tx.commit().map_err(|e| e.to_string())?;
             }
             scan.storage_ms = storage_started.elapsed().as_millis() as u64;
@@ -205,6 +208,17 @@ async fn scan_start(
     })
     .await;
     result.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn scan_index_page(
+    query: fileflow::scan_index::Query,
+    app: tauri::AppHandle,
+) -> Result<Option<fileflow::scan_index::Page>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fileflow::scan_index::page(&commands::open_db(&app)?, &query)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 fn scan_progress(
@@ -230,7 +244,7 @@ fn scan_latest(root_id: String, s: tauri::State<State>) -> Result<Option<Scan>, 
     let c = s.db.lock().map_err(|e| e.to_string())?;
     let mut q = c
         .prepare(
-            "SELECT s.payload FROM scans s JOIN record_meta m ON m.kind='scans' AND m.id=s.id WHERE s.root_id=?1 AND m.purpose IN ('full','unknown') ORDER BY s.timestamp DESC,s.rowid DESC LIMIT 1",
+            "SELECT s.payload FROM scans s JOIN record_meta m ON m.kind='scans' AND m.id=s.id WHERE s.root_id=?1 AND m.purpose IN ('full','unknown','partial') ORDER BY CASE WHEN m.purpose='partial' THEN 1 ELSE 0 END, s.timestamp DESC,s.rowid DESC LIMIT 1",
         )
         .map_err(|e| e.to_string())?;
     let mut rows = q.query([root_id]).map_err(|e| e.to_string())?;
@@ -870,6 +884,7 @@ fn main() {
             scan_start,
             scan_cancel,
             scan_progress,
+            scan_index_page,
             scan_latest,
             rules_list,
             rule_save,
@@ -940,6 +955,11 @@ fn main() {
             duplicate_commands::duplicates_progress,
             duplicate_commands::duplicates_cancel,
             duplicate_commands::duplicates_preview,
+            duplicate_commands::duplicate_protection_get,
+            duplicate_commands::duplicate_protection_set,
+            manual_commands::one_off_preview,
+            manual_commands::one_off_rule_draft,
+            manual_commands::file_rule_explain,
             shell_menu::shell_status,
             shell_menu::shell_install,
             shell_menu::shell_remove,

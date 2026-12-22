@@ -95,6 +95,8 @@ pub struct Batch {
     pub rules_hash: String,
     #[serde(default)]
     pub archived: bool,
+    #[serde(default)]
+    pub one_off: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,6 +142,7 @@ pub fn init(c: &Connection) -> Result<()> {
  CREATE TABLE IF NOT EXISTS duplicate_reports(id TEXT PRIMARY KEY,root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,payload TEXT NOT NULL,created INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS duplicate_reports_root_time ON duplicate_reports(root_id,created DESC);
  "))?;
+    crate::duplicate_policy::init(c)?;
     crate::folder_monitor::init(c)?;
     crate::authorization::init(c)?;
     crate::settings::init(c)?;
@@ -272,6 +275,23 @@ pub fn set_access(c: &Connection, id: &str, access: &str, confirmed: bool) -> Re
 fn rules_hash(c: &Connection, profile: &Profile) -> Result<String> {
     let bytes = json(&(profile, load_rules(c)?))?;
     Ok(format!("{:x}", Sha256::digest(bytes.as_bytes())))
+}
+fn preview_rules_hash(c: &Connection, profile: &Profile, one_off: bool) -> Result<String> {
+    if one_off {
+        Ok(format!("{:x}", Sha256::digest(json(profile)?.as_bytes())))
+    } else {
+        rules_hash(c, profile)
+    }
+}
+fn batch_profile(c: &Connection, b: &Batch) -> Result<Profile> {
+    if b.one_off {
+        Ok(crate::one_off::profile(&b.root_id))
+    } else {
+        profiles(c)?
+            .into_iter()
+            .find(|p| p.id == b.profile_id)
+            .ok_or("方案已删除，请重新生成预览".into())
+    }
 }
 fn target_check(root: &secure::RootGuard, relative: &Path) -> Result<bool> {
     let mut current = root.path.clone();
@@ -408,6 +428,29 @@ pub fn build_operations(
     }
     Ok(ops)
 }
+pub(crate) fn applicable_rules(
+    c: &Connection,
+    profile: &Profile,
+    root_id: &str,
+    override_rules: Option<Vec<Rule>>,
+) -> Result<Vec<Rule>> {
+    let mut selected = match override_rules {
+        Some(rules) => rules,
+        None => load_rules(c)?,
+    };
+    selected.retain(|r| {
+        r.enabled
+            && r.settings.profile_id == profile.id
+            && (r.settings.source_root_ids.is_empty()
+                || r.settings.source_root_ids.iter().any(|id| id == root_id))
+            && (profile.root_ids.is_empty() || profile.root_ids.iter().any(|id| id == root_id))
+    });
+    for r in &selected {
+        core::validate_rule(r)?;
+    }
+    selected.sort_by_key(|r| std::cmp::Reverse(r.priority));
+    Ok(selected)
+}
 pub(crate) fn build_leaf_operations(
     c: &Connection,
     scan: &Scan,
@@ -427,21 +470,7 @@ pub(crate) fn build_leaf_operations(
         .find(|r| r.id == scan.root_id)
         .ok_or("源目录已撤销授权")?;
     let source_guard = secure::pin_root(Path::new(&source.path))?;
-    let mut selected = match override_rules {
-        Some(rules) => rules,
-        None => load_rules(c)?,
-    };
-    selected.retain(|r| {
-        r.enabled
-            && r.settings.profile_id == profile.id
-            && (r.settings.source_root_ids.is_empty()
-                || r.settings.source_root_ids.contains(&scan.root_id))
-            && (profile.root_ids.is_empty() || profile.root_ids.contains(&scan.root_id))
-    });
-    for r in &selected {
-        core::validate_rule(r)?;
-    }
-    selected.sort_by_key(|r| std::cmp::Reverse(r.priority));
+    let selected = applicable_rules(c, profile, &scan.root_id, override_rules)?;
     let matchers = selected
         .iter()
         .map(|r| rules::Matcher::new(&r.condition))
@@ -678,13 +707,25 @@ pub(crate) fn create_custom_preview_with_metadata(
     metadata: serde_json::Value,
 ) -> Result<Page> {
     let custom_rules = rules.as_ref().map(json).transpose()?;
-    let profile = profiles(c)?
-        .into_iter()
-        .find(|p| p.id == profile_id)
-        .ok_or("方案不存在")?;
+    let one_off = metadata
+        .get("oneOff")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let profile = if one_off {
+        if rules.is_none() || profile_id != crate::one_off::PROFILE {
+            return Err("一次性任务凭据无效".into());
+        }
+        crate::one_off::profile(&scan.root_id)
+    } else {
+        profiles(c)?
+            .into_iter()
+            .find(|p| p.id == profile_id)
+            .ok_or("方案不存在")?
+    };
     let operations = build_operations(c, scan, &profile, rules)?;
     let batch = Batch {
         archived: false,
+        one_off,
         id: uuid::Uuid::new_v4().to_string(),
         root_id: scan.root_id.clone(),
         profile_id: profile.id.clone(),
@@ -694,7 +735,7 @@ pub(crate) fn create_custom_preview_with_metadata(
         expires_at: core::now() + crate::settings::get(c)?.values.preview_ttl_minutes * 60,
         status: "preview".into(),
         token: uuid::Uuid::new_v4().to_string(),
-        rules_hash: rules_hash(c, &profile)?,
+        rules_hash: preview_rules_hash(c, &profile, one_off)?,
     };
     let tx = sql(c.transaction())?;
     if let Some(original) = metadata.get("retryOf").and_then(|v| v.as_str()) {
@@ -1026,18 +1067,26 @@ pub fn resume_preview(c: &mut Connection, id: &str) -> Result<Page> {
     if b.status != "preview" {
         return Err("预览已经执行或已丢弃".into());
     }
-    let profile = profiles(c)?
-        .into_iter()
-        .find(|p| p.id == b.profile_id)
-        .ok_or("方案已删除，请重新生成预览")?;
+    let profile = batch_profile(c, &b)?;
     if !profile.enabled {
         return Err("配置方案已停用，请启用后重新生成预览".into());
     }
-    if b.expires_at < core::now() || b.rules_hash != rules_hash(c, &profile)? {
+    if b.expires_at < core::now() || b.rules_hash != preview_rules_hash(c, &profile, b.one_off)? {
         return Err("预览已过期或规则已变化；请点击重新生成，重新检查后再确认".into());
     }
     if !roots(c)?.iter().any(|r| r.id == b.root_id) {
         return Err("来源目录已撤销授权".into());
+    }
+    let proof: Option<String> = sql(c.query_row(
+        "SELECT json_extract(payload,'$.duplicateProof') FROM batches WHERE id=?1",
+        [id],
+        |r| r.get(0),
+    ))?;
+    if let Some(proof) = proof {
+        let proof = decode::<crate::duplicates::IsolationProof>(&proof)?;
+        if proof.protection_revision != crate::duplicate_policy::get(c, &b.root_id)?.revision {
+            return Err("查重原件保护已变化，请返回查重重新选择副本".into());
+        }
     }
     page(
         c,
@@ -1100,7 +1149,7 @@ pub fn rebuild_preview(c: &mut Connection, id: &str, token: Option<&str>) -> Res
         [id],
         |r| r.get(0),
     ))?;
-    let metadata = serde_json::json!({"retryOf": retry_of, "supersedes": id});
+    let metadata = serde_json::json!({"retryOf": retry_of, "supersedes": id, "oneOff": b.one_off});
     let result = create_custom_preview_with_metadata(c, &scan, &b.profile_id, custom, metadata)?;
     sql(c.execute(
         "UPDATE batches SET status='superseded' WHERE id=?1 AND status='preview'",
@@ -1167,14 +1216,11 @@ pub fn execute_controlled(
     {
         return Err("预览已过期或已执行，请重新生成".into());
     }
-    let profile = profiles(c)?
-        .into_iter()
-        .find(|p| p.id == b.profile_id)
-        .ok_or("方案已删除")?;
+    let profile = batch_profile(c, &b)?;
     if !profile.enabled {
         return Err("配置方案已停用，不能执行".into());
     }
-    if rules_hash(c, &profile)? != b.rules_hash {
+    if preview_rules_hash(c, &profile, b.one_off)? != b.rules_hash {
         return Err("规则或方案已修改，请重新生成预览".into());
     }
     if selected.is_empty() || selected.len() > 10000 {
@@ -1255,9 +1301,16 @@ pub fn execute_controlled(
             [id],
             |r| r.get(0),
         ))?;
-        Some(decode::<crate::duplicates::IsolationProof>(&proof.ok_or(
-            "预览缺少重复文件校验凭据，请重新检测内容并选择副本",
-        )?)?)
+        let proof = decode::<crate::duplicates::IsolationProof>(
+            &proof.ok_or("预览缺少重复文件校验凭据，请重新检测内容并选择副本")?,
+        )?;
+        let protection = crate::duplicate_policy::get(c, &b.root_id)?;
+        if proof.protection_revision != protection.revision
+            || ops.iter().any(|op| protection.contains(&op.source))
+        {
+            return Err("查重原件保护已变化，请返回查重重新选择副本".into());
+        }
+        Some(proof)
     } else {
         None
     };
@@ -2732,7 +2785,7 @@ pub fn retry_preview(c: &mut Connection, id: &str, cancel: &AtomicBool) -> Resul
         &scan,
         &b.profile_id,
         custom,
-        serde_json::json!({"retryOf": id}),
+        serde_json::json!({"retryOf": id, "oneOff": b.one_off}),
     )
 }
 
