@@ -6,12 +6,12 @@
 .rule-test-empty{margin:12px;padding:12px;border:1px dashed #d5e2ef;border-radius:4px;background:#f8fbff;color:#7c94ac;font-size:11px;line-height:1.8}
 .rule-test-empty button{margin-left:8px;font-size:11px;min-height:26px;padding:3px 7px}
 .duplicate-groups{padding:12px 16px}.duplicate-group{border:1px solid var(--ff-line);border-radius:var(--ff-radius-surface);margin-bottom:12px;overflow:hidden}
-.duplicate-group-head{display:flex;align-items:center;gap:12px;padding:10px 12px;background:#f4f7fb;font-size:12px;flex-wrap:wrap}.duplicate-group-head small{font:10px Consolas,monospace;color:#8394a7;overflow-wrap:anywhere}
+.duplicate-group-head{display:flex;align-items:center;gap:12px;padding:10px 12px;background:#f4f7fb;font-size:12px;flex-wrap:wrap}.duplicate-group-head small{font:10px var(--ff-font-mono);color:#8394a7;overflow-wrap:anywhere}
 .duplicate-group .duplicate-check{width:40px!important}.duplicate-group td:last-child{width:150px;color:#7a8c9f}.duplicate-group>p{font-size:11px;color:#7a8c9f;padding:0 12px}
 button,input,select,textarea{border-radius:var(--ff-radius-control)}
 button{min-height:var(--ff-control-height)}
 input:not([type=checkbox]),select{min-height:var(--ff-control-height)}
-input[type=checkbox]{accent-color:#4e86c9}
+input[type=checkbox]{accent-color:var(--ff-accent)}
 aside{width:232px}
 .brand{height:62px;padding-inline:20px;font-size:17px}
 aside nav{padding:8px 10px}

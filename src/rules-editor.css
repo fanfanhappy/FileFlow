@@ -2,7 +2,7 @@
 .rules-card-page>.panel-head{height:auto;min-height:52px;gap:10px;flex-wrap:wrap;padding-block:10px}
 .compact-rule-manage{display:flex;align-items:center;justify-content:flex-end;min-height:30px;padding:0 10px 7px;gap:8px}
 .compact-rule-manage>label{display:flex;align-items:center;gap:6px;margin-right:auto;font-size:11px;color:#52677d;cursor:pointer}
-.compact-rule-manage input{width:13px;height:13px;min-height:0;margin:0;accent-color:#548bce}
+.compact-rule-manage input{width:13px;height:13px;min-height:0;margin:0;accent-color:var(--ff-accent)}
 .rule-delete-shortcut{display:inline-flex;gap:4px;border:0;background:transparent;color:#8a6d70;font-size:10px;min-height:25px;padding:3px 7px}
 .rule-delete-shortcut:hover{background:#fbe9e8;color:#b04a43}
 .compact-rule-open{min-height:145px}
@@ -56,7 +56,7 @@
 .rule-editor-scope .rule-root-scope{margin-top:10px;background:#f8fafd}
 .rule-dialog .rule-editor-grid.is-json{display:block}
 .rule-dialog .rule-json-label{margin:0}
-.rule-dialog .rule-card-fields textarea{min-height:330px;resize:vertical;font:12px/1.8 Consolas,monospace;background:#fff;color:#3c556e;padding:14px}
+.rule-dialog .rule-card-fields textarea{min-height:330px;resize:vertical;font:12px/1.8 var(--ff-font-mono);background:#fff;color:#3c556e;padding:14px}
 .rule-dialog .editable-rule-card>.rule-card-fields:last-child{padding:0;margin-top:12px}
 .rule-dialog .rule-test-button{font-size:11px;background:#fff;min-height:30px;margin:0}
 .rule-dialog .rule-test-result{margin-top:10px;max-height:180px;overflow:auto;border-radius:5px}

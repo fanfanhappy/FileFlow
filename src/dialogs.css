@@ -18,7 +18,7 @@
 .workflow-dialog-content>p:last-child{margin-bottom:0}
 .workflow-dialog .workflow-dialog-actions{padding:12px 20px;background:#fff;gap:8px;flex-wrap:wrap}
 .workflow-dialog .workflow-dialog-actions button{font-size:12px;min-height:33px}
-.workflow-dialog .workflow-dialog-content input:not([type=checkbox]),.workflow-dialog .workflow-dialog-content select,.workflow-dialog .workflow-dialog-content textarea{min-width:0;max-width:100%;background:#fff;border:1px solid #cedae7;border-radius:3px;font-size:12px;line-height:1.5}
+.workflow-dialog .workflow-dialog-content input:not([type=checkbox]):not([type=radio]),.workflow-dialog .workflow-dialog-content select,.workflow-dialog .workflow-dialog-content textarea{min-width:0;max-width:100%;background:#fff;border:1px solid #cedae7;border-radius:3px;font-size:12px;line-height:1.5}
 .workflow-dialog .workflow-dialog-content textarea{height:88px;min-height:72px;max-height:240px;resize:vertical;padding:9px 10px;font-family:inherit}
 .workflow-dialog-content label{min-width:0}
 .workflow-dialog-content :is(p,small,li,code){overflow-wrap:anywhere}
@@ -98,11 +98,11 @@
 .rule-dialog .rule-editor-action>label.workflow-check{grid-column:1/-1}
 .rule-dialog .rule-editor-action[data-action=rename]{display:block}
 .rule-dialog .rule-card-fields label{font-size:11px;color:#71849a;line-height:1.65;gap:6px;margin-bottom:13px}
-.rule-dialog .rule-card-fields input:not([type=checkbox]),.rule-dialog .rule-card-fields select{height:33px;min-height:33px;min-width:0;width:100%;font-size:12px;color:#3d5771}
-.rule-dialog .rule-card-fields .workflow-check{display:flex;flex-direction:row;align-items:flex-start;background:#f5f8fc;border:1px solid #e0e8f2;border-radius:3px;padding:8px 10px;color:#5d7793;font-size:11px}
-.rule-dialog .workflow-check input{flex-shrink:0;margin-top:3px}
-.rule-dialog .rule-card-fields textarea{width:100%;height:86px;min-height:70px;max-height:220px;resize:vertical;font:12px/1.7 'Segoe UI','Microsoft YaHei',sans-serif;padding:9px 10px;border:1px solid #d2dce8;border-radius:3px}
-.rule-dialog .rule-json-label textarea{height:340px;min-height:260px;max-height:none;font:12px/1.8 Consolas,monospace;padding:14px;tab-size:2}
+.rule-dialog .rule-card-fields input:not([type=checkbox]):not([type=radio]),.rule-dialog .rule-card-fields select{height:33px;min-height:33px;min-width:0;width:100%;font-size:12px;color:#3d5771}
+.rule-dialog .rule-card-fields .workflow-check{display:flex;flex-direction:row;align-items:center;background:#f5f8fc;border:1px solid #e0e8f2;border-radius:3px;padding:8px 10px;color:#5d7793;font-size:11px}
+.rule-dialog .workflow-check input{flex-shrink:0;margin-top:0}
+.rule-dialog .rule-card-fields textarea{width:100%;height:86px;min-height:70px;max-height:220px;resize:vertical;font:12px/1.7 var(--ff-font-sans);padding:9px 10px;border:1px solid #d2dce8;border-radius:3px}
+.rule-dialog .rule-json-label textarea{height:340px;min-height:260px;max-height:none;font:12px/1.8 var(--ff-font-mono);padding:14px;tab-size:2}
 .rule-dialog .rule-editor-advanced{margin-top:14px;padding:10px 11px;background:#f7f9fc;border:1px solid #e0e7f0;border-radius:4px;color:#607f9f;font-size:11px}
 .rule-editor-advanced>summary{cursor:pointer;font-weight:500;line-height:1.8}
 .rule-editor-advanced>summary>small{font-size:10px;font-weight:400;color:#8b9aab;margin-left:6px}

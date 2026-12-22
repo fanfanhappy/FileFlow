@@ -29,7 +29,7 @@
 .auth-batch-bar>label{display:flex;align-items:center;gap:6px}
 .auth-batch-bar>div{display:flex;gap:7px;margin-left:auto;flex-wrap:wrap}
 .auth-batch-bar button{min-height:27px;font-size:10px;padding:3px 7px}
-.authorization-center input[type=checkbox]{width:13px;height:13px;min-height:13px;accent-color:#6193ce;margin:0;flex-shrink:0}
+.authorization-center input[type=checkbox]{width:13px;height:13px;min-height:13px;accent-color:var(--ff-accent);margin:0;flex-shrink:0}
 .auth-root-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(385px,100%),1fr));gap:12px;padding-top:13px}
 .auth-root-card{min-width:0;border:1px solid #d7e2ed;border-radius:5px;background:#fff;overflow:hidden;box-shadow:0 1px 3px #29405a05}
 .auth-root-card[data-health=blocked]{border-color:#e3c8c3}

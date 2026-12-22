@@ -2183,7 +2183,6 @@ dialog.workflow-dialog::backdrop {
   font-weight: 400 !important;
 }
 .workflow-dialog select.ff-select,
-.workflow-dialog .ff-select-button,
 .workflow-dialog input[type="text"],
 .workflow-dialog input[type="number"],
 .workflow-dialog input:not([type]) {
@@ -2192,6 +2191,11 @@ dialog.workflow-dialog::backdrop {
   border-radius: 6px !important;
   border-color: var(--ff-line-strong) !important;
   font-size: 12.5px !important;
+}
+.workflow-dialog select.ff-select {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 0 10px !important;
 }
 .workflow-dialog .record-table .action-pill,
 .workflow-dialog .record-table td:nth-child(2) {

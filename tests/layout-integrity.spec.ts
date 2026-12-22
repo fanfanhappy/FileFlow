@@ -20,6 +20,34 @@ async function auditLayout(page:Page,screen:string,issues:string[]){
    if(hr.height>46){
     bad.push(`TALL_PANEL_HEAD h=${Math.round(hr.height)} (expected 44px single-line)`);
    }
+   for(const sum of head.querySelectorAll<HTMLElement>('summary')){
+    const sr=sum.getBoundingClientRect();
+    if(!sr.width||!sr.height||!sum.checkVisibility())continue;
+    if(Math.abs((sr.top+sr.bottom)/2-(hr.top+hr.bottom)/2)>4){
+     bad.push(`MISALIGNED_HEAD_SUMMARY "${(sum.textContent||'').trim()}"`);
+    }
+   }
+  }
+  for(const sel of document.querySelectorAll<HTMLElement>('select.ff-select')){
+   const sr=sel.getBoundingClientRect();
+   if(!sr.width||!sr.height||!sel.checkVisibility()||sel.closest('[hidden]'))continue;
+   if(sr.height>36){
+    bad.push(`TALL_SELECT h=${Math.round(sr.height)}`);
+   }
+   const inner=sel.querySelector<HTMLElement>('button.ff-select-button');
+   if(inner){
+    const ir=inner.getBoundingClientRect();
+    if(ir.height>0&&Math.abs((ir.top+ir.bottom)/2-(sr.top+sr.bottom)/2)>3.5){
+     bad.push(`MISALIGNED_SELECT_TEXT h=${Math.round(sr.height)} innerTop=${Math.round(ir.top-sr.top)}`);
+    }
+   }
+  }
+  for(const lbl of document.querySelectorAll<HTMLElement>('.workflow-check, .ff-modal-radio-stack > label.lh-inline-check')){
+   const lr=lbl.getBoundingClientRect();
+   if(!lr.width||!lr.height||!lbl.checkVisibility()||lbl.closest('[hidden]'))continue;
+   if(getComputedStyle(lbl).flexDirection!=='row'){
+    bad.push(`VERTICAL_CHECK_LABEL "${(lbl.textContent||'').trim().slice(0,20)}"`);
+   }
   }
   for(const sub of document.querySelectorAll<HTMLElement>('.lh-sub-bar')){
    const sr=sub.getBoundingClientRect();
@@ -214,7 +242,7 @@ test('Linear x Hazel 6 shell and core workspaces have clean layout at 1000x650 a
 async function auditActionText(page:Page,screen:string){
  const problems=await page.evaluate(()=>{
   const issues:string[]=[];
-  const selector='.lh-sub-bar button:not(.lh-icon-btn):not(.compact-rule-open),.workflow-dialog-actions>button,.rule-card-actions>button,.settings-inline-actions>button,.record-actions>button,.monitor-row-controls>button';
+  const selector='.lh-sub-bar button:not(.lh-icon-btn):not(.compact-rule-open):not(.ff-select-button),.workflow-dialog-actions>button,.rule-card-actions>button,.settings-inline-actions>button,.record-actions>button,.monitor-row-controls>button';
   for(const button of document.querySelectorAll<HTMLElement>(selector)){
    const r=button.getBoundingClientRect();if(!r.width||!r.height||!button.checkVisibility()||button.closest('[hidden]'))continue;
    const text=(button.textContent||'').trim();if(!text)continue;

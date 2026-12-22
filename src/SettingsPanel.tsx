@@ -40,7 +40,7 @@ export function SettingsPanel({themeMode='light',onThemeModeChange,onSetup,onRep
  const [startupUpdateCheck,setStartupUpdateCheck]=useState<boolean>(()=>readStartupUpdatePref());
  const [updateChecking,setUpdateChecking]=useState(false),[updateResult,setUpdateResult]=useState<UpdateCheckResult|null>(null),[updateError,setUpdateError]=useState(''),[updateDownloading,setUpdateDownloading]=useState(false),[updateProgress,setUpdateProgress]=useState<{downloaded:number;total:number;channel:string}|null>(null),[verifiedInstaller,setVerifiedInstaller]=useState<{path:string;sha256:string;bytes:number;channel?:string}|null>(null);
  useEffect(()=>{if(!isTauri())return;let live=true,stop:(()=>void)|undefined;void listen<{downloaded:number;total:number;channel:string}>('fileflow:update-progress',e=>{if(live)setUpdateProgress(e.payload);}).then(fn=>{if(live)stop=fn;else fn();}).catch(()=>{});return()=>{live=false;stop?.();};},[]);
- const [info,setInfo]=useState<AppInfo|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[saving,setSaving]=useState(false),[maintenanceWorking,setMaintenanceWorking]=useState(false);
+ const [info,setInfo]=useState<AppInfo|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[saving,setSaving]=useState(false),[autoSavingCount,setAutoSavingCount]=useState(0),[maintenanceWorking,setMaintenanceWorking]=useState(false);
  const [maintenanceDirty,setMaintenanceDirty]=useState(false),[localEditor,setLocalEditor]=useState(false);const discardMaintenance=useRef<()=>void>(()=>{}),openMaintenance=useRef<()=>void>(()=>{});
  const working=saving||maintenanceWorking,locked=busy||working;
  const normalized=draft?normalizedSettings(draft):null,dirty=!!base&&!!normalized&&JSON.stringify(normalized)!==JSON.stringify(base.values);
@@ -50,11 +50,12 @@ export function SettingsPanel({themeMode='light',onThemeModeChange,onSetup,onRep
  useEffect(()=>{if(snapshot&&(!baseRef.current||snapshot.revision>baseRef.current.revision)){baseRef.current=snapshot;setBase(snapshot);if(!dirty){draftRef.current=snapshot.values;setDraft(snapshot.values);}}},[snapshot]);
  useEffect(()=>()=>{if(savedTimer.current)clearTimeout(savedTimer.current);},[]);
  function flashSaved(){setSavedBadge(true);if(savedTimer.current)clearTimeout(savedTimer.current);savedTimer.current=setTimeout(()=>setSavedBadge(false),2200);}
- async function persistValues(nextValues:SettingsValues,successNotice?:string,keys?: (keyof SettingsValues)[]):Promise<boolean>{
+ async function persistValues(nextValues:SettingsValues,successNotice?:string,keys?: (keyof SettingsValues)[],silentImmediate=false):Promise<boolean>{
   const chosen=keys||Object.keys(nextValues) as (keyof SettingsValues)[],errors=settingErrors(nextValues),invalid=chosen.some(key=>!!errors[key]);
   setSavedBadge(false);
   if(invalid){setError('部分输入无效，修改尚未保存；请修正标记的输入项。');return false;}
   const updates=Object.fromEntries(chosen.map(key=>[key,nextValues[key]]));
+  if(silentImmediate)setAutoSavingCount(c=>c+1);
   const task=saveQueue.current.catch(()=>false).then(async()=>{
    const curBase=baseRef.current;if(!curBase)return false;
    // Save only the edited fields, so an unfinished numeric input cannot block another switch.
@@ -72,7 +73,7 @@ export function SettingsPanel({themeMode='light',onThemeModeChange,onSetup,onRep
     return true;
    }catch(e){setSavedBadge(false);setError('保存未完成，输入已保留；请重试或重新加载核对：'+String(e));return false;}
    finally{setSaving(false);}
-  });
+  }).finally(()=>{if(silentImmediate)setAutoSavingCount(c=>Math.max(0,c-1));});
   saveQueue.current=task;return task;
  }
  async function saveField(key:keyof SettingsValues){const cur=draftRef.current;if(cur&&!busy)await persistValues(cur,undefined,[key]);}
@@ -84,7 +85,7 @@ export function SettingsPanel({themeMode='light',onThemeModeChange,onSetup,onRep
   setDraft(next);
   setError('');
   setNotice('');
-  if(immediate)void persistValues(next,undefined,[key]);
+  if(immediate)void persistValues(next,undefined,[key],true);
  }
  async function saveOrdinary(){
   const cur=draftRef.current;
@@ -120,7 +121,7 @@ export function SettingsPanel({themeMode='light',onThemeModeChange,onSetup,onRep
    {error&&<div className="error" role="alert">{error}</div>}{notice&&<div className="settings-notice" role="status"><span>{notice}</span><button type="button" className="settings-notice-close" aria-label="关闭提示" onClick={()=>setNotice('')}>×</button></div>}
    {query.trim()?<section className="settings-section settings-search-results"><h3><Search size={17}/>搜索结果 <span>{matches.length}</span></h3><p>搜索设置名称与中文别名，点击后定位到对应选项。</p>{matches.map(item=><button key={item.key} onClick={()=>{setGroup(item.group);setQuery('');if(item.key==='about'||item.key==='runtimeInfo')setHelpTab('about');else if(item.key==='help')setHelpTab('start');setFocusKey(item.key);}}><span><strong>{item.title}</strong><small>{settingsGroups.find(g=>g[0]===item.group)?.[1]}</small></span><ArrowRight size={15}/></button>)}{!matches.length&&<div className="settings-empty-note">没有找到相关设置，可尝试“备份”“权限”“隐藏文件”或“间隔”。</div>}</section>:<>
    {group==='general'&&<>
-    <section className="settings-section global-settings-card"><div className="settings-card-title"><h3><Settings2 size={17}/>常规与默认偏好</h3><div className="settings-card-title-right">{savedBadge&&!dirty&&<span className="settings-autosaved-pill" role="status"><Check size={12}/>已自动保存</span>}<button disabled={locked||!draft} onClick={()=>void resetAll()}><RotateCcw size={12}/>恢复常规默认值</button></div></div><p className="settings-scope">开关与选择项立即保存，文本和数值失焦保存；失败时保留输入，不影响已有规则与监控。</p>
+    <section className="settings-section global-settings-card"><div className="settings-card-title"><h3><Settings2 size={17}/>常规与默认偏好</h3><div className="settings-card-title-right">{autoSavingCount>0?<span className="settings-autosaved-pill" role="status">保存中…</span>:savedBadge&&!dirty&&<span className="settings-autosaved-pill" role="status"><Check size={12}/>已自动保存</span>}<button disabled={locked||!draft} onClick={()=>void resetAll()}><RotateCcw size={12}/>恢复常规默认值</button></div></div><p className="settings-scope">开关与选择项立即保存，文本和数值失焦保存；失败时保留输入，不影响已有规则与监控。</p>
     {!draft?<div className="settings-empty-note">设置加载中，请稍候。</div>:<fieldset className="global-settings-fields" disabled={busy||maintenanceWorking}>
      {onThemeModeChange&&<Field id="themeMode" title="界面外观"><Select id="control-themeMode" value={themeMode} onChange={e=>{onThemeModeChange(e.target.value as 'light'|'dark'|'system');flashSaved();}}><option value="light">浅色模式</option><option value="dark">深色模式</option><option value="system">跟随系统</option></Select></Field>}
      <Field id="closeBehavior" title="关闭主窗口" reset={()=>{if(base)edit('closeBehavior',base.defaults.closeBehavior,true);}}><Select id="control-closeBehavior" value={draft.closeBehavior} onChange={e=>edit('closeBehavior',e.target.value as SettingsValues['closeBehavior'],true)}><option value="tray">转入托盘，继续监控</option><option value="exit">确认后退出软件</option></Select></Field>
@@ -159,7 +160,7 @@ export function SettingsPanel({themeMode='light',onThemeModeChange,onSetup,onRep
    </>}
    <MaintenancePanel ordinaryDirty={dirty} onEditorOpen={setLocalEditor} onDraft={(changed,discard,open)=>{setMaintenanceDirty(changed);discardMaintenance.current=discard;openMaintenance.current=open;}} active={active&&group==='maintenance'&&!query.trim()} roots={roots} busy={busy||saving} call={call} onLoadDefaults={values=>{if(!baseRef.current){setError('全局设置尚未载入，方案已恢复；请重新加载设置后再载入默认值。');return;}setError('');draftRef.current=values;setDraft(values);void persistValues(values,'备份中的全局默认值已恢复并自动保存。');}} onRestored={onRefreshProfiles} onManageProfiles={()=>setManageProfiles(true)} onDirectories={()=>setGroup('directories')} onWorking={setMaintenanceWorking}/>
   </div></div>
-  {dirty&&!localEditor&&<div className="settings-savebar"><div><strong>{saving?'正在保存修改':'有未保存修改'}</strong><span>{saving?'正在自动保存，请稍候。':invalidCount?`${invalidCount} 项输入无效，请修正后重试。`:error?'保存未完成，输入已保留，可重试。':'输入完成并离开字段后自动保存，也可立即保存。'}</span></div><button disabled={working} onClick={discard}>放弃修改</button><button className="primary" disabled={locked} onClick={()=>void save()}><Save size={14}/>{saving?'正在保存…':'立即保存'}</button></div>}
+  {dirty&&!localEditor&&!(autoSavingCount>0&&!error&&!invalidCount)&&<div className="settings-savebar"><div><strong>{saving?'正在保存修改':'有未保存修改'}</strong><span>{saving?'正在自动保存，请稍候。':invalidCount?`${invalidCount} 项输入无效，请修正后重试。`:error?'保存未完成，输入已保留，可重试。':'输入完成并离开字段后自动保存，也可立即保存。'}</span></div><button disabled={working} onClick={discard}>放弃修改</button><button className="primary" disabled={locked} onClick={()=>void save()}><Save size={14}/>{saving?'正在保存…':'立即保存'}</button></div>}
   <Modal open={active&&reloadConfirm} title="重新加载已保存设置" tone="warning" busy={saving} onClose={()=>setReloadConfirm(false)} actions={<><button disabled={saving} onClick={()=>setReloadConfirm(false)}>保留当前</button><button disabled={saving} onClick={()=>void reloadSettings()}>放弃并重新加载</button></>}><p>放弃当前未保存输入，重新读取已保存的全局默认值。</p></Modal>
   <ProfilesManager page="settings" open={manageProfiles&&active} profiles={profiles} roots={roots} currentId={profileId} call={call} onRefresh={onRefreshProfiles} onSelect={onProfileChange} onClose={()=>setManageProfiles(false)}/>
   <Modal open={active&&!!shellAction} title={shellAction==='remove'?'移除右键菜单':'安装或更新右键菜单'} tone="warning" busy={saving} onClose={()=>setShellAction(null)} actions={<><button disabled={saving} onClick={()=>setShellAction(null)}>取消</button><button className="primary" disabled={saving} onClick={()=>void changeShell()}>确认变更</button></>}><p>{shellAction==='remove'?'仅移除当前用户的 FileFlow 右键菜单，不影响文件。':'为当前用户添加 FileFlow 右键菜单；移动程序或升级后可重新更新。'}</p>{error&&<div className="workflow-dialog-error">{error}</div>}</Modal>
