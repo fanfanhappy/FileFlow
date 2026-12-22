@@ -84,6 +84,9 @@ try{
    if(cmd==='pending_summary')return{discovered:0,ready:1,expired:0};
    if(cmd==='monitor_status')return[];
    if(cmd==='preview_create'||cmd==='preview_page')return preview;
+   if(cmd==='preview_blocked_write_roots')return[];
+   if(cmd==='scan_entries_query')return null;
+   if(cmd==='duplicate_protection_get')return{revision:0,managed:[],prefixes:[]};
    if(cmd==='folder_monitor_list')return monitors;if(cmd==='folder_monitor_latest_runs')return runs.map(r=>({...r,important:r.status==='preview'?r:null}));
    if(cmd==='folder_monitor_archives')return[];
    if(cmd==='desktop_status')return{trayReady:true,windowVisible:true,monitoringPaused:false,quitting:false,running:1,paused:1,stopped:0,legacy:0,pending:1,error:''};
@@ -106,10 +109,10 @@ try{
  await page.getByRole('button',{name:'展开全部文件夹',exact:true}).click();
  await page.locator('.file-table tbody tr').nth(15).waitFor();
  await page.screenshot({path:path.join(output,'overview.png'),fullPage:true});
- await page.getByRole('tab',{name:'规则流',exact:true}).click();
+ await page.getByRole('tab',{name:'整理规则',exact:true}).click();
  await page.locator('.compact-rule-card').nth(7).waitFor();
  await page.screenshot({path:path.join(output,'rules.png'),fullPage:true});
- await page.getByRole('tab',{name:'预览',exact:true}).click();
+ await page.getByRole('tab',{name:'整理预览',exact:true}).click();
  await page.getByRole('button',{name:'生成预览',exact:true}).click();
  await page.locator('.organizer-page tbody tr').nth(4).waitFor();
  await page.screenshot({path:path.join(output,'preview.png'),fullPage:true});
@@ -119,6 +122,7 @@ try{
  await page.locator('aside').getByRole('button',{name:'设置与授权',exact:true}).click();
  await page.getByRole('button',{name:'设置分组：帮助与关于',exact:true}).click();
  await page.getByRole('button',{name:'重新打开首次配置向导',exact:true}).click();
+ await page.locator('dialog.setup-dialog[open]').getByRole('button',{name:'下一步',exact:true}).click();
  await page.locator('dialog.setup-dialog[open] .setup-purpose').nth(5).waitFor();
  await page.screenshot({path:path.join(output,'first-use.png'),fullPage:true});
  const calls=await page.evaluate(()=>window.readmeCalls),unknown=await page.evaluate(()=>window.readmeUnknown);

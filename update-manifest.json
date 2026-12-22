@@ -1,10 +1,10 @@
 {
-  "version": "4.3.1",
-  "publishedAt": "2026-12-19",
-  "notes": "统一「一文件夹一套独立规则」工作区（移除顶栏全局方案下拉框与旧版监听、支持 6 套模板直导与跨目录复制规则、历史与队列改文件夹优先）、数据库透明压缩与 WAL 归零空间治理、4 标签帮助中心与安全演练沙盒、移除桌面侧边书签，并修复 EXIF 缺失占位、空目录不可撤销提示、CLI 重定向与右键投递重建预览",
-  "sha256": "319D414245B1A78FD090A44AB265A4338F3B7F676F8018F8461F2F31A8E6ABA1",
+  "version": "4.4.0",
+  "publishedAt": "2026-12-22",
+  "notes": "新增一次性整理（临时预览不留痕）、查重原件保护（跨重叠目录传播）、单文件规则匹配解释、派生 SQLite 扫描搜索索引与 Windows 指针规则拖拽排序（支持草稿协同调序）；全面精修 Linear × Hazel 6 视觉、全站 36 处下拉框与单选复选框对齐、设置页无抖动即时保存，并修复关闭转入托盘后任务栏图标残留",
+  "sha256": "74E101B62885517CB383117BA6E288BA6EDDBE9FD32590F6CB69DCB5177B3543",
   "downloads": {
-    "gitee": "https://gitee.com/iwhat-does-jiaran-eat-today/file-flow/releases/tag/v4.3.1",
-    "github": "https://github.com/fanfanhappy/FileFlow/releases/tag/v4.3.1"
+    "gitee": "https://gitee.com/iwhat-does-jiaran-eat-today/file-flow/releases/tag/v4.4.0",
+    "github": "https://github.com/fanfanhappy/FileFlow/releases/tag/v4.4.0"
   }
 }
