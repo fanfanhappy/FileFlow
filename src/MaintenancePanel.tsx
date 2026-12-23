@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Archive,FolderOpen,Download,Upload,HardDrive} from 'lucide-react';
 import {RetentionPanel} from './RetentionPanel';
 import {Modal} from './Modal';
-import {displayPath} from './Presentation';
+import {displayPath,formatRootLabel,humanizeReason} from './Presentation';
 import type {Call,Root} from './domain';
 import type {SettingsValues} from './settings';
 type Backup={id:string;createdAt:number;bytes:number;profiles:number;rules:number;validated?:boolean};
@@ -12,13 +12,16 @@ type Area={kind:string;state:string;bytes:number|null;files:number|null;message:
 type RestorePreview={ticket:string;createdAt:number;version:string;profileNames:string[];ruleCount:number};
 function bytes(n:number|null|undefined){if(n==null)return '未统计';if(!n)return '0 B';const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return `${(n/1024**i).toLocaleString('zh-CN',{maximumFractionDigits:1})} ${['B','KB','MB','GB','TB'][i]}`;}
 export function MaintenancePanel({active,roots,call,busy,onLoadDefaults,onRestored,onManageProfiles,onDirectories,onWorking,onDraft,onEditorOpen,ordinaryDirty=false}:{ordinaryDirty?:boolean;active:boolean;roots:Root[];call:Call;busy:boolean;onLoadDefaults:(values:SettingsValues)=>void;onRestored:()=>Promise<void>;onManageProfiles:()=>void;onDirectories:()=>void;onWorking:(value:boolean)=>void;onEditorOpen?:(open:boolean)=>void;onDraft?:(dirty:boolean,discard:()=>void,open:()=>void)=>void}){
- const [overview,setOverview]=useState<Overview|null>(null),[loading,setLoading]=useState(false),[working,setWorking]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[rootId,setRootId]=useState(''),[areas,setAreas]=useState<Area[]|null>(null),[areaLoading,setAreaLoading]=useState(false);
+ const [overview,setOverview]=useState<Overview|null>(null),[loading,setLoading]=useState(false),[working,setWorking]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[rootId,setRootId]=useState(''),[areas,setAreas]=useState<Area[]|null>(null),[areaLoading,setAreaLoading]=useState(false),[areaError,setAreaError]=useState(''),[rootHealth,setRootHealth]=useState<Record<string,{state:string;message?:string}>>({});
+ const userPickedRoot=useRef(false);
  const [restore,setRestore]=useState<RestorePreview|null>(null),[checked,setChecked]=useState(false),[loadDefaults,setLoadDefaults]=useState(false);const areaGeneration=useRef(0);
  const [backupPage,setBackupPage]=useState<{items:Backup[];total:number;offset:number;limited:boolean}|null>(null),[backupLoading,setBackupLoading]=useState(false);const backupGeneration=useRef(0);
  async function loadBackups(offset:number){const g=++backupGeneration.current;setBackupLoading(true);setError('');try{const next=await call<NonNullable<typeof backupPage>>('maintenance_backups',{offset});if(g===backupGeneration.current)setBackupPage(next);}catch(e){if(g===backupGeneration.current)setError(String(e));}finally{if(g===backupGeneration.current)setBackupLoading(false);}}
  const locked=busy||working;
- useEffect(()=>{if(!roots.some(r=>r.id===rootId))setRootId(roots[0]?.id||'');},[roots,rootId]);
- useEffect(()=>{areaGeneration.current++;setAreas(null);setAreaLoading(false);},[rootId]);
+ useEffect(()=>{if(!roots.some(r=>r.id===rootId)){userPickedRoot.current=false;const firstAvailable=roots.find(r=>rootHealth[r.id]?.state==='available');setRootId(firstAvailable?.id||roots[0]?.id||'');}},[roots,rootId,rootHealth]);
+ useEffect(()=>{if(!active||!roots.length)return;let live=true,idx=0;const list=[...roots];async function worker(){while(live&&idx<list.length){const r=list[idx++];try{const h=await call<{state:string;message?:string}>('authorization_probe',{id:r.id,refresh:false});if(live)setRootHealth(cur=>({...cur,[r.id]:h}));}catch{if(live)setRootHealth(cur=>({...cur,[r.id]:{state:'unavailable',message:'目录暂不可访问'}}));}}}void Promise.all(Array.from({length:Math.min(4,list.length)},worker));return()=>{live=false;};},[active,roots,call]);
+ useEffect(()=>{if(userPickedRoot.current||!rootId)return;const h=rootHealth[rootId];if(h&&h.state!=='available'){const valid=roots.find(r=>rootHealth[r.id]?.state==='available');if(valid)setRootId(valid.id);}},[rootHealth,rootId,roots]);
+ useEffect(()=>{areaGeneration.current++;setAreas(null);setAreaLoading(false);setAreaError('');},[rootId]);
  useEffect(()=>{if(!active)return;let live=true;setLoading(true);void call<Overview>('maintenance_overview').then(o=>{if(live)setOverview(o);}).catch(e=>{if(live)setError(String(e));}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[active]);
  useEffect(()=>{if(!active&&restore){void call('maintenance_discard_restore',{ticket:restore.ticket}).catch(()=>{});setRestore(null);}},[active]);
  async function reload(){setOverview(await call<Overview>('maintenance_overview'));setBackupPage(null);backupGeneration.current++;}
@@ -26,7 +29,7 @@ export function MaintenancePanel({active,roots,call,busy,onLoadDefaults,onRestor
  async function prepare(id?:string){await action(async()=>{const p=await call<RestorePreview|null>('maintenance_prepare_restore',{id:id||null});if(p){setChecked(false);setLoadDefaults(false);setRestore(p);}});}
  async function closeRestore(){if(restore)await call('maintenance_discard_restore',{ticket:restore.ticket}).catch(()=>{});setRestore(null);}
  async function restoreNow(){if(!restore||!checked)return;await action(async()=>{const result=await call<{profileIds:string[];suggestedSettings:SettingsValues}>('maintenance_restore',{ticket:restore.ticket,confirmed:true});if(loadDefaults)onLoadDefaults(result.suggestedSettings);setRestore(null);await onRestored().catch(e=>setError(`方案已恢复，但列表刷新失败：${String(e)}`));setNotice(`已恢复 ${result.profileIds.length} 个停用的新方案；请在方案管理中检查并重新绑定目录。${loadDefaults?'全局默认值已自动恢复。':''}`);await reload().catch(e=>setError(`恢复已完成，但概览刷新失败：${String(e)}`));});}
- async function measure(){if(!rootId)return;const g=++areaGeneration.current;setAreaLoading(true);setError('');try{const result=await call<Area[]>('maintenance_areas',{rootId});if(g===areaGeneration.current)setAreas(result);}catch(e){if(g===areaGeneration.current)setError(String(e));}finally{if(g===areaGeneration.current)setAreaLoading(false);}}
+ async function measure(){if(!rootId)return;const g=++areaGeneration.current;setAreaLoading(true);setAreaError('');setError('');try{const result=await call<Area[]>('maintenance_areas',{rootId});if(g===areaGeneration.current)setAreas(result);}catch(e){if(g===areaGeneration.current){const h=humanizeReason(String(e));setAreaError(h.summary);setAreas(null);}}finally{if(g===areaGeneration.current)setAreaLoading(false);}}
  const areaNames:Record<string,string>={overwrite:'覆盖备份',recycle:'回收暂存',duplicates:'重复隔离'};
  const totalBackups=backupPage?.total??overview?.backupTotal??overview?.backups.length??0;
  return <div className="maintenance-panel" hidden={!active}>
@@ -51,7 +54,9 @@ export function MaintenancePanel({active,roots,call,busy,onLoadDefaults,onRestor
 
   <section className="settings-section" id="setting-storageAreas">
    <div className="settings-card-title"><div><h3><HardDrive size={17}/>文件暂存与隔离空间</h3><p className="settings-scope">只读统计保护区占用，不自动删除。</p></div></div>
-   <div className="settings-inline-actions"><Select aria-label="维护统计授权目录" value={rootId} disabled={locked||areaLoading} onChange={e=>setRootId(e.target.value)}>{roots.map(r=><option key={r.id} value={r.id}>{r.name||displayPath(r.path)}</option>)}</Select><button className="button-accent" disabled={locked||areaLoading||!rootId} onClick={()=>void measure()}>{areaLoading?'统计中…':'统计此目录空间'}</button>{!roots.length&&<button onClick={onDirectories}>添加授权目录</button>}</div>
+   <div className="settings-inline-actions"><Select aria-label="维护统计授权目录" value={rootId} disabled={locked||areaLoading} onChange={e=>{userPickedRoot.current=true;setRootId(e.target.value);}}>{roots.map(r=>{const h=rootHealth[r.id];const bad=h&&h.state!=='available';return <option key={r.id} value={r.id} title={displayPath(r.path)}>{formatRootLabel(r,roots)}{bad?'（目录已失效）':''}</option>;})}</Select><button className="button-accent" disabled={locked||areaLoading||!rootId} onClick={()=>void measure()}>{areaLoading?'统计中…':'统计此目录空间'}</button>{!roots.length&&<button onClick={onDirectories}>添加授权目录</button>}</div>
+   {rootId&&rootHealth[rootId]&&rootHealth[rootId].state!=='available'&&!areaError&&<div className="settings-maintenance-warning" role="note"><span>当前所选目录暂不可访问（可能已移动或删除），建议改选其他目录或在「目录与权限」中重新定位。</span><button type="button" className="lh-inline-link-btn" onClick={onDirectories}>前往目录与权限…</button></div>}
+   {areaError&&<div className="workflow-dialog-error" role="alert"><span>统计失败：{areaError}。可改选其他目录或在「目录与权限」中重新定位。</span><button type="button" className="lh-inline-link-btn" style={{marginLeft:8}} onClick={onDirectories}>前往目录与权限…</button></div>}
    <div className="maintenance-area-grid">{Object.entries(areaNames).map(([kind,name])=>{const area=areas?.find(a=>a.kind===kind);return <article key={kind}><h4>{name}</h4><strong>{bytes(area?.bytes)}</strong><span>{area?.files!=null?`${area.files} 个文件`:'未统计'}</span>{area?.message&&<p>{area.message}</p>}<button disabled={locked||!rootId||!area||!['ready','partial'].includes(area.state)} onClick={()=>void action(async()=>{await call('maintenance_open',{location:kind,rootId});})}>打开所在目录</button></article>;})}</div>
   </section>
 

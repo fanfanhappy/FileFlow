@@ -60,7 +60,7 @@
 .auth-empty{display:flex;align-items:center;flex-direction:column;text-align:center;padding:35px 14px;gap:9px;color:#9cafc1}
 .auth-empty>strong{font-size:13px;font-weight:500;color:#6b87a2}
 .auth-empty>p{font-size:11px;line-height:1.8;margin:0 0 5px}
-.workflow-dialog.auth-change-dialog,.workflow-dialog.auth-detail-dialog{width:760px;--dialog-workspace-height:700px}
+.workflow-dialog.auth-change-dialog,.workflow-dialog.auth-detail-dialog,.workflow-dialog.auth-relocate-dialog{width:760px;height:fit-content;max-height:min(700px,calc(100dvh - 40px))}
 .auth-change-summary{font-size:11px;color:#728ba3;margin:0 0 12px}
 .auth-change-summary b{color:#4e789f;margin:0 3px}
 .auth-impact{border:1px solid #d9e3ee;border-radius:5px;background:#fff;padding:13px 14px;margin-bottom:12px}

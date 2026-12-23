@@ -236,7 +236,7 @@ export function HelpCenter({
     <div className="help-flow-strip">
      <span><b>1</b> 选目录扫空间<i>只读 · 空格预览</i></span>
      <ArrowRight size={14}/>
-     <span><b>2</b> 套模板试跑规则<i>单样本实时亮灯</i></span>
+     <span><b>2</b> 套模板试跑规则<i>单文件命中检查</i></span>
      <ArrowRight size={14}/>
      <span><b>3</b> 预览确认执行<i>随时可一键撤销</i></span>
     </div>

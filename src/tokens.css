@@ -24,8 +24,8 @@
   /* Crisp Charcoal Ink Hierarchy */
   --ff-ink: #111318;
   --ff-ink-body: #2c313a;
-  --ff-ink-secondary: #5c6370;
-  --ff-ink-muted: #8b929e;
+  --ff-ink-secondary: #525966;
+  --ff-ink-muted: #646c7a;
 
   /* Hairline Translucent Borders */
   --ff-line: rgba(15, 23, 42, 0.085);
@@ -87,8 +87,8 @@
 
   --ff-ink: #f3f4f6;
   --ff-ink-body: #d4d7de;
-  --ff-ink-secondary: #9298a6;
-  --ff-ink-muted: #686e7c;
+  --ff-ink-secondary: #9da4b3;
+  --ff-ink-muted: #8a91a2;
 
   --ff-line: rgba(255, 255, 255, 0.08);
   --ff-line-strong: rgba(255, 255, 255, 0.15);

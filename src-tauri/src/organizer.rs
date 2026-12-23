@@ -726,6 +726,7 @@ pub(crate) fn create_custom_preview_with_metadata(
         .get("oneOff")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let duplicate_isolation = metadata.get("duplicateProof").is_some();
     let profile = if one_off {
         if rules.is_none() || profile_id != crate::one_off::PROFILE {
             return Err("一次性任务凭据无效".into());
@@ -744,7 +745,11 @@ pub(crate) fn create_custom_preview_with_metadata(
         id: uuid::Uuid::new_v4().to_string(),
         root_id: scan.root_id.clone(),
         profile_id: profile.id.clone(),
-        profile_name: profile.name.clone(),
+        profile_name: if duplicate_isolation {
+            "重复文件隔离".into()
+        } else {
+            profile.name.clone()
+        },
         scan_id: scan.id.clone(),
         created_at: core::now(),
         expires_at: core::now() + crate::settings::get(c)?.values.preview_ttl_minutes * 60,

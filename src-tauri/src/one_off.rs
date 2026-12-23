@@ -30,6 +30,10 @@ pub struct Request {
     pub target_folder: String,
     #[serde(default)]
     pub rename_template: String,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub rule_id: Option<String>,
 }
 fn rule(request: &Request) -> Result<core::Rule, String> {
     let (name, action) = match request.kind.as_str() {
@@ -101,15 +105,66 @@ pub fn create(
         .iter()
         .find(|r| r.id == request.root_id)
         .ok_or("来源目录未授权")?;
-    let rule = rule(request)?;
-    if rule
-        .settings
-        .target_root_id
-        .as_ref()
-        .is_some_and(|id| !roots.iter().any(|r| &r.id == id))
-    {
-        return Err("目标目录未授权".into());
-    }
+    let (preview_profile, custom_rules, one_off_flag) = match request.kind.as_str() {
+        "profile" | "rule" => {
+            let pid = request
+                .profile_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("未指定当前目录的整理规则方案")?;
+            let profiles = organizer::profiles(c)?;
+            let prof = profiles
+                .iter()
+                .find(|p| p.id == pid)
+                .ok_or("当前目录的规则方案不存在，请刷新后重试")?;
+            if !prof.enabled {
+                return Err("当前目录的规则方案已停用，请先启用或改用快捷整理方式".into());
+            }
+            if !prof.root_ids.is_empty() && !prof.root_ids.contains(&root.id) {
+                return Err("所选规则方案不适用于当前目录".into());
+            }
+            let enabled_rules: Vec<core::Rule> = organizer::load_rules(c)?
+                .into_iter()
+                .filter(|r| {
+                    r.enabled
+                        && r.settings.profile_id == pid
+                        && (r.settings.source_root_ids.is_empty()
+                            || r.settings.source_root_ids.contains(&root.id))
+                })
+                .collect();
+            if request.kind == "rule" {
+                let rid = request
+                    .rule_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or("请选择要套用的整理规则")?;
+                let chosen = enabled_rules
+                    .into_iter()
+                    .find(|r| r.id == rid)
+                    .ok_or("所选规则不存在、已停用或不适用于当前目录")?;
+                (pid.to_string(), Some(vec![chosen]), false)
+            } else {
+                if enabled_rules.is_empty() {
+                    return Err("当前目录没有可用的启用规则，请改用快捷整理方式".into());
+                }
+                (pid.to_string(), None, false)
+            }
+        }
+        _ => {
+            let rule = rule(request)?;
+            if rule
+                .settings
+                .target_root_id
+                .as_ref()
+                .is_some_and(|id| !roots.iter().any(|r| &r.id == id))
+            {
+                return Err("目标目录未授权".into());
+            }
+            (PROFILE.to_string(), Some(vec![rule]), true)
+        }
+    };
     let guard = secure::pin_root(Path::new(&root.path))?;
     let scan = match request.scope.as_str() {
         "root" if request.paths.is_empty() => core::scan(&guard.path, root.id.clone(), cancel)?,
@@ -141,9 +196,9 @@ pub fn create(
     organizer::create_custom_preview_with_metadata(
         c,
         &scan,
-        PROFILE,
-        Some(vec![rule]),
-        serde_json::json!({"oneOff": true}),
+        &preview_profile,
+        custom_rules,
+        serde_json::json!({"oneOff": one_off_flag}),
     )
 }
 pub fn draft(c: &Connection, id: &str) -> Result<core::Rule, String> {
@@ -204,6 +259,8 @@ mod tests {
             target_root_id: Some("root".into()),
             target_folder: String::new(),
             rename_template: String::new(),
+            profile_id: None,
+            rule_id: None,
         };
         let p = create(&mut c, &req, &AtomicBool::new(false)).unwrap();
         assert!(p.batch.one_off);
@@ -241,5 +298,100 @@ mod tests {
             0
         );
         assert_eq!(organizer::profiles(&c).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn one_off_can_run_folder_profile_or_single_rule_on_selected_files() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.pdf"), b"pdf").unwrap();
+        fs::write(dir.path().join("b.txt"), b"txt").unwrap();
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT REFERENCES roots(id),payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
+        organizer::init(&c).unwrap();
+        c.execute(
+            "INSERT INTO roots VALUES('root',?1,'test')",
+            [dir.path().to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        organizer::set_access(&c, "root", "readWrite", true).unwrap();
+        let pdf_rule = core::Rule {
+            id: "r-pdf".into(),
+            name: "PDF归档".into(),
+            enabled: true,
+            priority: 100,
+            condition: core::Condition::Extension { value: "pdf".into() },
+            target_folder: "PDF归档".into(),
+            rename_template: "{name}".into(),
+            settings: core::RuleSettings {
+                action: core::Action::Move,
+                profile_id: "default".into(),
+                ..Default::default()
+            },
+        };
+        let txt_rule = core::Rule {
+            id: "r-txt".into(),
+            name: "文本归档".into(),
+            enabled: true,
+            priority: 90,
+            condition: core::Condition::Extension { value: "txt".into() },
+            target_folder: "文本归档".into(),
+            rename_template: "{name}".into(),
+            settings: core::RuleSettings {
+                action: core::Action::Move,
+                profile_id: "default".into(),
+                ..Default::default()
+            },
+        };
+        c.execute(
+            "INSERT INTO rules VALUES(?1,?2)",
+            [&pdf_rule.id, &serde_json::to_string(&pdf_rule).unwrap()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO rules VALUES(?1,?2)",
+            [&txt_rule.id, &serde_json::to_string(&txt_rule).unwrap()],
+        )
+        .unwrap();
+
+        let single = create(
+            &mut c,
+            &Request {
+                root_id: "root".into(),
+                scope: "root".into(),
+                paths: vec![],
+                kind: "rule".into(),
+                target_root_id: None,
+                target_folder: String::new(),
+                rename_template: String::new(),
+                profile_id: Some("default".into()),
+                rule_id: Some("r-pdf".into()),
+            },
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(!single.batch.one_off);
+        assert_eq!(single.counts.get("ready"), Some(&1));
+        assert_eq!(single.counts.get("unmatched"), Some(&1));
+
+        let selected_profile = create(
+            &mut c,
+            &Request {
+                root_id: "root".into(),
+                scope: "selected".into(),
+                paths: vec!["b.txt".into()],
+                kind: "profile".into(),
+                target_root_id: None,
+                target_folder: String::new(),
+                rename_template: String::new(),
+                profile_id: Some("default".into()),
+                rule_id: None,
+            },
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(!selected_profile.batch.one_off);
+        assert_eq!(selected_profile.total, 1);
+        assert_eq!(selected_profile.rows[0].source, "b.txt");
+        assert_eq!(selected_profile.rows[0].target, "文本归档\\b.txt");
     }
 }

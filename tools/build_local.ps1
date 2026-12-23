@@ -25,7 +25,7 @@ try {
         $_.ExecutablePath -and ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq $targetPath)
     })
     if ($running.Count -gt 0) {
-        Write-Output "Stopping $($running.Count) running instance(s) of $targetPath ..."
+        Write-Output "Stopping $($running.Count) running instance(s) of $targetPath (dev local override) ..."
         foreach ($procInfo in $running) {
             $proc = Get-Process -Id $procInfo.ProcessId -ErrorAction SilentlyContinue
             if ($proc -and $proc.MainWindowHandle -ne [IntPtr]::Zero) {
@@ -38,11 +38,18 @@ try {
             if ($alive.Count -eq 0) { break }
             Start-Sleep -Milliseconds 150
         }
+        $forcedCount = 0
         foreach ($procInfo in $running) {
             $proc = Get-Process -Id $procInfo.ProcessId -ErrorAction SilentlyContinue
             if ($proc -and -not $proc.HasExited) {
                 Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                $forcedCount++
             }
+        }
+        if ($forcedCount -gt 0) {
+            Write-Warning "Force-terminated $forcedCount instance(s) after 2s wait (unsaved UI drafts may be lost; any in-flight batch will enter interrupt recovery on next launch)."
+        } else {
+            Write-Output 'Existing instance(s) exited gracefully.'
         }
         $waitExit = (Get-Date).AddSeconds(5)
         while ((Get-Date) -lt $waitExit) {

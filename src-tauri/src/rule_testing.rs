@@ -149,10 +149,6 @@ pub fn start(
     let rows = ops
         .into_iter()
         .map(|mut op| {
-            if op.state == "unmatched" {
-                op.reasons
-                    .push("条件不满足，或不在方案/规则的来源范围内".into());
-            }
             let explanation = advanced::explain(
                 &rule.condition,
                 entries[if op.original_source.is_empty() {
@@ -161,6 +157,27 @@ pub fn start(
                     &op.original_source
                 }],
             );
+            if op.state == "unmatched" {
+                if explanation.matched {
+                    let excluded_by_rule = !rule.settings.source_root_ids.is_empty()
+                        && !rule
+                            .settings
+                            .source_root_ids
+                            .iter()
+                            .any(|id| id == root_id);
+                    let excluded_by_profile = !profile.root_ids.is_empty()
+                        && !profile.root_ids.iter().any(|id| id == root_id);
+                    op.reasons.push(if excluded_by_rule {
+                        "条件已满足，但当前试算目录不在本规则的适用源目录范围内".into()
+                    } else if excluded_by_profile {
+                        "条件已满足，但当前试算目录不在所属方案的适用目录范围内".into()
+                    } else {
+                        "条件已满足，但未在当前来源范围内生效".into()
+                    });
+                } else {
+                    op.reasons.push("未满足规则匹配条件".into());
+                }
+            }
             Row {
                 operation: op,
                 explanation,
@@ -340,5 +357,67 @@ mod tests {
 
         // Reject path traversal
         assert!(inspect_sample(&c, "r1", "../outside.pdf", &rule).is_err());
+    }
+
+    #[test]
+    fn draft_test_distinguishes_condition_matched_but_out_of_root_scope() {
+        let dir1 = tempfile::tempdir().unwrap();
+        let dir2 = tempfile::tempdir().unwrap();
+        std::fs::write(dir1.path().join("report.pdf"), b"pdf-bytes").unwrap();
+        std::fs::write(dir1.path().join("note.txt"), b"txt-bytes").unwrap();
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT,payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
+        organizer::init(&c).unwrap();
+        let p1 = core::authorized(dir1.path()).unwrap();
+        let p2 = core::authorized(dir2.path()).unwrap();
+        c.execute(
+            "INSERT INTO roots VALUES('r1',?1,'输入')",
+            [p1.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO roots VALUES('r2',?1,'输入')",
+            [p2.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        let rule: core::Rule = serde_json::from_value(serde_json::json!({
+            "id": "rule-scope",
+            "name": "仅限 r2 的 PDF",
+            "enabled": true,
+            "priority": 100,
+            "condition": { "type": "extension", "value": "pdf" },
+            "targetFolder": "PDF归档",
+            "renameTemplate": "{stem}.{ext}",
+            "sourceRootIds": ["r2"]
+        }))
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let session = start(&c, "r1", &rule, &cancel).unwrap();
+        assert_eq!(session.matched, 0);
+        let pdf_row = session
+            .rows
+            .iter()
+            .find(|r| r.operation.source == "report.pdf")
+            .unwrap();
+        assert_eq!(pdf_row.operation.state, "unmatched");
+        assert!(pdf_row.explanation.matched);
+        assert!(pdf_row
+            .operation
+            .reasons
+            .iter()
+            .any(|msg| msg.contains("不在本规则的适用源目录范围内")));
+
+        let txt_row = session
+            .rows
+            .iter()
+            .find(|r| r.operation.source == "note.txt")
+            .unwrap();
+        assert_eq!(txt_row.operation.state, "unmatched");
+        assert!(!txt_row.explanation.matched);
+        assert!(txt_row
+            .operation
+            .reasons
+            .iter()
+            .any(|msg| msg.contains("未满足规则匹配条件")));
     }
 }

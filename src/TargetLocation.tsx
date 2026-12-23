@@ -3,7 +3,7 @@ import {useState,type ReactNode} from 'react';
 import {FolderOpen,ShieldCheck} from 'lucide-react';
 import {Select} from './Select';
 import {Modal} from './Modal';
-import {displayPath} from './Presentation';
+import {displayPath,formatRootLabel} from './Presentation';
 import {RootWriteAccess} from './RootWriteAccess';
 import type {Call,Root} from './domain';
 import './target-location.css';
@@ -19,7 +19,7 @@ export function TargetLocation({roots,sourceRootId,targetRootId,folder,call,onCh
  function cancel(){if(choice)void call('target_discard',{ticket:choice.ticket}).catch(()=>{});setChoice(null);setError('');}
  return <section className="target-location lh-target-loc">
   <div className="lh-target-row">
-   <Select className="lh-target-root" aria-label="目标授权目录" value={targetRootId||''} disabled={busy} onChange={e=>{setError('');setNotice('');onChange({targetRootId:e.target.value||null,targetFolder:folder});}}><option value="">当前文件夹</option>{missing&&<option value={targetRootId!}>原目标目录已失效 · 请重新选择</option>}{roots.map(r=><option key={r.id} value={r.id}>{r.name||displayPath(r.path)} · {r.access==='readWrite'?'读写':'只读'}</option>)}</Select>
+   <Select className="lh-target-root" aria-label="目标授权目录" value={targetRootId||''} disabled={busy} onChange={e=>{setError('');setNotice('');onChange({targetRootId:e.target.value||null,targetFolder:folder});}}><option value="">当前文件夹</option>{missing&&<option value={targetRootId!}>原目标目录已失效 · 请重新选择</option>}{roots.map(r=><option key={r.id} value={r.id} title={displayPath(r.path)}>{formatRootLabel(r,roots,{withAccess:true})}</option>)}</Select>
    <span className="lh-target-slash" aria-hidden="true">/</span>
    <span className="lh-target-folder-wrap"><input aria-label="目标文件夹" value={folder} disabled={busy} aria-invalid={!!invalid} placeholder="子文件夹，如 文档归档" onChange={e=>onChange({targetRootId:targetRootId||null,targetFolder:e.target.value})}/>{extraSlot}</span>
    <button type="button" className="lh-target-browse" disabled={busy} onClick={()=>void browse()}><FolderOpen size={13}/>选择文件夹…</button>

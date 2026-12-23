@@ -24,6 +24,36 @@ export function displayPath(path=''){
  if(path.startsWith('\\\\?\\UNC\\'))return '\\\\'+path.slice(8);
  return path.startsWith('\\\\?\\')?path.slice(4):path;
 }
+export function formatRootLabel(
+ root:{id:string;name?:string;path:string;access?:string},
+ allRoots:{id:string;name?:string;path:string}[],
+ opts?:{withAccess?:boolean},
+){
+ const baseOf=(r:{name?:string;path:string})=>{
+  const clean=displayPath(r.path);
+  return r.name||clean.split(/[\\/]+/).filter(Boolean).pop()||clean;
+ };
+ const parentOf=(r:{path:string})=>{
+  const parts=displayPath(r.path).split(/[\\/]+/).filter(Boolean);
+  return parts.length>=2?parts[parts.length-2]:'';
+ };
+ const base=baseOf(root);
+ const sameName=allRoots.filter(r=>baseOf(r)===base);
+ let label=base;
+ if(sameName.length>1){
+  const parent=parentOf(root);
+  if(parent){
+   const sameParent=sameName.filter(r=>parentOf(r)===parent);
+   label=sameParent.length>1?`${base}（${displayPath(root.path)}）`:`${base} · ${parent}`;
+  }else{
+   label=`${base}（${displayPath(root.path)}）`;
+  }
+ }
+ if(opts?.withAccess){
+  label+=` · ${root.access==='readWrite'?'读写':'只读'}`;
+ }
+ return label;
+}
 export function cleanTextPath(text=''){
  return text.replace(/\\\\\?\\UNC\\/g,'\\\\').replace(/\\\\\?\\/g,'');
 }

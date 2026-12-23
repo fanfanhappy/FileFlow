@@ -38,6 +38,12 @@ body,
   text-overflow: clip !important;
   flex-shrink: 0;
 }
+:root .app .panel-head.lh-tasks-bar .lh-tasks-tabs > button {
+  height: 100% !important;
+  min-height: 0 !important;
+  padding: 0 11px !important;
+  font-size: 12.5px !important;
+}
 :root .app .settings-header-more,
 :root .app .panel-head .panel-more-menu {
   display: inline-flex;

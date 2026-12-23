@@ -106,11 +106,13 @@ export function Sidebar({
      <span className="lh-side-item-label">文件夹监控</span>
      {!!attention?.monitorAttention&&<span className="lh-side-dot is-amber" data-testid="monitor-attention"/>}
     </button>
-    <button type="button" data-tour="nav-history" className={`lh-side-item${page==='history'||page==='exceptions'?' is-active':''}`} aria-current={page==='history'||page==='exceptions'?'page':undefined} aria-describedby="exception-nav-description" title={exceptionDescription} onClick={()=>onNavigate('history')}>
-     <History size={14} strokeWidth={1.75}/>
-     <span className="lh-side-item-label">历史与恢复</span>
-     {!!attention?.total&&<span className={`lh-side-meta-count${attention.urgent?' is-red':' is-amber'}`} data-testid="exception-count" title="点击直接查看异常中心" onClick={e=>{e.stopPropagation();onNavigate('exceptions');}}>{displayCount(attention.total)}</span>}
-    </button>
+    <div className={`lh-side-item-row${page==='history'||page==='exceptions'?' is-active':''}`}>
+     <button type="button" data-tour="nav-history" className={`lh-side-item${page==='history'||page==='exceptions'?' is-active':''}`} aria-current={page==='history'?'page':undefined} aria-describedby="exception-nav-description" title={exceptionDescription} onClick={()=>onNavigate('history')}>
+      <History size={14} strokeWidth={1.75}/>
+      <span className="lh-side-item-label">历史与恢复</span>
+     </button>
+     {!!attention?.total&&<button type="button" className={`lh-side-meta-count lh-side-count-btn${attention.urgent?' is-red':' is-amber'}`} data-testid="exception-count" aria-label={`查看异常中心（${displayCount(attention.total)} 项需关注）`} title="点击直接查看异常中心" onClick={()=>onNavigate('exceptions')}>{displayCount(attention.total)}</button>}
+    </div>
    </nav>
   </div>
 
