@@ -249,10 +249,7 @@ fn scan_latest(root_id: String, s: tauri::State<State>) -> Result<Option<Scan>, 
         .map_err(|e| e.to_string())?;
     let mut rows = q.query([root_id]).map_err(|e| e.to_string())?;
     match rows.next().map_err(|e| e.to_string())? {
-        Some(r) => {
-            let json: String = r.get(0).map_err(|e| e.to_string())?;
-            fileflow::compact_json::decode(&json).map(Some)
-        }
+        Some(r) => fileflow::compact_json::decode_col(r, 0).map(Some),
         None => Ok(None),
     }
 }

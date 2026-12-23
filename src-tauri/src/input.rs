@@ -383,12 +383,17 @@ pub async fn queue_preview(id: String, app: tauri::AppHandle) -> Result<organize
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(|_| "待确认任务不存在")?;
-        let payload: String = c
-            .query_row("SELECT payload FROM scans WHERE id=?1", [scan_id], |r| {
-                r.get(0)
-            })
-            .map_err(|_| "扫描记录已失效，请重新扫描")?;
-        let old: core::Scan = fileflow::compact_json::decode(&payload)?;
+        let old: core::Scan = {
+            let mut stmt = c
+                .prepare("SELECT payload FROM scans WHERE id=?1")
+                .map_err(|e| e.to_string())?;
+            let mut rows = stmt.query([scan_id]).map_err(|e| e.to_string())?;
+            let row = rows
+                .next()
+                .map_err(|e| e.to_string())?
+                .ok_or("扫描记录已失效，请重新扫描")?;
+            fileflow::compact_json::decode_col(row, 0)?
+        };
         let (scan, full) = fileflow::freshness::refresh(&c, &old, &AtomicBool::new(false))?;
         fileflow::freshness::complete(&scan)?;
         fileflow::freshness::store(&c, &scan, full)?;

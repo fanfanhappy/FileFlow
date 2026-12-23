@@ -4,14 +4,15 @@ use rusqlite::params;
 use std::{path::Path, sync::atomic::Ordering};
 use tauri::Manager;
 fn report(c: &rusqlite::Connection, id: &str) -> Result<duplicates::Report, String> {
-    let payload: String = c
-        .query_row(
-            "SELECT payload FROM duplicate_reports WHERE id=?1",
-            [id],
-            |r| r.get(0),
-        )
-        .map_err(|_| "检测结果不存在或目录已撤销授权")?;
-    fileflow::compact_json::decode(&payload)
+    let mut stmt = c
+        .prepare("SELECT payload FROM duplicate_reports WHERE id=?1")
+        .map_err(|e| e.to_string())?;
+    let mut rows = stmt.query([id]).map_err(|e| e.to_string())?;
+    let row = rows
+        .next()
+        .map_err(|e| e.to_string())?
+        .ok_or("检测结果不存在或目录已撤销授权")?;
+    fileflow::compact_json::decode_col(row, 0)
 }
 #[tauri::command]
 pub async fn duplicates_start(

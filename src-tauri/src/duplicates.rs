@@ -574,14 +574,17 @@ pub fn isolation_preview(
     if verified != selected {
         return Err("选择包含检测结果之外的文件".into());
     }
-    let payload: String = c
-        .query_row(
-            "SELECT payload FROM scans WHERE id=?1",
-            [&report.scan_id],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    let mut scan: Scan = crate::compact_json::decode(&payload)?;
+    let mut scan: Scan = {
+        let mut stmt = c
+            .prepare("SELECT payload FROM scans WHERE id=?1")
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt.query([&report.scan_id]).map_err(|e| e.to_string())?;
+        let row = rows
+            .next()
+            .map_err(|e| e.to_string())?
+            .ok_or("扫描快照不存在")?;
+        crate::compact_json::decode_col(row, 0)?
+    };
     scan.id = uuid::Uuid::new_v4().to_string();
     scan.entries
         .retain(|e| e.path.is_empty() || selected.contains(&e.path));

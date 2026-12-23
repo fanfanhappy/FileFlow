@@ -295,11 +295,13 @@ pub fn change(
                 ))?;
             }
             sql(tx.execute("UPDATE batches SET status='discarded' WHERE status='preview' AND (json_extract(payload,'$.rootId')=?1 OR id IN (SELECT batch_id FROM operations WHERE json_extract(payload,'$.sourceRootId')=?1 OR json_extract(payload,'$.targetRootId')=?1))",[&root.id]))?;
+            organizer::prune_all_inactive_preview_operations(&tx);
             sql(tx.execute("DELETE FROM roots WHERE id=?1", [&root.id]))?;
         } else if root.access != action {
             organizer::set_access(&tx, &root.id, action, true)?;
             record(&tx, root, "permission", action)?;
             sql(tx.execute("UPDATE batches SET status='discarded' WHERE status='preview' AND (json_extract(payload,'$.rootId')=?1 OR id IN (SELECT batch_id FROM operations WHERE json_extract(payload,'$.sourceRootId')=?1 OR json_extract(payload,'$.targetRootId')=?1))",[&root.id]))?;
+            organizer::prune_all_inactive_preview_operations(&tx);
         }
     }
     sql(tx.commit())?;
@@ -402,6 +404,7 @@ pub fn relocate(
     }
     organizer::set_access(&tx, &selected.id, "readOnly", true)?;
     sql(tx.execute("UPDATE batches SET status='discarded' WHERE status='preview' AND (json_extract(payload,'$.rootId')=?1 OR id IN(SELECT batch_id FROM operations WHERE json_extract(payload,'$.sourceRootId')=?1 OR json_extract(payload,'$.targetRootId')=?1))",[&selected.id]))?;
+    organizer::prune_all_inactive_preview_operations(&tx);
     record(
         &tx,
         &current.root,

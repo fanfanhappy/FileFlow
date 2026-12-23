@@ -33,6 +33,11 @@ impl Default for Policy {
         }
     }
 }
+fn meta_json(col: &str) -> String {
+    format!(
+        "CASE WHEN typeof({col})='blob' AND substr({col},1,5)=X'46465A320A' AND instr({col},X'00')>6 THEN CAST(substr({col},6,instr({col},X'00')-6) AS TEXT) ELSE {col} END"
+    )
+}
 pub fn init(c: &Connection) -> Result<()> {
     let tx = sql(c.unchecked_transaction())?;
     sql(tx.execute_batch("CREATE TABLE IF NOT EXISTS record_meta(kind TEXT NOT NULL,id TEXT NOT NULL,created INTEGER NOT NULL,changed INTEGER NOT NULL,revision INTEGER NOT NULL DEFAULT 1,pinned INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0,purpose TEXT NOT NULL DEFAULT 'unknown',scope TEXT NOT NULL DEFAULT '',PRIMARY KEY(kind,id));
@@ -62,9 +67,12 @@ pub fn init(c: &Connection) -> Result<()> {
         sql(tx.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS attention_operation_{} AFTER {event} ON operations BEGIN UPDATE record_meta SET revision=revision+1 WHERE kind='batches' AND id={row}.batch_id AND EXISTS(SELECT 1 FROM batches b WHERE b.id={row}.batch_id AND json_extract(b.payload,'$.attentionReview') IS NOT NULL);END;",event.to_lowercase())))?;
     }
     // Existing timestamps are preserved. Unknown scope is deliberately not guessed.
-    sql(tx.execute_batch("UPDATE record_meta SET purpose='duplicates',scope='full' WHERE kind='scans' AND purpose='unknown' AND id IN(SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.scanId') END FROM duplicate_reports);
-      DELETE FROM operations WHERE state='unmatched' AND batch_id IN (SELECT id FROM batches WHERE status IN ('discarded','superseded'));
-      CREATE TABLE IF NOT EXISTS monitor_record_state(monitor_id TEXT PRIMARY KEY,signature TEXT NOT NULL);"))?;
+    let dup_meta = meta_json("payload");
+    sql(tx.execute_batch(&format!(
+        "UPDATE record_meta SET purpose='duplicates',scope='full' WHERE kind='scans' AND purpose='unknown' AND id IN(SELECT CASE WHEN json_valid({dup_meta}) THEN json_extract({dup_meta},'$.scanId') END FROM duplicate_reports);
+      DELETE FROM operations WHERE receipt IS NULL AND undo_receipt IS NULL AND state IN ('unmatched','ready','blocked','conflict') AND batch_id IN (SELECT id FROM batches WHERE status IN ('discarded','superseded'));
+      CREATE TABLE IF NOT EXISTS monitor_record_state(monitor_id TEXT PRIMARY KEY,signature TEXT NOT NULL);"
+    )))?;
     sql(tx.commit())
 }
 pub fn tag_scan(c: &Connection, id: &str, purpose: &str, scope: &str) -> Result<()> {
@@ -192,7 +200,10 @@ fn string_set(c: &Connection, query: &str) -> Result<HashSet<String>> {
     values
 }
 fn refs(c: &Connection, table: &str, key: &str, skip: &HashSet<String>) -> Result<HashSet<String>> {
-    let mut q=sql(c.prepare(&format!("SELECT id,CASE WHEN json_valid(payload) THEN json_extract(payload,'$.{key}') END FROM {table}")))?;
+    let mj = meta_json("payload");
+    let mut q = sql(c.prepare(&format!(
+        "SELECT id,CASE WHEN json_valid({mj}) THEN json_extract({mj},'$.{key}') END FROM {table}"
+    )))?;
     let rows = sql(q.query_map([], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
     }))?;
@@ -207,13 +218,53 @@ fn refs(c: &Connection, table: &str, key: &str, skip: &HashSet<String>) -> Resul
     }
     Ok(result)
 }
+fn active_batch_refs(c: &Connection, skip: &HashSet<String>) -> Result<HashSet<String>> {
+    let mut q = sql(c.prepare(
+        "SELECT id,CASE WHEN json_valid(payload) THEN json_extract(payload,'$.scanId') END FROM batches WHERE status IN ('preview','discarded','superseded')",
+    ))?;
+    let rows = sql(q.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+    }))?;
+    let mut result = HashSet::new();
+    for row in rows {
+        let (id, value) = sql(row)?;
+        if !skip.contains(&format!("batches:{id}")) {
+            if let Some(v) = value {
+                result.insert(v);
+            }
+        }
+    }
+    Ok(result)
+}
 fn rows(c: &Connection, table: &str, now: u64) -> Result<(Vec<Row>, bool)> {
-    let (root,status,expires)=match table{
-        "scans"=>("t.root_id","CASE WHEN NOT json_valid(t.payload) THEN 'incomplete' WHEN COALESCE(json_extract(t.payload,'$.cancelled'),1)=0 AND COALESCE(json_array_length(t.payload,'$.warnings'),0)=0 THEN 'complete' ELSE 'incomplete' END","0"),"duplicate_reports"=>("t.root_id","CASE WHEN NOT json_valid(t.payload) THEN 'incomplete' WHEN COALESCE(json_extract(t.payload,'$.cancelled'),1)=0 THEN 'complete' ELSE 'incomplete' END","0"),
-        "queue"=>("t.root_id","t.state","0"),
-        "batches"=>("CASE WHEN json_valid(t.payload) THEN COALESCE(json_extract(t.payload,'$.rootId'),'') ELSE '' END","t.status","CASE WHEN json_valid(t.payload) THEN COALESCE(json_extract(t.payload,'$.expiresAt'),0) ELSE 0 END"),
-        "folder_runs"=>("t.monitor_id","CASE WHEN json_valid(t.payload) THEN COALESCE(json_extract(t.payload,'$.status'),'') ELSE '' END","0"),
-        _=>("CASE WHEN json_valid(t.payload) THEN COALESCE(json_extract(t.payload,'$.rootId'),'') ELSE '' END","''","0")
+    let mj = meta_json("t.payload");
+    let (root, status, expires): (String, String, String) = match table {
+        "scans" => (
+            "t.root_id".into(),
+            format!("CASE WHEN NOT json_valid({mj}) THEN 'incomplete' WHEN COALESCE(json_extract({mj},'$.cancelled'),1)=0 AND COALESCE(json_array_length({mj},'$.warnings'),0)=0 THEN 'complete' ELSE 'incomplete' END"),
+            "0".into(),
+        ),
+        "duplicate_reports" => (
+            "t.root_id".into(),
+            format!("CASE WHEN NOT json_valid({mj}) THEN 'incomplete' WHEN COALESCE(json_extract({mj},'$.cancelled'),1)=0 THEN 'complete' ELSE 'incomplete' END"),
+            "0".into(),
+        ),
+        "queue" => ("t.root_id".into(), "t.state".into(), "0".into()),
+        "batches" => (
+            "CASE WHEN json_valid(t.payload) THEN COALESCE(json_extract(t.payload,'$.rootId'),'') ELSE '' END".into(),
+            "t.status".into(),
+            "CASE WHEN json_valid(t.payload) THEN COALESCE(json_extract(t.payload,'$.expiresAt'),0) ELSE 0 END".into(),
+        ),
+        "folder_runs" => (
+            "t.monitor_id".into(),
+            "CASE WHEN json_valid(t.payload) THEN COALESCE(json_extract(t.payload,'$.status'),'') ELSE '' END".into(),
+            "0".into(),
+        ),
+        _ => (
+            format!("CASE WHEN json_valid({mj}) THEN COALESCE(json_extract({mj},'$.rootId'),'') ELSE '' END"),
+            "''".into(),
+            "0".into(),
+        ),
     };
     let size = if table == "batches" {
         "length(CAST(t.payload AS BLOB))+COALESCE((SELECT SUM(length(CAST(o.payload AS BLOB))+COALESCE(length(CAST(o.receipt AS BLOB)),0)+COALESCE(length(CAST(o.undo_receipt AS BLOB)),0)+COALESCE(length(CAST(o.error AS BLOB)),0)) FROM operations o WHERE o.batch_id=t.id),0)"
@@ -222,10 +273,12 @@ fn rows(c: &Connection, table: &str, now: u64) -> Result<(Vec<Row>, bool)> {
     } else {
         "length(CAST(t.payload AS BLOB))"
     };
-    let valid = if table == "queue" {
-        "1"
+    let valid: String = if table == "queue" {
+        "1".into()
+    } else if matches!(table, "scans" | "duplicate_reports" | "preview_snapshots") {
+        format!("json_valid({mj})")
     } else {
-        "json_valid(t.payload)"
+        "json_valid(t.payload)".into()
     };
     let created = if table == "folder_runs" {
         "t.created"
@@ -296,8 +349,16 @@ pub fn inventory(c: &Connection, now: u64) -> Result<Inventory> {
     let mut has_more = false;
     let mut planned = HashSet::new();
     let mut ranks: HashMap<String, u64> = HashMap::new();
-    let unknown_refs:bool=sql(c.query_row("SELECT EXISTS(SELECT 1 FROM batches WHERE NOT json_valid(payload) OR (CASE WHEN json_valid(payload) THEN json_extract(payload,'$.scanId') IS NULL ELSE 1 END)) OR EXISTS(SELECT 1 FROM duplicate_reports WHERE NOT json_valid(payload) OR (CASE WHEN json_valid(payload) THEN json_extract(payload,'$.scanId') IS NULL ELSE 1 END))",[],|r|r.get(0)))?;
+    let dup_meta = meta_json("payload");
+    let unknown_refs: bool = sql(c.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM batches WHERE NOT json_valid(payload) OR (CASE WHEN json_valid(payload) THEN json_extract(payload,'$.scanId') IS NULL ELSE 1 END)) OR EXISTS(SELECT 1 FROM duplicate_reports WHERE NOT json_valid({dup_meta}) OR (CASE WHEN json_valid({dup_meta}) THEN json_extract({dup_meta},'$.scanId') IS NULL ELSE 1 END))"
+        ),
+        [],
+        |r| r.get(0),
+    ))?;
     let mut batch_refs = HashSet::new();
+    let mut active_scan_batch_refs = HashSet::new();
     let mut queue_refs = HashSet::new();
     let mut report_refs = HashSet::new();
     let full_complete_roots: HashSet<String> = all
@@ -315,6 +376,7 @@ pub fn inventory(c: &Connection, now: u64) -> Result<Inventory> {
         ) && previous_kind != row.kind
         {
             batch_refs = refs(c, "batches", "scanId", &planned)?;
+            active_scan_batch_refs = active_batch_refs(c, &planned)?;
             queue_refs.clear();
             let mut q = sql(c.prepare("SELECT id,scan_id FROM queue"))?;
             for r in sql(q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))))?
@@ -420,31 +482,45 @@ pub fn inventory(c: &Connection, now: u64) -> Result<Inventory> {
                     }
                 }
                 "duplicate_reports" => {
-                    let scan:Option<String>=sql(c.query_row("SELECT json_extract(payload,'$.scanId') FROM duplicate_reports WHERE id=?1",[&row.id],|r|r.get(0)))?;
+                    let scan: Option<String> = sql(c.query_row(
+                        &format!("SELECT json_extract({dup_meta},'$.scanId') FROM duplicate_reports WHERE id=?1"),
+                        [&row.id],
+                        |r| r.get(0),
+                    ))?;
                     if scan
                         .as_ref()
-                        .is_some_and(|id| batch_refs.contains(id) || queue_refs.contains(id))
+                        .is_some_and(|id| active_scan_batch_refs.contains(id) || queue_refs.contains(id))
                     {
                         reason = Some("查重结果仍被计划引用");
                     } else if row.status == "incomplete" && !old(p.preview_days) {
                         reason = Some("未完成检测结果诊断期");
                     } else if rank == 1 {
                         reason = Some("最新可用检测结果");
-                    } else if old(p.snapshot_days) || rank > p.snapshot_keep {
-                        action = Some(("delete", "旧查重缓存超过保留期限或份数"));
+                    } else if old(p.snapshot_days) || rank > 1 {
+                        action = Some(("delete", "已有更新的查重结果，旧查重缓存可回收"));
                     }
                 }
                 "scans" | "preview_snapshots" => {
+                    let scan_batch_refs = if row.kind == "preview_snapshots" {
+                        &batch_refs
+                    } else {
+                        &active_scan_batch_refs
+                    };
+                    let effective_keep = if row.kind == "scans" && row.purpose == "duplicates" {
+                        1
+                    } else {
+                        p.snapshot_keep
+                    };
                     if row.purpose == "unknown"
                         && row.kind == "scans"
                         && (row.status != "complete" || !full_complete_roots.contains(&row.root))
                     {
                         reason = Some("旧版或未知扫描范围，保守保留");
-                    } else if batch_refs.contains(&row.id)
+                    } else if scan_batch_refs.contains(&row.id)
                         || queue_refs.contains(&row.id)
                         || report_refs.contains(&row.id)
                     {
-                        reason = Some("扫描仍被预览、历史、待办或查重引用");
+                        reason = Some("扫描仍被预览、待办或查重引用");
                     } else if row.status == "incomplete" && !old(p.preview_days) {
                         reason = Some("未完成扫描结果诊断期");
                     } else if row.kind == "scans"
@@ -462,7 +538,7 @@ pub fn inventory(c: &Connection, now: u64) -> Result<Inventory> {
                         p.preview_days
                     } else {
                         p.snapshot_days
-                    }) || (row.kind == "scans" && rank > p.snapshot_keep)
+                    }) || (row.kind == "scans" && rank > effective_keep)
                     {
                         action = Some(("delete", "无引用缓存超过保留期限或份数"));
                     }
@@ -528,6 +604,67 @@ pub fn inventory(c: &Connection, now: u64) -> Result<Inventory> {
             });
             p.records += 1;
             p.bytes += row.bytes;
+        }
+    }
+    // Derived per-root search index: disposable cache that rebuilds on next scan.
+    let has_search_index: bool = sql(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='scan_search_meta')",
+        [],
+        |r| r.get(0),
+    ))?;
+    if has_search_index {
+        let mut q = sql(c.prepare(
+            "SELECT m.root_id, m.scan_id, COUNT(e.rowid), COALESCE(SUM(length(CAST(e.path AS BLOB))+length(CAST(e.name_key AS BLOB))+length(CAST(e.category AS BLOB))+48),0), COALESCE(rm.revision,1) \
+             FROM scan_search_meta m \
+             LEFT JOIN scan_search_entries e ON e.root_id=m.root_id \
+             LEFT JOIN record_meta rm ON rm.kind='scans' AND rm.id=m.scan_id \
+             GROUP BY m.root_id, m.scan_id \
+             ORDER BY m.root_id",
+        ))?;
+        let index_rows = sql(q.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, u64>(2)?,
+                r.get::<_, u64>(3)?,
+                r.get::<_, u64>(4)?,
+            ))
+        }))?;
+        for row in index_rows {
+            let (root_id, scan_id, entry_count, est_bytes, scan_rev) = sql(row)?;
+            let g = groups
+                .entry("scan_search_meta".into())
+                .or_insert_with(|| Group {
+                    kind: "scan_search_meta".into(),
+                    label: "目录搜索索引".into(),
+                    ..Group::default()
+                });
+            g.records += 1;
+            g.bytes += est_bytes;
+            if leases.contains(&format!("scans:{scan_id}")) {
+                g.protected_records += 1;
+                let pr = protect
+                    .entry("当前页面正在使用目录搜索索引".into())
+                    .or_insert_with(|| Protection {
+                        reason: "当前页面正在使用目录搜索索引".into(),
+                        ..Protection::default()
+                    });
+                pr.records += 1;
+                pr.bytes += est_bytes;
+            } else if candidates.len() < 5000 {
+                g.reclaimable_records += 1;
+                g.reclaimable_bytes += est_bytes;
+                candidates.push(Candidate {
+                    kind: "scan_search_meta".into(),
+                    id: root_id,
+                    revision: scan_rev.saturating_add(entry_count),
+                    bytes: est_bytes,
+                    action: "delete".into(),
+                    reason: "派生目录检索索引，下次扫描自动重建".into(),
+                });
+            } else {
+                has_more = true;
+            }
         }
     }
     // These tables are counted but never offered as cache candidates.
@@ -656,6 +793,17 @@ pub fn execute(
                 params![row.kind, row.id],
             ))?;
             result.archived += 1;
+        } else if row.kind == "scan_search_meta" {
+            let _ = sql(tx.execute(
+                "DELETE FROM scan_search_entries WHERE root_id=?1",
+                [&row.id],
+            ))?;
+            let n = sql(tx.execute(
+                "DELETE FROM scan_search_meta WHERE root_id=?1",
+                [&row.id],
+            ))?;
+            result.deleted += n as u64;
+            result.estimated_bytes += row.bytes;
         } else if matches!(
             row.kind.as_str(),
             "batches"
@@ -719,17 +867,17 @@ pub fn pin(c: &Connection, kind: &str, id: &str, value: bool) -> Result<()> {
     Ok(())
 }
 
-/// Prunes discarded/superseded unmatched preview rows and transparently
-/// compresses legacy large plain-JSON scan & duplicate payloads before VACUUM.
+/// Transparently upgrades legacy plain-JSON and v1 Base64 scan & duplicate
+/// payloads into compact v2 binary DEFLATE blobs before VACUUM.
 pub fn shrink_legacy_payloads(c: &mut Connection) -> Result<u64> {
     let mut updated = 0u64;
     let tx = sql(c.transaction_with_behavior(TransactionBehavior::Immediate))?;
     for table in ["scans", "preview_snapshots", "duplicate_reports"] {
         let mut last = i64::MIN;
         loop {
-            // Bound memory to one large legacy payload instead of reading the whole table.
+            // Bound memory to one large legacy text payload instead of reading the whole table.
             let mut q = sql(tx.prepare(&format!(
-                "SELECT rowid, payload FROM {table} WHERE rowid>?1 AND length(CAST(payload AS BLOB)) > 16384 AND substr(ltrim(payload), 1, 8) != '{{\"_ffz\":' ORDER BY rowid LIMIT 1"
+                "SELECT rowid, payload FROM {table} WHERE rowid>?1 AND typeof(payload)='text' AND length(CAST(payload AS BLOB)) > 4096 ORDER BY rowid LIMIT 1"
             )))?;
             let mut rows = sql(q.query([last]))?;
             let Some(row) = sql(rows.next())? else { break };
@@ -746,7 +894,7 @@ pub fn shrink_legacy_payloads(c: &mut Connection) -> Result<u64> {
                     .and_then(|scan| crate::compact_json::encode_scan(&scan))
             };
             if let Ok(encoded) = encoded {
-                if encoded.len() + 256 < payload.len() {
+                if encoded.is_v2_blob() && encoded.len() + 256 < payload.len() {
                     sql(tx.execute(
                         &format!("UPDATE {table} SET payload=?1 WHERE rowid=?2"),
                         params![encoded, rowid],
@@ -818,16 +966,90 @@ mod tests {
             .unwrap(),
             1
         );
-        let payload: String = c
-            .query_row("SELECT payload FROM scans WHERE id='s2'", [], |r| r.get(0))
+        let decoded: core::Scan = c
+            .query_row("SELECT payload FROM scans WHERE id='s2'", [], |r| {
+                Ok(crate::compact_json::decode_col::<core::Scan>(r, 0).unwrap())
+            })
             .unwrap();
-        assert_eq!(
-            crate::compact_json::decode::<core::Scan>(&payload)
-                .unwrap()
-                .warnings,
-            vec!["sample warning".repeat(4000)]
-        );
+        assert_eq!(decoded.warnings, vec!["sample warning".repeat(4000)]);
         assert_eq!(shrink_legacy_payloads(&mut c).unwrap(), 0);
+    }
+    #[test]
+    fn completed_history_does_not_pin_full_scans_and_duplicate_reports_keep_latest_one() {
+        let c = db();
+        let now = core::now();
+        let mut p = Policy::default();
+        p.snapshot_keep = 3;
+        set_policy(&c, &p, false).unwrap();
+        // Completed history batch pointing at old full scan s_old must NOT pin s_old once s_new exists.
+        scan(&c, "s_old", now - 2 * 86400);
+        scan(&c, "s_mid1", now - 3600);
+        scan(&c, "s_mid2", now - 1800);
+        scan(&c, "s_new", now);
+        batch(&c, "done_hist", "s_old", "completed", now - 2 * 86400);
+        c.execute(
+            "INSERT INTO operations VALUES('op1','done_hist',0,'done','{}','receipt',NULL,NULL)",
+            [],
+        )
+        .unwrap();
+        // Two duplicate reports + two duplicates scans: only latest 1 should stay even when snapshot_keep=3.
+        scan(&c, "d_scan_old", now - 300);
+        tag_scan(&c, "d_scan_old", "duplicates", "full").unwrap();
+        scan(&c, "d_scan_new", now - 100);
+        tag_scan(&c, "d_scan_new", "duplicates", "full").unwrap();
+        c.execute(
+            "INSERT INTO duplicate_reports VALUES('dr_old','r',?1,?2)",
+            params![
+                json!({"rootId":"r","scanId":"d_scan_old","cancelled":false}).to_string(),
+                now - 300
+            ],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO duplicate_reports VALUES('dr_new','r',?1,?2)",
+            params![
+                json!({"rootId":"r","scanId":"d_scan_new","cancelled":false}).to_string(),
+                now - 100
+            ],
+        )
+        .unwrap();
+
+        let inv = inventory(&c, now).unwrap();
+        assert!(inv.candidates.iter().any(|r| r.kind == "scans" && r.id == "s_old"));
+        assert!(inv.candidates.iter().any(|r| r.kind == "duplicate_reports" && r.id == "dr_old"));
+        assert!(inv.candidates.iter().any(|r| r.kind == "scans" && r.id == "d_scan_old"));
+        assert!(!inv.candidates.iter().any(|r| r.id == "dr_new" || r.id == "d_scan_new" || r.id == "done_hist"));
+    }
+    #[test]
+    fn search_index_is_reported_leased_and_cleanable_via_retention() {
+        let mut c = db();
+        c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        crate::scan_index::init(&c).unwrap();
+        let now = core::now();
+        scan(&c, "s1", now);
+        c.execute("INSERT INTO scan_search_meta VALUES('r','s1')", [])
+            .unwrap();
+        c.execute(
+            "INSERT INTO scan_search_entries(root_id,path,name_key,directory,category,size,files,modified) VALUES('r','docs/a.pdf','a.pdf',0,'document',120,0,?1)",
+            [now],
+        )
+        .unwrap();
+        // While leased, index is protected.
+        let owner = uuid::Uuid::new_v4().to_string();
+        hold(&c, &owner, &[("scans".into(), "s1".into())], now).unwrap();
+        let leased = inventory(&c, now).unwrap();
+        assert!(leased.groups.iter().any(|g| g.kind == "scan_search_meta" && g.protected_records == 1));
+        assert!(!leased.candidates.iter().any(|r| r.kind == "scan_search_meta"));
+        // Once unleased, index becomes cleanable and execute cascades cleanly.
+        hold(&c, &owner, &[], now).unwrap();
+        let inv = inventory(&c, now).unwrap();
+        assert!(inv.candidates.iter().any(|r| r.kind == "scan_search_meta" && r.id == "r"));
+        let outcome = execute(&mut c, "clean-idx", &inv.candidates, &inv.policy, true, false, now).unwrap();
+        assert!(outcome.deleted >= 1);
+        assert_eq!(
+            c.query_row("SELECT COUNT(*) FROM scan_search_entries", [], |r| r.get::<_, u64>(0)).unwrap(),
+            0
+        );
     }
     #[test]
     fn inventory_counts_actual_schema_and_keeps_latest_scope_and_unknown_legacy() {

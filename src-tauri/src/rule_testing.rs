@@ -203,26 +203,25 @@ pub fn sample_files(c: &Connection, root_id: &str, limit: usize) -> Result<Vec<S
         .iter()
         .find(|r| r.id == root_id)
         .ok_or("目录未授权或已撤销授权")?;
-    let latest_payload: Option<String> = c
-        .query_row(
-            "SELECT payload FROM scans WHERE root_id=?1 ORDER BY timestamp DESC,rowid DESC LIMIT 1",
-            [root_id],
-            |r| r.get(0),
-        )
-        .ok();
-    if let Some(payload) = latest_payload {
-        if let Ok(scan) = crate::compact_json::decode::<core::Scan>(&payload) {
-            let mut files: Vec<String> = scan
-                .entries
-                .into_iter()
-                .filter(|e| !e.directory && !e.path.is_empty())
-                .take(cap)
-                .map(|e| e.path)
-                .collect();
-            if !files.is_empty() {
-                files.sort();
-                return Ok(files);
-            }
+    let latest_scan: Option<core::Scan> = c
+        .prepare("SELECT payload FROM scans WHERE root_id=?1 ORDER BY timestamp DESC,rowid DESC LIMIT 1")
+        .ok()
+        .and_then(|mut stmt| {
+            let mut rows = stmt.query([root_id]).ok()?;
+            let row = rows.next().ok()??;
+            crate::compact_json::decode_col::<core::Scan>(row, 0).ok()
+        });
+    if let Some(scan) = latest_scan {
+        let mut files: Vec<String> = scan
+            .entries
+            .into_iter()
+            .filter(|e| !e.directory && !e.path.is_empty())
+            .take(cap)
+            .map(|e| e.path)
+            .collect();
+        if !files.is_empty() {
+            files.sort();
+            return Ok(files);
         }
     }
     let guard = secure::pin_root(Path::new(&root.path))?;

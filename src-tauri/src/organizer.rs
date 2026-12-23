@@ -801,6 +801,7 @@ pub(crate) fn create_custom_preview_with_metadata(
             "UPDATE batches SET status='superseded' WHERE id=?1 AND status='preview'",
             [old],
         ))?;
+        prune_unexecuted_operations(&tx, old);
     }
     sql(tx.commit())?;
     page(
@@ -1116,6 +1117,20 @@ pub fn resume_preview(c: &mut Connection, id: &str) -> Result<Page> {
         "all",
     )
 }
+/// Clears unexecuted preview operation rows from discarded/superseded batches.
+/// Never touches any row with execution/undo receipts or active/completed states.
+pub fn prune_unexecuted_operations(c: &Connection, batch_id: &str) {
+    let _ = c.execute(
+        "DELETE FROM operations WHERE batch_id=?1 AND receipt IS NULL AND undo_receipt IS NULL AND state IN ('unmatched','ready','blocked','conflict')",
+        [batch_id],
+    );
+}
+pub fn prune_all_inactive_preview_operations(c: &Connection) {
+    let _ = c.execute(
+        "DELETE FROM operations WHERE receipt IS NULL AND undo_receipt IS NULL AND state IN ('unmatched','ready','blocked','conflict') AND batch_id IN (SELECT id FROM batches WHERE status IN ('discarded','superseded'))",
+        [],
+    );
+}
 pub fn discard_preview(c: &Connection, id: &str) -> Result<()> {
     if sql(c.execute(
         "UPDATE batches SET status='discarded' WHERE id=?1 AND status='preview'",
@@ -1124,10 +1139,7 @@ pub fn discard_preview(c: &Connection, id: &str) -> Result<()> {
     {
         return Err("任务已执行或不再是待确认预览".into());
     }
-    let _ = c.execute(
-        "DELETE FROM operations WHERE batch_id=?1 AND state='unmatched'",
-        [id],
-    );
+    prune_unexecuted_operations(c, id);
     Ok(())
 }
 pub fn regenerate_preview(c: &mut Connection, id: &str) -> Result<Page> {
@@ -1143,12 +1155,14 @@ pub fn rebuild_preview(c: &mut Connection, id: &str, token: Option<&str>) -> Res
     } else if b.status != "preview" {
         return Err("只能重新生成尚未执行的预览".into());
     }
-    let payload: String = sql(c.query_row(
-        "SELECT payload FROM scans WHERE id=?1 UNION ALL SELECT payload FROM preview_snapshots WHERE id=?1 LIMIT 1",
-        [&b.scan_id],
-        |r| r.get(0),
-    ))?;
-    let old: Scan = crate::compact_json::decode(&payload)?;
+    let old: Scan = {
+        let mut stmt = sql(c.prepare(
+            "SELECT payload FROM scans WHERE id=?1 UNION ALL SELECT payload FROM preview_snapshots WHERE id=?1 LIMIT 1",
+        ))?;
+        let mut rows = sql(stmt.query([&b.scan_id]))?;
+        let row = sql(rows.next())?.ok_or("原扫描快照已清理，请重新扫描后生成预览")?;
+        crate::compact_json::decode_col(row, 0)?
+    };
     let custom: Option<String> = sql(c.query_row(
         "SELECT (SELECT rules FROM preview_sources WHERE batch_id=?1)",
         [id],
@@ -1175,10 +1189,7 @@ pub fn rebuild_preview(c: &mut Connection, id: &str, token: Option<&str>) -> Res
         "UPDATE batches SET status='superseded' WHERE id=?1 AND status='preview'",
         [id],
     ))?;
-    let _ = c.execute(
-        "DELETE FROM operations WHERE batch_id=?1 AND state='unmatched'",
-        [id],
-    );
+    prune_unexecuted_operations(c, id);
     Ok(result)
 }
 fn write_receipt(c: &Connection, id: &str, receipt: &Receipt, undo: bool) -> Result<()> {
