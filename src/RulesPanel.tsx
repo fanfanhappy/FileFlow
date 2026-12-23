@@ -2,6 +2,7 @@ import {useRuleSort} from './useRuleSort';
 import './rule-sort.css';
 import {useEditSession} from './EditSessions';
 import {TargetLocation} from './TargetLocation';
+import {RootWriteAccess} from './RootWriteAccess';
 import {TemplatePreview} from './TemplatePreview';
 import {Select} from './Select';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
@@ -26,7 +27,7 @@ type RuleHitSummary={ruleId:string;ruleName:string;enabled:boolean;matched:numbe
 type ProfileSimulation={rootId:string;rootName:string;totalFiles:number;matchedFiles:number;unmatchedFiles:number;skipped:number;scannedAt:number;byRule:RuleHitSummary[];unmatchedSamples:string[]};
 type RuleWarning={kind:'catchall'|'shadowed'|'duplicate';message:string;fix?:'toBottom'|'above';targetRuleId?:string};
 type CopySource={profileId:string;label:string;kind:'folder'|'profile';count:number};
-type Props={onFolderChange?:(id:string)=>void;profileManagerRequest?:{tab:'settings'|'templates'|'backups';revision:number};draftSeed?:DraftSeed;onDraftSeedHandled?:()=>void;openRequest?:{id:string|null;name:string;revision:number};returnTaskLabel?:string;onReturnTask?:()=>Promise<void>;onPreviewProfile?:(targetRootId?:string)=>void;onRootsChange?:(roots:Root[])=>void;defaults?:SettingsValues;active:boolean;rules:Rule[];roots:Root[];rootId:string;activeFolderName?:string;folderEmptyMode?:boolean;sharedRootNames?:string[];copySources?:CopySource[];onCopyRulesFromSource?:(sourceProfileId:string,sourceLabel:string)=>Promise<void>;onImportTemplateIntoFolder?:(templateId:string)=>Promise<void>;onDuplicateAsDedicated?:()=>Promise<void>;profiles:Profile[];profileId:string;call:Call;onProfileChange:(id:string)=>void;onRefresh:()=>Promise<void>;onSave:(rule:Rule)=>Promise<void>;onDelete:(id:string)=>Promise<void>;onToggle:(id:string,enabled:boolean)=>Promise<Rule>;onDuplicate:(id:string)=>Promise<void>};
+type Props={onFolderChange?:(id:string)=>void;profileManagerRequest?:{tab:'settings'|'templates'|'backups';revision:number};draftSeed?:DraftSeed;onDraftSeedHandled?:()=>void;openRequest?:{id:string|null;name:string;revision:number};returnTaskLabel?:string;onReturnTask?:()=>Promise<void>;onPreviewProfile?:(targetRootId?:string)=>void;onRootsChange?:(roots:Root[])=>void;defaults?:SettingsValues;active:boolean;rules:Rule[];roots:Root[];rootId:string;activeFolderName?:string;folderEmptyMode?:boolean;sharedRootNames?:string[];copySources?:CopySource[];onCopyRulesFromSource?:(sourceProfileId:string,sourceLabel:string)=>Promise<void>;onImportTemplateIntoFolder?:(templateId:string)=>Promise<void>;onDuplicateAsDedicated?:()=>Promise<void>;profiles:Profile[];profileId:string;call:Call;onProfileChange:(id:string)=>void;onRefresh:()=>Promise<void>;onSave:(rule:Rule)=>Promise<Rule|void>;onDelete:(id:string)=>Promise<void>;onToggle:(id:string,enabled:boolean)=>Promise<Rule>;onDuplicate:(id:string)=>Promise<void>};
 
 const FILE_TYPE_EXTS:Record<string,Set<string>>={
  image:new Set(['jpg','jpeg','png','gif','webp','svg','bmp','tif','tiff','heic']),
@@ -237,6 +238,7 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
  useEffect(()=>{if(!varMenu)return;const onDown=(e:MouseEvent)=>{const el=e.target instanceof Element?e.target:null;if(el?.closest('.lh-var-popover,.lh-var-btn'))return;setVarMenu(null);};document.addEventListener('pointerdown',onDown);return()=>document.removeEventListener('pointerdown',onDown);},[varMenu]);
  function singleAction(){const first=draft.actions?.[0];setActionUndo(draft.actions);change({...draft,...first,actions:[]});setSingleConfirm(false);}
  const [testRootId,setTestRootId]=useState(rootId);
+ const [sourceWriteId,setSourceWriteId]=useState<string|null>(null);
  const [testResult,setTestResult]=useState<RuleTestResult|null>(null),[testFilter,setTestFilter]=useState('matched'),[testing,setTesting]=useState(false);
  const [sampleFiles,setSampleFiles]=useState<string[]>([]),[samplePath,setSamplePath]=useState(''),[liveExplain,setLiveExplain]=useState<ConditionExplanation|null>(null);
  const testGeneration=useRef(0),sampleGeneration=useRef(0),testJob=useRef("");
@@ -258,10 +260,10 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
  },[expanded,advanced,samplePath,testRootId,conditionSignature]);
  const change=(value:Rule)=>{testGeneration.current++;setTestResult(null);setDraft(value);setError('');setNotice('');};
  function switchMode(value:boolean){if(value===advanced)return;try{if(value){const synced=variableError?draft:{...draft,variables:parseVariables(variablesText)};setJson(JSON.stringify(synced,null,2));}else{const parsed=parseRule(json,rule.id);setDraft(parsed);setVariablesText(formatVariables(parsed.variables));setVariableError('');}setAdvanced(value);content.current?.scrollTo({top:0});setError('');}catch(e){setError(String(e));}}
- async function save(){setError('');setToggleError('');setNotice('');setPending(true);try{let value:Rule;if(advanced)value=parseRule(json,rule.id);else{const variables=parseVariables(variablesText);setVariableError('');value={...draft,variables};}await onSave(value);ruleBaseline.current=value;setDraft(value);setVariablesText(formatVariables(value.variables));if(advanced)setJson(JSON.stringify(value,null,2));setNotice('已保存');onClose();}catch(e){setError(String(e));}finally{setPending(false);}}
+ async function save(){setError('');setToggleError('');setNotice('');setPending(true);try{let value:Rule;if(advanced)value=parseRule(json,rule.id);else{const variables=parseVariables(variablesText);setVariableError('');value={...draft,variables};}const savedRule=(await onSave(value))||value;ruleBaseline.current=savedRule;setDraft(savedRule);setVariablesText(formatVariables(savedRule.variables));if(advanced)setJson(JSON.stringify(savedRule,null,2));setNotice('已保存');onClose();}catch(e){setError(String(e));}finally{setPending(false);}}
  function remove(){onDelete();}
  async function duplicate(){setPending(true);setError('');try{await onDuplicate(rule.id);onClose();}catch(e){setError(String(e));}finally{setPending(false);}}
- async function testRule(offset=0,filter='matched',reuse=false){if(testJob.current)return;const jobId=crypto.randomUUID();testJob.current=jobId;const generation=++testGeneration.current;setPending(true);setTesting(true);if(!reuse)setTestResult(null);setError('');try{const r=advanced?parseRule(json,rule.id):{...draft,variables:parseVariables(variablesText)};const result=await call<RuleTestResult>('rule_test',{rootId:testRootId,rule:r,offset,filter,testId:reuse?testResult?.testId:null,jobId});if(generation===testGeneration.current){setTestResult(result);setTestFilter(filter);}}catch(e){if(generation===testGeneration.current)setError(String(e));}finally{if(testJob.current===jobId){testJob.current="";setPending(false);setTesting(false);}}}
+ async function testRule(offset=0,filter='matched',reuse=false){if(testJob.current)return;const jobId=crypto.randomUUID();testJob.current=jobId;const generation=++testGeneration.current;setPending(true);setTesting(true);if(!reuse)setTestResult(null);setError('');try{const r=advanced?parseRule(json,rule.id):{...draft,variables:parseVariables(variablesText)};const result=await call<RuleTestResult>('rule_test',{rootId:testRootId,rule:r,offset,filter,testId:reuse?testResult?.testId:null,jobId});if(generation===testGeneration.current){setTestResult(result);setTestFilter(filter);if(!reuse)requestAnimationFrame(()=>{content.current?.scrollTo({top:content.current.scrollHeight,behavior:'smooth'});});}}catch(e){if(generation===testGeneration.current)setError(String(e));}finally{if(testJob.current===jobId){testJob.current="";setPending(false);setTesting(false);}}}
  async function toggle(){
   if(working||toggleLock.current)return;
   if(!saved){try{const current=advanced?parseRule(json,rule.id):draft;const next={...current,enabled:!current.enabled};change(next);setToggleError('');if(advanced)setJson(JSON.stringify(next,null,2));}catch{setToggleError('请先修正 JSON，再设置新规则的启用状态');}return;}
@@ -271,6 +273,8 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
   finally{setOptimisticEnabled(null);setToggling(false);toggleLock.current=false;}
  }
  const supportsTemplates=draft.actions?.length?draft.actions.some(step=>['move','copy','rename'].includes(step.action)):!['ignore','recycle'].includes(draft.action||'move');
+ const testRoot=roots.find(r=>r.id===testRootId);
+ const needsSourceWrite=draft.actions?.length?draft.actions.some(step=>step.action!=='copy'&&step.action!=='ignore'):!['copy','ignore'].includes(draft.action||'move');
  const summary=summarizeCondition(draft.condition);
  const dest=describeDest(draft,roots);
  const isCatchAll=draft.condition?.type==='always';
@@ -385,14 +389,16 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
    <section className="rule-editor-test lh-re-test">
     <div className="lh-re-sec-head"><span className="lh-re-kw is-test"><Play size={10}/>测试</span><span className="lh-re-sec-label">可选 · 检查当前规则的匹配效果</span></div>
     <div className="lh-re-test-bar">
-     <Select className="lh-re-test-select" aria-label="本次试算来源" disabled={working} value={testRootId} onChange={e=>{setTestRootId(e.target.value);testGeneration.current++;setTestResult(null);setSamplePath('');setLiveExplain(null);}}><option value="">选择试算目录（不改规则范围）</option>{testRootId&&!roots.some(r=>r.id===testRootId)&&<option value={testRootId}>原来源授权已失效，请重新选择</option>}{roots.map(r=><option key={r.id} value={r.id}>{r.name||displayPath(r.path)}</option>)}</Select>
+     <Select className="lh-re-test-select" aria-label="本次试算来源" disabled={working} value={testRootId} onChange={e=>{setTestRootId(e.target.value);testGeneration.current++;setTestResult(null);setSamplePath('');setLiveExplain(null);}}><option value="">选择试算目录（不改规则范围）</option>{testRootId&&!roots.some(r=>r.id===testRootId)&&<option value={testRootId}>原来源授权已失效，请重新选择</option>}{roots.map(r=><option key={r.id} value={r.id}>{r.name||displayPath(r.path)} · {r.access==='readWrite'?'读写':'只读'}</option>)}</Select>
      {(sampleFiles.length>0||samplePath)&&<Select className="lh-re-sample-select" aria-label="单样本实时调试文件" disabled={working||advanced} value={samplePath} onChange={e=>setSamplePath(e.target.value)}><option value="">选择单样本实时亮灯…</option>{samplePath&&!sampleFiles.includes(samplePath)&&<option value={samplePath}>{samplePath}</option>}{sampleFiles.map(f=><option key={f} value={f}>{f}</option>)}</Select>}
      <button type="button" className="rule-test-button" disabled={!roots.some(r=>r.id===testRootId)||working} onClick={()=>void testRule()}>{testing?'测试中…':'测试当前草稿'}</button>
      {testing&&<button type="button" onClick={()=>void call('rule_test_cancel',{jobId:testJob.current}).catch(e=>setError(String(e)))}>取消试算</button>}
     </div>
+    {testRoot&&testRoot.access!=='readWrite'&&needsSourceWrite&&<div className="lh-re-source-ro" role="note"><AlertTriangle size={13} aria-hidden="true"/><span>当前动作会修改源目录，但「{testRoot.name||displayPath(testRoot.path)}」目前为只读</span><button type="button" className="lh-inline-link-btn" disabled={working} onClick={()=>setSourceWriteId(testRoot.id)}>原地授予写入…</button></div>}
     {testResult&&<RuleTestResults result={testResult} filter={testFilter} busy={working} activeSample={samplePath} onPickSample={p=>setSamplePath(p)} onPage={(offset,filter)=>void testRule(offset,filter,true)}/>}
    </section>
   </article>
+  <RootWriteAccess rootId={expanded?sourceWriteId:null} call={call} onClose={()=>setSourceWriteId(null)} onGranted={change=>{onRootsChange?.(change.roots);setNotice('源目录已授予写入权限');if(testResult)void testRule(0,testFilter,false);}}/>
   <div className="rule-editor-footer lh-re-footer">
    <div className="rule-card-feedback">
     {error||toggleError?<span className="rule-card-error" role="alert">{error||toggleError}</span>:notice?<span className="rule-card-success"><Check size={12}/>{notice}</span>:!saved?<span className="rule-dialog-note">新规则需保存后生效</span>:dirty?<span className="rule-dialog-note">有未保存修改</span>:null}

@@ -452,6 +452,32 @@ aside.app-sidebar.lh-sidebar {
   color: var(--ff-ink-muted);
   white-space: nowrap;
 }
+button.lh-crumb-ro.is-clickable {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  min-height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ff-line-strong);
+  background: var(--ff-surface-subtle);
+  color: var(--ff-ink-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: none;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+button.lh-crumb-ro.is-clickable:hover:not(:disabled) {
+  border-color: var(--ff-accent);
+  background: var(--ff-accent-soft);
+  color: var(--ff-accent-ink);
+}
+button.lh-crumb-ro.is-clickable:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .lh-crumb-dot {
   color: var(--ff-ink-muted);
   font-size: 13px;
@@ -1548,6 +1574,7 @@ input.lh-flat-search::placeholder {
 }
 .lh-organizer-page .organizer-table .organizer-row-btn {
   opacity: 0;
+  pointer-events: none;
   border: 0 !important;
   background: transparent !important;
   color: var(--ff-ink-secondary) !important;
@@ -1556,6 +1583,18 @@ input.lh-flat-search::placeholder {
 .lh-organizer-page .organizer-table tr:hover .organizer-row-btn,
 .lh-organizer-page .organizer-table tr:focus-within .organizer-row-btn {
   opacity: 1;
+  pointer-events: auto;
+}
+.lh-organizer-page .organizer-inline-actions {
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+}
+.lh-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-left: auto;
 }
 .lh-organizer-page .organizer-table .organizer-row-btn:hover {
   background: var(--ff-surface-hover) !important;
@@ -3796,6 +3835,37 @@ dialog.rule-dialog.lh-rule-drawer::backdrop {
   color: var(--ff-accent-ink) !important;
   background: var(--ff-accent-soft) !important;
 }
+.lh-re-source-ro {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(217, 119, 6, 0.28);
+  background: rgba(245, 158, 11, 0.08);
+  color: var(--ff-ink);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.lh-re-source-ro > svg {
+  color: #d97706;
+  flex-shrink: 0;
+}
+.lh-re-source-ro > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.lh-re-source-ro .lh-inline-link-btn {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+[data-theme="dark"] .lh-re-source-ro {
+  border-color: rgba(251, 191, 36, 0.30);
+  background: rgba(245, 158, 11, 0.12);
+}
+[data-theme="dark"] .lh-re-source-ro > svg {
+  color: #fbbf24;
+}
 
 /* Sticky Calm Linear Footer */
 .lh-rule-drawer .rule-editor-footer.lh-re-footer {
@@ -4833,6 +4903,34 @@ dialog.workflow-dialog.setup-dialog .workflow-dialog-content {
 .lh-re-sample-select {
   max-width: 200px;
   min-width: 140px;
+}
+.lh-test-reason-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lh-test-op-reason {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ff-ink-secondary);
+  overflow-wrap: anywhere;
+}
+.lh-test-op-reason.is-blocked {
+  color: #c2413b;
+  font-weight: 600;
+}
+.lh-test-op-reason.is-conflict {
+  color: #b45309;
+  font-weight: 600;
+}
+[data-theme="dark"] .lh-test-op-reason.is-blocked {
+  color: #f87171;
+}
+[data-theme="dark"] .lh-test-op-reason.is-conflict {
+  color: #fbbf24;
+}
+.lh-rule-drawer .rule-test-report .record-table-wrap {
+  max-height: min(360px, 40dvh);
 }
 .lh-test-reason-cell {
   display: flex;

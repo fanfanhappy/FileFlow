@@ -587,11 +587,26 @@ pub(crate) fn build_leaf_operations(
                     relative.push(normalized_source.parent().unwrap_or(Path::new("")));
                 }
                 relative.push(&name);
+                let planned_target = relative.to_string_lossy().into_owned();
                 let virtual_key = format!("{}:{}", source.id, e.path);
                 if let Some(fp) = virtual_files.and_then(|v| v.get(&virtual_key)) {
                     op.fingerprint = Some(fp.clone());
                 } else {
-                    let (_parent, source_file) = secure::lock_file(&source_guard, &e.path, false)?;
+                    let (_parent, source_file) = match secure::lock_file(&source_guard, &e.path, false) {
+                        Ok(locked) => locked,
+                        Err(err) => {
+                            op.target = planned_target;
+                            op.state = "blocked".into();
+                            op.reasons.push(err);
+                            if op.action != Action::Copy && source.access != "readWrite" {
+                                op.reasons.push("源目录只有读取权限".into());
+                            }
+                            if target.access != "readWrite" {
+                                op.reasons.push("目标目录只有读取权限".into());
+                            }
+                            return Ok(());
+                        }
+                    };
                     let same_volume = source_file.fingerprint.id.split(':').next()
                         == target_guard.fingerprint.id.split(':').next();
                     if op.action == Action::Copy || !same_volume {

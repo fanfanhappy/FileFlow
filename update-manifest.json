@@ -1,8 +1,8 @@
 {
   "version": "4.4.0",
-  "publishedAt": "2026-12-22",
-  "notes": "新增一次性整理（临时预览不留痕）、查重原件保护（跨重叠目录传播）、单文件规则匹配解释、派生 SQLite 扫描搜索索引与 Windows 指针规则拖拽排序（支持草稿协同调序）；全面精修 Linear × Hazel 6 视觉、全站 36 处下拉框与单选复选框对齐、设置页无抖动即时保存，并修复关闭转入托盘后任务栏图标残留",
-  "sha256": "74E101B62885517CB383117BA6E288BA6EDDBE9FD32590F6CB69DCB5177B3543",
+  "publishedAt": "2026-12-23",
+  "notes": "新增一次性整理（临时预览不留痕）、查重原件保护、单文件规则匹配解释、派生 SQLite 扫描搜索索引、Windows 指针规则拖拽排序与全站就地写入授权闭环；修复规则首建保存方案竞态、预览占用目标路径展示与托盘隐藏任务栏残留，并深度统一 Linear × Hazel 6 视觉与字体",
+  "sha256": "6427859850C679BA3019C7FD203203BA4C66B1BDEDA38FC608791B5CDDCEB2F8",
   "downloads": {
     "gitee": "https://gitee.com/iwhat-does-jiaran-eat-today/file-flow/releases/tag/v4.4.0",
     "github": "https://github.com/fanfanhappy/FileFlow/releases/tag/v4.4.0"

@@ -38,7 +38,7 @@ import type {DraftSeed} from './RulesPanel';
 import {CommandPalette} from './CommandPalette';
 import {WindowControls} from './WindowControls';
 import {useNavigationStatus} from './useNavigationStatus';
-import type {AuthorizationChange} from './RootWriteAccess';
+import {RootWriteAccess,type AuthorizationChange} from './RootWriteAccess';
 import type {Root,Profile,Preview,Operation} from './domain';
 import './theme.css';
 import './linear-hazel.css';
@@ -140,11 +140,16 @@ export function App(){
  const [oneOffTarget,setOneOffTarget]=useState<OneOffTarget|null>(null),[explainTarget,setExplainTarget]=useState<{rootId:string;profileId:string;path:string}|null>(null);
  async function saveOneOffRule(id:string){await action(async()=>{const rule=await call<Rule>('one_off_rule_draft',{id});if(!navigate('rules'))return;setProfileId(findBoundProfile(rootId,profiles,folderProfiles,roots.length)||'default');setRuleDraftSeed({name:rule.name,condition:rule.condition,targetFolder:rule.targetFolder,rule,revision:Date.now()});setMessage('已打开停用的规则草稿 · 请核对匹配范围与目标，保存后再决定是否启用');});}
  const [folderActions,setFolderActions]=useState<FolderActionsAnchor|null>(null);
+ const [writeAccessRootId,setWriteAccessRootId]=useState<string|null>(null);
  const [cmdkOpen,setCmdkOpen]=useState(false);
  const folderActionsBlocked=busy||taskBusy||settingsWorking||editSessions.some(s=>s.busy)||setupOpen||welcomeOpen||tourOpen;
  function showFolderActions(anchor:FolderActionsAnchor){
   if(folderActionsBlocked||!roots.some(r=>r.id===anchor.rootId))return;
   setFolderActions(anchor);
+ }
+ function openWriteAccess(targetRootId:string){
+  if(folderActionsBlocked||!roots.some(r=>r.id===targetRootId))return;
+  setFolderActions(null);setWriteAccessRootId(targetRootId);
  }
  function openEmptyFolders(targetRootId:string){
   if(folderActionsBlocked||!roots.some(r=>r.id===targetRootId))return;
@@ -463,7 +468,7 @@ export function App(){
   const owner=profiles.find(p=>p.id===bound);
   if(roots.length>1&&!(owner?.rootIds.length===1&&owner.rootIds[0]===rootId))throw Error('当前仍为旧版共用方案，请先转为独立规则，再修改已有规则');
  }
- async function saveRule(rule:Rule){let targetProfileId=rule.profileId||profileId;const existing=rules.find(r=>r.id===rule.id);if(rootId){if(existing){assertRuleScope(rule.id);if(targetProfileId!==(existing.profileId||'default'))throw Error('当前目录的规则不能直接更换所属方案');}else{targetProfileId=await ensureDedicatedProfile(rootId);}}await call('rule_save',{rule:{...rule,profileId:targetProfileId}});setRules(await call<Rule[]>('rules_list'));if(rootId)bindFolderProfile(rootId,targetProfileId);setInitialPreview(null);setMessage('规则已保存 · 点击「生成整理预览」检查变化，确认后再执行');setPlanRevision(v=>v+1);}
+ async function saveRule(rule:Rule):Promise<Rule>{let targetProfileId=rule.profileId||profileId;const existing=rules.find(r=>r.id===rule.id);if(rootId){if(existing){assertRuleScope(rule.id);const currentPid=existing.profileId||'default';if(rule.profileId&&rule.profileId!==currentPid&&rule.profileId!=='default')throw Error('当前目录的规则不能直接更换所属方案');targetProfileId=currentPid;}else{targetProfileId=await ensureDedicatedProfile(rootId);}}const savedRule={...rule,profileId:targetProfileId};await call('rule_save',{rule:savedRule});const nextRules=await call<Rule[]>('rules_list');setRules(nextRules);if(rootId)bindFolderProfile(rootId,targetProfileId);setInitialPreview(null);setMessage('规则已保存 · 点击「生成整理预览」检查变化，确认后再执行');setPlanRevision(v=>v+1);return nextRules.find(r=>r.id===rule.id)||savedRule;}
  async function deleteRule(id:string){assertRuleScope(id);await call('rule_delete',{id});setRules(await call<Rule[]>('rules_list'));setInitialPreview(null);setMessage('规则已删除');setPlanRevision(v=>v+1);}
  async function toggleRule(id:string,enabled:boolean){assertRuleScope(id);const updated=await call<Rule>('rule_set_enabled',{id,enabled});setRules(current=>current.map(r=>r.id===id?updated:r));setInitialPreview(null);setPlanRevision(v=>v+1);setMessage(enabled?'规则已启用 · 下次预览生效':'规则已停用 · 下次预览生效');return updated;}
  const isFolderWorkspace=['scanner','rules','organizer','duplicates'].includes(page);
@@ -522,7 +527,7 @@ export function App(){
  <main>{setupStatus?.showUpgrade&&<div className="upgrade-strip"><strong>欢迎升级 FileFlow {setupStatus.version}</strong><span>配置与历史已保留。投递不打断编辑，预览可返回来源，执行前核对完整清单。</span><button onClick={()=>setUpgradeOpen(true)}>了解本次更新</button><button onClick={()=>void dismissUpgrade()}>知道了</button></div>}{availableUpdate&&!setupStatus?.showUpgrade&&<div className="upgrade-strip" role="status"><strong>发现新版本 FileFlow v{availableUpdate.latestVersion}</strong><span>{availableUpdate.notes||'包含体验优化与安全修复，建议升级。'}</span><button className="button-accent" onClick={()=>void call('update_open_download',{channel:'gitee',url:availableUpdate.giteeUrl})}>国内镜像下载（Gitee）</button><button onClick={()=>void call('update_open_download',{channel:'github',url:availableUpdate.githubUrl})}>GitHub 下载</button><button onClick={()=>setAvailableUpdate(null)}>暂不提醒</button></div>}{isFolderWorkspace&&<div className="lh-workspace-bar" data-tauri-drag-region role="region" aria-label="当前目录工作区">
   <div className="lh-folder-crumb" data-tauri-drag-region title={root?displayPath(root.path):'点击左侧添加或选择文件夹'}>
    <FolderOpen size={14}/>
-   {root?<><strong data-tauri-drag-region>{activeFolderName}</strong>{root.access!=='readWrite'&&<span className="lh-crumb-ro" data-tauri-drag-region>只读</span>}</>
+   {root?<><strong data-tauri-drag-region>{activeFolderName}</strong>{root.access!=='readWrite'&&<button type="button" className="lh-crumb-ro is-clickable" title="当前为只读保护，点击原地授予写入权限" aria-label="授予当前目录写入权限" disabled={folderActionsBlocked} onClick={()=>openWriteAccess(root.id)}>只读</button>}</>
    :<button type="button" className="lh-ghost-btn" disabled={busy||taskBusy} onClick={pick}>+ 选择目录</button>}
   </div>
   <span className="lh-bar-sep" aria-hidden="true"/>
@@ -624,7 +629,8 @@ export function App(){
  <Modal open={upgradeOpen} title={`FileFlow ${setupStatus?.version||navigationStatus.version} · 更新说明`} description="升级保留原有配置，不自动增加目录或开启监控" onClose={()=>setUpgradeOpen(false)} actions={<><button onClick={()=>setUpgradeOpen(false)}>稍后查看</button><button className="primary" onClick={()=>void dismissUpgrade()}>知道了</button></>}><section className="dialog-section"><h3>Linear × Hazel 6 全新无边框界面与深色模式</h3><p>升级一体化 44px 无边框顶栏与以文件夹为中心的工作区导航；重构居中式「如果 → 则」规则编辑器与双栏方案管理；补齐浅色／深色／跟随系统主题与全站文案瘦身。</p></section><section className="dialog-section"><h3>智能规则、快速预览、命令面板与空目录清理</h3><p>新增 JPEG EXIF 拍摄日期/相机、文本正文关键词与浏览器下载来源条件；支持空格快速预览（QuickLook）、Ctrl+K 命令面板、安全空文件夹清理与全方案只读试跑。</p></section><section className="dialog-section"><h3>安全底线与底层性能全面加固</h3><p>恢复全量 SHA-256 完整性校验与规则三值逻辑（防读取失败误命中否定条件），默认跳过云盘未下载占位文件，加固应用内校验下载与空目录一次性清理凭据。</p></section><p className="dialog-note">已有方案、授权与监控状态保持原样，升级不执行文件整理。</p></Modal>
  <SpotlightTour open={tourOpen&&!welcomeOpen&&!setupOpen&&!upgradeOpen} page={page} onNavigate={p=>{navigate(p);}} onClose={()=>{setTourOpen(false);}}/>
  <QuickLookModal target={quickLook} call={call} onClose={()=>setQuickLook(null)} onStep={quickLookIdx>=0?stepQuickLook:undefined} canPrev={quickLookIdx>0} canNext={quickLookIdx>=0&&quickLookIdx<scannerFiles.length-1}/>
-  {folderActions&&roots.some(r=>r.id===folderActions.rootId)&&<FolderActionsMenu anchor={folderActions} onClose={()=>setFolderActions(null)} onCheckEmptyFolders={openEmptyFolders} onManageProtection={id=>setProtectionTarget({rootId:id})}/>}
+  {folderActions&&roots.some(r=>r.id===folderActions.rootId)&&<FolderActionsMenu anchor={folderActions} isReadOnly={roots.find(r=>r.id===folderActions.rootId)?.access!=='readWrite'} onClose={()=>setFolderActions(null)} onGrantWrite={openWriteAccess} onManageDirectories={openDirectories} onCheckEmptyFolders={openEmptyFolders} onManageProtection={id=>setProtectionTarget({rootId:id})}/>}
+  <RootWriteAccess rootId={writeAccessRootId} call={call} onClose={()=>setWriteAccessRootId(null)} onGranted={change=>{inlineRoots(change.roots);setPermissionUpdate(current=>({revision:current.revision+1,invalidatedBatches:change.invalidatedBatches}));setInitialPreview(null);setPlanRevision(v=>v+1);setHistoryRefresh(v=>v+1);setMessage('目录已授予写入权限 · 旧预览需重新生成');}}/>
   {protectionTarget&&roots.some(r=>r.id===protectionTarget.rootId)&&<ProtectionModal key={protectionTarget.rootId} target={protectionTarget} root={roots.find(r=>r.id===protectionTarget.rootId)!} call={call} onClose={()=>setProtectionTarget(null)} onChanged={()=>{setProtectionRevision(v=>v+1);setInitialPreview(null);setPlanRevision(v=>v+1);setMessage('原件保护已更新 · 旧查重隔离预览已失效');}}/>}
   {oneOffTarget&&<OneOffModal page={page} onRootsChange={inlineRoots} target={oneOffTarget} roots={roots} call={call} onBusy={setTaskBusy} onClose={()=>setOneOffTarget(null)} onPreview={p=>openPreview(p,'文件扫描')}/>}
   {explainTarget&&<FileExplainModal target={explainTarget} call={call} onClose={()=>setExplainTarget(null)}/>}

@@ -1,12 +1,12 @@
 import {useEffect,useLayoutEffect,useRef} from 'react';
 import {createPortal} from 'react-dom';
-import {FolderX,ShieldCheck} from 'lucide-react';
+import {FolderX,KeyRound,Settings2,ShieldCheck} from 'lucide-react';
 
 export type FolderActionsAnchor={rootId:string;x:number;y:number;align:'start'|'end';trigger:HTMLElement};
 
 // Render outside the sidebar's scrolling/clipping container; both entry points
 // use the same explicitly bound authorized root ID.
-export function FolderActionsMenu({anchor,onClose,onCheckEmptyFolders,onManageProtection}:{onManageProtection?:(rootId:string)=>void;anchor:FolderActionsAnchor;onClose:()=>void;onCheckEmptyFolders:(rootId:string)=>void}){
+export function FolderActionsMenu({anchor,isReadOnly=false,onClose,onGrantWrite,onManageDirectories,onCheckEmptyFolders,onManageProtection}:{isReadOnly?:boolean;onGrantWrite?:(rootId:string)=>void;onManageDirectories?:()=>void;onManageProtection?:(rootId:string)=>void;anchor:FolderActionsAnchor;onClose:()=>void;onCheckEmptyFolders:(rootId:string)=>void}){
  const ref=useRef<HTMLDivElement>(null);
  const item=useRef<HTMLButtonElement>(null);
  useLayoutEffect(()=>{
@@ -28,8 +28,11 @@ export function FolderActionsMenu({anchor,onClose,onCheckEmptyFolders,onManagePr
   window.addEventListener('pointerdown',outside);window.addEventListener('scroll',closeOnScroll,true);window.addEventListener('resize',onClose);window.addEventListener('keydown',key);
   return()=>{window.removeEventListener('pointerdown',outside);window.removeEventListener('scroll',closeOnScroll,true);window.removeEventListener('resize',onClose);window.removeEventListener('keydown',key);};
  },[anchor,onClose]);
+ const showGrant=isReadOnly&&!!onGrantWrite;
  return createPortal(<div ref={ref} id="folder-actions-menu" role="menu" aria-label="文件夹操作" className="panel-more-popover lh-folder-actions-menu">
-  <button ref={item} type="button" role="menuitem" onClick={()=>{onClose();onCheckEmptyFolders(anchor.rootId);}}><FolderX size={14} aria-hidden="true"/>检查空文件夹</button>
+  {showGrant&&<button ref={item} type="button" role="menuitem" onClick={()=>{onClose();onGrantWrite!(anchor.rootId);}}><KeyRound size={14} aria-hidden="true"/>授予写入权限…</button>}
+  <button ref={showGrant?undefined:item} type="button" role="menuitem" onClick={()=>{onClose();onCheckEmptyFolders(anchor.rootId);}}><FolderX size={14} aria-hidden="true"/>检查空文件夹</button>
   {onManageProtection&&<button type="button" role="menuitem" onClick={()=>{onClose();onManageProtection(anchor.rootId);}}><ShieldCheck size={14} aria-hidden="true"/>查重原件保护…</button>}
+  {onManageDirectories&&<button type="button" role="menuitem" onClick={()=>{onClose();onManageDirectories();}}><Settings2 size={14} aria-hidden="true"/>目录与权限设置…</button>}
  </div>,document.body);
 }
