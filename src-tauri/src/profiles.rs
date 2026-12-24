@@ -376,17 +376,18 @@ pub fn templates() -> Vec<Template> {
         Template {
             id: "downloads",
             name: "下载目录整理",
-            description: "图片、文档、压缩包分类；绑定目录并启用后使用",
+            description: "图片、文档、安装包、压缩包与影音自动分类",
         },
         Template {
             id: "photos",
             name: "照片整理",
-            description: "优先按 JPEG 拍摄年月分类（无 EXIF 时自动按修改年月归档）",
+            description:
+                "优先按拍摄年月分类（支持 JPEG/HEIC/TIFF/PNG EXIF，无 EXIF 时自动按修改年月归档）",
         },
         Template {
             id: "office",
             name: "办公文件整理",
-            description: "Word、Excel、PDF分别归档",
+            description: "Word/WPS、Excel、PPT 与 PDF/OFD 分别归档",
         },
         Template {
             id: "archive",
@@ -473,30 +474,45 @@ fn build_template_rules(id: &str, target_profile_id: &str) -> Result<Vec<core::R
                 "文档",
             ),
             (
+                "安装包与镜像",
+                serde_json::json!({"type":"extensions","values":["exe","msi","msix","dmg","iso"]}),
+                "安装包",
+            ),
+            (
                 "压缩包分类",
                 serde_json::json!({"type":"fileType","value":"archive"}),
                 "压缩包",
+            ),
+            (
+                "影音媒体",
+                serde_json::json!({"type":"any","conditions":[{"type":"fileType","value":"video"},{"type":"fileType","value":"audio"}]}),
+                "影音媒体",
             ),
         ],
         "photos" => vec![(
             "照片按年月分类",
             serde_json::json!({"type":"fileType","value":"image"}),
-            "照片/{exif_year}/{exif_month}/{ext}",
+            "照片/{photo_year}/{photo_month}",
         )],
         "office" => vec![
             (
-                "Word文档",
-                serde_json::json!({"type":"extensions","values":["doc","docx"]}),
+                "Word / WPS 文档",
+                serde_json::json!({"type":"extensions","values":["doc","docx","wps"]}),
                 "办公/Word",
             ),
             (
-                "Excel表格",
-                serde_json::json!({"type":"extensions","values":["xls","xlsx","csv"]}),
+                "Excel 表格",
+                serde_json::json!({"type":"extensions","values":["xls","xlsx","csv","et"]}),
                 "办公/Excel",
             ),
             (
-                "PDF文档",
-                serde_json::json!({"type":"extension","value":"pdf"}),
+                "PPT 演示",
+                serde_json::json!({"type":"extensions","values":["ppt","pptx","dps"]}),
+                "办公/PPT",
+            ),
+            (
+                "PDF / OFD 文档",
+                serde_json::json!({"type":"extensions","values":["pdf","ofd"]}),
                 "办公/PDF",
             ),
         ],
@@ -530,7 +546,7 @@ fn build_template_rules(id: &str, target_profile_id: &str) -> Result<Vec<core::R
         "invoices" => vec![
             (
                 "电子发票归档",
-                serde_json::json!({"type":"any","conditions":[{"type":"nameContains","value":"发票"},{"type":"nameContains","value":"invoice"}]}),
+                serde_json::json!({"type":"any","conditions":[{"type":"nameContains","value":"发票"},{"type":"nameContains","value":"invoice"},{"type":"all","conditions":[{"type":"extensions","values":["pdf","ofd","docx"]},{"type":"contentContains","value":"发票"}]}]}),
                 "财务/发票/{year}/{month}",
             ),
             (
@@ -691,20 +707,20 @@ mod tests {
             .find(|p| p.id == id)
             .unwrap();
         assert!(!source.enabled);
-        assert_eq!(organizer::load_rules(&c).unwrap().len(), 3);
+        assert_eq!(organizer::load_rules(&c).unwrap().len(), 5);
         let copy = duplicate(&mut c, &id).unwrap();
         let rules = organizer::load_rules(&c).unwrap();
-        assert_eq!(rules.len(), 6);
+        assert_eq!(rules.len(), 10);
         assert_eq!(
             rules
                 .iter()
                 .filter(|r| r.settings.profile_id == copy)
                 .count(),
-            3
+            5
         );
         assert!(delete(&mut c, &id, false).is_err());
         delete(&mut c, &id, true).unwrap();
-        assert_eq!(organizer::load_rules(&c).unwrap().len(), 3);
+        assert_eq!(organizer::load_rules(&c).unwrap().len(), 5);
         let backups = backups(&c).unwrap();
         assert_eq!(backups.len(), 1);
         let restored = restore(&mut c, &backups[0].id).unwrap();
@@ -815,7 +831,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             import_template_rules(&mut c, "downloads", "default").unwrap(),
-            3
+            5
         );
         assert!(organizer::load_rules(&c)
             .unwrap()

@@ -348,7 +348,16 @@ pub fn inventory_for_mode(c: &Connection, now: u64, automatic: bool) -> Result<I
         c,
         "SELECT DISTINCT batch_id FROM operations WHERE state IN ('blocked','conflict','failed','copied')",
     )?;
-    let linked=string_set(c,"SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.batchId') END FROM folder_runs WHERE CASE WHEN json_valid(payload) THEN json_extract(payload,'$.status') NOT IN ('observing','unmatched','fallback') ELSE 1 END")?;
+    let linked = string_set(
+        c,
+        &format!(
+            "SELECT CASE WHEN json_valid(r.payload) THEN json_extract(r.payload,'$.batchId') END \
+             FROM folder_runs r \
+             LEFT JOIN batches b ON b.id=json_extract(r.payload,'$.batchId') \
+             WHERE CASE WHEN json_valid(r.payload) THEN json_extract(r.payload,'$.status') NOT IN ('observing','unmatched','fallback') ELSE 1 END \
+             AND (b.id IS NULL OR (b.status != 'discarded' AND NOT (b.status='preview' AND COALESCE(json_extract(b.payload,'$.expiresAt'),0)>0 AND COALESCE(json_extract(b.payload,'$.expiresAt'),0)<{now})))"
+        ),
+    )?;
     let recent: HashSet<String> = HashSet::new();
     let mut protect: BTreeMap<String, Protection> = BTreeMap::new();
     let mut groups: BTreeMap<String, Group> = BTreeMap::new();
@@ -553,6 +562,23 @@ pub fn inventory_for_mode(c: &Connection, now: u64, automatic: bool) -> Result<I
                     if row.status == "observing" {
                         if old(p.observing_days) || rank > p.observing_limit {
                             action = Some(("delete", "普通观察超过保留期限或数量"));
+                        }
+                    } else if matches!(row.status.as_str(), "unmatched" | "fallback") {
+                        if old(p.observing_days) {
+                            action = Some(("delete", "无命中或降级观察记录超过保留期限"));
+                        }
+                    } else if row.status == "preview" && old(p.preview_days) {
+                        let still_live: bool = c
+                            .query_row(
+                                "SELECT EXISTS(SELECT 1 FROM folder_runs r JOIN batches b ON b.id=json_extract(r.payload,'$.batchId') WHERE r.id=?1 AND b.status='preview' AND (COALESCE(json_extract(b.payload,'$.expiresAt'),0)=0 OR COALESCE(json_extract(b.payload,'$.expiresAt'),0)>?2))",
+                                params![&row.id, now],
+                                |r| r.get(0),
+                            )
+                            .unwrap_or(true);
+                        if !still_live {
+                            action = Some(("delete", "已过期或已丢弃的监控预览记录超过保留期限"));
+                        } else {
+                            reason = Some("重要监控事件或未解决异常");
                         }
                     } else {
                         reason = Some("重要监控事件或未解决异常");
@@ -859,6 +885,7 @@ pub fn execute(
         }
     }
     sql(tx.execute("DELETE FROM record_leases WHERE expires<?1", [now]))?;
+    let _ = crate::folder_monitor::cleanup_stale_outputs(&tx, 500);
     sql(tx.execute(
         "INSERT INTO maintenance_runs VALUES(?1,?2,?3)",
         params![

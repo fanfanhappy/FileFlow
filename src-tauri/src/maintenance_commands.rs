@@ -56,6 +56,35 @@ pub async fn maintenance_areas(
         .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+pub async fn maintenance_trash_area(
+    root_id: String,
+    kind: String,
+    confirmed: bool,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<m::TrashAreaResult, String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可执行暂存区清理".into());
+    }
+    let s = app.state::<State>();
+    if s.busy.swap(true, Ordering::SeqCst) {
+        return Err("请等待当前任务结束后再清理暂存区".into());
+    }
+    let root = {
+        let _guard = BusyGuard(&s.busy);
+        let c = s.db.lock().map_err(|e| e.to_string())?;
+        let found = organizer::roots(&c)?
+            .into_iter()
+            .find(|r| r.id == root_id)
+            .ok_or("目录未授权")?;
+        drop(_guard);
+        found
+    };
+    tauri::async_runtime::spawn_blocking(move || m::trash_staging_area(&root, &kind, confirmed))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 pub async fn maintenance_backup(app: tauri::AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let data = super::data_directory(&app)?;

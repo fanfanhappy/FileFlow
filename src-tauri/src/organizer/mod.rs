@@ -344,6 +344,81 @@ fn batch_profile(c: &Connection, b: &Batch) -> Result<Profile> {
             .ok_or("方案已删除，请重新生成预览".into())
     }
 }
+enum CachedTargetDir {
+    Absent,
+    Entries {
+        names: HashSet<String>,
+        specials: HashSet<String>,
+    },
+}
+
+fn target_check_cached(
+    root: &secure::RootGuard,
+    relative: &Path,
+    cache: &mut HashMap<(String, PathBuf), CachedTargetDir>,
+) -> Result<bool> {
+    let Some(file_name) = relative.file_name() else {
+        return target_check(root, relative);
+    };
+    let parent_rel = relative.parent().unwrap_or(Path::new("")).to_path_buf();
+    let key = (root.fingerprint.id.clone(), parent_rel.clone());
+    if !cache.contains_key(&key) {
+        // Bound cache size on extreme directory fan-out
+        if cache.len() >= 2048 {
+            cache.clear();
+        }
+        // Walk ancestors once for this parent directory
+        let mut current = root.path.clone();
+        let mut handles = vec![];
+        let mut absent = false;
+        for part in parent_rel.components() {
+            current.push(part);
+            match secure::open_directory(&current) {
+                Ok(h) => handles.push(h),
+                Err(error) => match std::fs::symlink_metadata(&current) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        absent = true;
+                        break;
+                    }
+                    _ => return Err(error),
+                },
+            }
+        }
+        let state = if absent {
+            CachedTargetDir::Absent
+        } else {
+            let mut names = HashSet::new();
+            let mut specials = HashSet::new();
+            match std::fs::read_dir(&current) {
+                Ok(rd) => {
+                    for entry in rd.flatten() {
+                        let lower = entry.file_name().to_string_lossy().to_lowercase();
+                        if entry.metadata().ok().is_some_and(|m| core::special(&m)) {
+                            specials.insert(lower.clone());
+                        }
+                        names.insert(lower);
+                    }
+                }
+                Err(_) => return target_check(root, relative),
+            }
+            CachedTargetDir::Entries { names, specials }
+        };
+        drop(handles);
+        cache.insert(key.clone(), state);
+    }
+    let lower_name = file_name.to_string_lossy().to_lowercase();
+    match cache.get(&key) {
+        Some(CachedTargetDir::Absent) => Ok(false),
+        Some(CachedTargetDir::Entries { names, specials }) => {
+            if specials.contains(&lower_name) {
+                return Err("路径含重解析点".into());
+            }
+            Ok(names.contains(&lower_name))
+        }
+        None => target_check(root, relative),
+    }
+}
+
 fn target_check(root: &secure::RootGuard, relative: &Path) -> Result<bool> {
     let mut current = root.path.clone();
     let mut handles = vec![];
@@ -537,6 +612,8 @@ pub(crate) fn build_leaf_operations(
     let mut out = vec![];
     let mut used = HashSet::new();
     let mut target_guards = HashMap::new();
+    let mut source_parents: HashMap<PathBuf, secure::ParentGuard> = HashMap::new();
+    let mut target_dir_cache: HashMap<(String, PathBuf), CachedTargetDir> = HashMap::new();
     let mut sequence = 0;
     for e in &entries {
         let matching = selected
@@ -643,22 +720,36 @@ pub(crate) fn build_leaf_operations(
                 if let Some(fp) = virtual_files.and_then(|v| v.get(&virtual_key)) {
                     op.fingerprint = Some(fp.clone());
                 } else {
-                    let (_parent, source_file) =
-                        match secure::lock_file(&source_guard, &e.path, false) {
-                            Ok(locked) => locked,
-                            Err(err) => {
-                                op.target = planned_target;
-                                op.state = "blocked".into();
-                                op.reasons.push(err);
-                                if op.action != Action::Copy && source.access != "readWrite" {
-                                    op.reasons.push("源目录只有读取权限".into());
-                                }
-                                if target.access != "readWrite" {
-                                    op.reasons.push("目标目录只有读取权限".into());
-                                }
-                                return Ok(());
+                    let parent_rel = normalized_source
+                        .parent()
+                        .unwrap_or(Path::new(""))
+                        .to_path_buf();
+                    let file_name = normalized_source.file_name().ok_or("文件名为空")?;
+                    if source_parents.len() >= 128 && !source_parents.contains_key(&parent_rel) {
+                        source_parents.clear();
+                    }
+                    let source_file = match (|| -> Result<secure::LockedFile> {
+                        if !source_parents.contains_key(&parent_rel) {
+                            let guard = secure::pin_parent(&source_guard, &parent_rel, false)?;
+                            source_parents.insert(parent_rel.clone(), guard);
+                        }
+                        let parent_guard = &source_parents[&parent_rel];
+                        secure::lock_file_in_parent(parent_guard, file_name, false)
+                    })() {
+                        Ok(locked) => locked,
+                        Err(err) => {
+                            op.target = planned_target;
+                            op.state = "blocked".into();
+                            op.reasons.push(err);
+                            if op.action != Action::Copy && source.access != "readWrite" {
+                                op.reasons.push("源目录只有读取权限".into());
                             }
-                        };
+                            if target.access != "readWrite" {
+                                op.reasons.push("目标目录只有读取权限".into());
+                            }
+                            return Ok(());
+                        }
+                    };
                     let same_volume = source_file.fingerprint.id.split(':').next()
                         == target_guard.fingerprint.id.split(':').next();
                     if op.action == Action::Copy || !same_volume {
@@ -689,7 +780,7 @@ pub(crate) fn build_leaf_operations(
                     op.target = relative.to_string_lossy().into();
                     return Ok(());
                 }
-                let exists = target_check(target_guard, &relative)?;
+                let exists = target_check_cached(target_guard, &relative, &mut target_dir_cache)?;
                 let key = path_key(&target_guard.fingerprint.id, &relative);
                 if exists || used.contains(&key) {
                     if rule.settings.conflict == Conflict::AutoRename {
@@ -706,7 +797,11 @@ pub(crate) fn build_leaf_operations(
                         for n in 2..10002 {
                             let candidate = parent.join(format!("{stem} ({n}){ext}"));
                             if !used.contains(&path_key(&target_guard.fingerprint.id, &candidate))
-                                && !target_check(target_guard, &candidate)?
+                                && !target_check_cached(
+                                    target_guard,
+                                    &candidate,
+                                    &mut target_dir_cache,
+                                )?
                             {
                                 relative = candidate;
                                 found = true;
@@ -1256,12 +1351,170 @@ pub fn rebuild_preview(c: &mut Connection, id: &str, token: Option<&str>) -> Res
 }
 fn write_receipt(c: &Connection, id: &str, receipt: &Receipt, undo: bool) -> Result<()> {
     let column = if undo { "undo_receipt" } else { "receipt" };
+    let next_state = if undo {
+        "undoing"
+    } else if receipt.stage == "done" {
+        "done"
+    } else {
+        "running"
+    };
     sql(c.execute(
         &format!("UPDATE operations SET {column}=?1,state=?2 WHERE id=?3"),
-        params![json(receipt)?, if undo { "undoing" } else { "running" }, id],
+        params![json(receipt)?, next_state, id],
     ))?;
     Ok(())
 }
+struct RootGuardCache {
+    roots: HashMap<String, Root>,
+    guards: HashMap<String, secure::RootGuard>,
+    free_space: HashMap<String, u64>,
+}
+impl RootGuardCache {
+    fn load(c: &Connection) -> Result<Self> {
+        let map = roots(c)?.into_iter().map(|r| (r.id.clone(), r)).collect();
+        Ok(Self {
+            roots: map,
+            guards: HashMap::new(),
+            free_space: HashMap::new(),
+        })
+    }
+    fn ensure_root_with_options(
+        &mut self,
+        root_id: &str,
+        expected_identity: &str,
+        need_write: bool,
+        allow_recreate_or_replaced: bool,
+    ) -> Result<()> {
+        let root = self.roots.get(root_id).ok_or("目录已撤销授权")?;
+        if need_write && root.access != "readWrite" {
+            return Err("目录未获写入授权".into());
+        }
+        if !self.guards.contains_key(root_id) {
+            let root_path = Path::new(&root.path);
+            let exists = match std::fs::symlink_metadata(root_path) {
+                Ok(_) => true,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                Err(e) => return Err(format!("无法访问目录：{e}")),
+            };
+            if !exists {
+                if !allow_recreate_or_replaced {
+                    return Err(
+                        "原目录已不存在，文件仍完好保留在目标目录；可从回收站还原原目录，或在撤销弹窗确认重建原目录后移回"
+                            .into(),
+                    );
+                }
+                let parent = root_path.parent().ok_or("原目录父路径无效，无法安全重建")?;
+                // Verify parent chain is an authorized non-symlink directory before creating the leaf folder.
+                let parent_auth = core::authorized(parent)
+                    .map_err(|e| format!("原目录所在上级目录不可访问，无法重建：{e}"))?;
+                let leaf = root_path.file_name().ok_or("原目录名称无效")?;
+                let create_target = parent_auth.join(leaf);
+                match std::fs::create_dir(&create_target) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(format!("重建原目录失败：{e}")),
+                }
+            }
+            let guard = secure::pin_root(root_path)?;
+            self.guards.insert(root_id.into(), guard);
+        }
+        let guard = &self.guards[root_id];
+        if !allow_recreate_or_replaced && guard.fingerprint.id != expected_identity {
+            return Err(
+                "原目录已被删除并重建（系统身份已变化），文件仍完好保留在目标目录；可在撤销弹窗核对路径后确认还原"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+    fn ensure_root(
+        &mut self,
+        root_id: &str,
+        expected_identity: &str,
+        need_write: bool,
+    ) -> Result<()> {
+        self.ensure_root_with_options(root_id, expected_identity, need_write, false)
+    }
+    fn get_pair(&mut self, op: &Operation) -> Result<(&secure::RootGuard, &secure::RootGuard)> {
+        self.ensure_root(
+            &op.source_root_id,
+            &op.source_identity,
+            op.action != Action::Copy,
+        )?;
+        self.ensure_root(&op.target_root_id, &op.target_identity, true)?;
+        let source = self.guards.get(&op.source_root_id).ok_or("源目录未锁定")?;
+        let target = self
+            .guards
+            .get(&op.target_root_id)
+            .ok_or("目标目录未锁定")?;
+        Ok((source, target))
+    }
+    fn get_undo_pair(
+        &mut self,
+        op: &Operation,
+        allow_recreate_or_replaced: bool,
+    ) -> Result<(&secure::RootGuard, &secure::RootGuard)> {
+        self.ensure_root_with_options(
+            &op.source_root_id,
+            &op.source_identity,
+            op.action != Action::Copy,
+            allow_recreate_or_replaced,
+        )?;
+        // Target directory (where the moved files currently live) ALWAYS requires strict identity match.
+        self.ensure_root(&op.target_root_id, &op.target_identity, true)?;
+        let source = self.guards.get(&op.source_root_id).ok_or("源目录未锁定")?;
+        let target = self
+            .guards
+            .get(&op.target_root_id)
+            .ok_or("目标目录未锁定")?;
+        Ok((source, target))
+    }
+    fn check_space(&mut self, op: &Operation) -> Result<bool> {
+        if op.action != Action::Copy
+            && op.source_identity.split(':').next() == op.target_identity.split(':').next()
+        {
+            return Ok(true);
+        }
+        if let Some(rem) = self.free_space.get_mut(&op.target_root_id) {
+            if *rem >= op.size.saturating_add(64 * 1024 * 1024) {
+                *rem = rem.saturating_sub(op.size);
+                return Ok(true);
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            let root = self.roots.get(&op.target_root_id).ok_or("目标未授权")?;
+            let path = core::authorized(Path::new(&root.path))?;
+            let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            let mut available = 0u64;
+            if unsafe {
+                windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+                    wide.as_ptr(),
+                    &mut available,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            } == 0
+            {
+                return Err("无法读取目标磁盘可用空间，本次未执行".into());
+            }
+            if available < op.size {
+                self.free_space.insert(op.target_root_id.clone(), available);
+                return Ok(false);
+            }
+            self.free_space
+                .insert(op.target_root_id.clone(), available.saturating_sub(op.size));
+            Ok(true)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = op;
+            Ok(true)
+        }
+    }
+}
+#[allow(dead_code)]
 fn current_roots(c: &Connection, op: &Operation) -> Result<(secure::RootGuard, secure::RootGuard)> {
     let roots = roots(c)?;
     let source = roots
@@ -1344,47 +1597,53 @@ pub fn execute_controlled(
     if unique.len() != selected.len() {
         return Err("选择包含重复项".into());
     }
-    let mut ops = vec![];
-    for item in selected {
-        let payload: String = sql(c.query_row(
-            "SELECT payload FROM operations WHERE id=?1 AND batch_id=?2 AND state='ready'",
-            params![item, id],
-            |r| r.get(0),
-        ))
-        .map_err(|_| "选择含非就绪操作")?;
-        ops.push(decode::<Operation>(&payload)?);
-    }
-    let mut positions = HashMap::new();
-    let mut q =
-        sql(c.prepare("SELECT id,position,payload,state FROM operations WHERE batch_id=?1"))?;
-    let rows = sql(q.query_map([id], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-        ))
-    }))?;
-    let selected_chains = ops
-        .iter()
-        .filter_map(|op: &Operation| op.chain_id.clone())
-        .collect::<HashSet<_>>();
-    for row in rows {
-        let (op_id, position, payload, state) = sql(row)?;
-        positions.insert(op_id.clone(), position);
-        let op: Operation = decode(&payload)?;
-        if state == "ready"
-            && op
-                .chain_id
-                .as_ref()
-                .is_some_and(|chain| selected_chains.contains(chain))
-            && !unique.contains(&op_id)
-        {
-            return Err("请完整选择同一文件的动作链；跨页时可使用选择全部就绪项".into());
+    // Single-pass load ordered by position: eliminates N+1 SELECTs and double JSON decoding.
+    let mut ops = Vec::with_capacity(selected.len());
+    let mut selected_chains = HashSet::new();
+    let mut unselected_ready_chains = HashSet::new();
+    {
+        let mut q = sql(c.prepare(
+            "SELECT id,payload,state FROM operations WHERE batch_id=?1 ORDER BY position",
+        ))?;
+        let rows = sql(q.query_map([id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        }))?;
+        for row in rows {
+            let (op_id, payload, state) = sql(row)?;
+            let is_selected = unique.contains(&op_id);
+            if !is_selected && state != "ready" {
+                continue;
+            }
+            if is_selected {
+                if state != "ready" {
+                    return Err("选择含非就绪操作".into());
+                }
+                let op: Operation = decode(&payload)?;
+                if let Some(chain) = &op.chain_id {
+                    selected_chains.insert(chain.clone());
+                }
+                ops.push(op);
+            } else if payload.contains("\"chainId\"") {
+                let op: Operation = decode(&payload)?;
+                if let Some(chain) = op.chain_id {
+                    unselected_ready_chains.insert(chain);
+                }
+            }
         }
     }
-    drop(q);
-    ops.sort_by_key(|op: &Operation| positions[&op.id]);
+    if ops.len() != unique.len() {
+        return Err("选择含非就绪操作".into());
+    }
+    if selected_chains
+        .iter()
+        .any(|chain| unselected_ready_chains.contains(chain))
+    {
+        return Err("请完整选择同一文件的动作链；跨页时可使用选择全部就绪项".into());
+    }
     let isolation_proof = if ops
         .iter()
         .any(|op| op.rule_id == "duplicate-isolation" || op.rule == "重复文件隔离")
@@ -1420,13 +1679,18 @@ pub fn execute_controlled(
     {
         return Err("任务已在执行".into());
     }
+    let mut root_cache = RootGuardCache::load(c)?;
+    let has_monitors = crate::folder_monitor::has_any_monitor(c);
+    let mut last_progress_emit = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(1))
+        .unwrap_or_else(std::time::Instant::now);
     let mut processed = 0;
     let mut space_paused = false;
     for (i, op) in ops.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) || pause.is_some_and(|p| p.load(Ordering::Relaxed)) {
             break;
         }
-        let space_problem = match space_available(c, op) {
+        let space_problem = match root_cache.check_space(op) {
             Ok(true) => None,
             Ok(false) => Some("目标磁盘空间不足，任务暂停；释放空间后继续".to_string()),
             Err(error) => Some(format!("目标空间预检失败，任务暂停：{error}")),
@@ -1444,18 +1708,21 @@ pub fn execute_controlled(
             .and_then(|n| n.to_str())
             .unwrap_or(&op.source)
             .to_string();
-        progress(Progress {
-            batch_id: id.into(),
-            done: i as u64,
-            total: ops.len() as u64,
-            state: "executing".into(),
-            current_file: display_name.clone(),
-            phase: String::new(),
-            file_bytes_done: 0,
-            file_bytes_total: op.size,
-            cancelling: cancel.load(Ordering::Relaxed),
-            pausing: pause.is_some_and(|p| p.load(Ordering::Relaxed)),
-        });
+        if i == 0 || op.size >= 1024 * 1024 || last_progress_emit.elapsed().as_millis() >= 60 {
+            last_progress_emit = std::time::Instant::now();
+            progress(Progress {
+                batch_id: id.into(),
+                done: i as u64,
+                total: ops.len() as u64,
+                state: "executing".into(),
+                current_file: display_name.clone(),
+                phase: String::new(),
+                file_bytes_done: 0,
+                file_bytes_total: op.size,
+                cancelling: cancel.load(Ordering::Relaxed),
+                pausing: pause.is_some_and(|p| p.load(Ordering::Relaxed)),
+            });
+        }
         let result = (|| {
             let _backup_guard = if let Some(backup) = &op.backup_id {
                 let (state, payload): (String, Option<String>) = sql(c.query_row(
@@ -1481,7 +1748,7 @@ pub fn execute_controlled(
             } else {
                 None
             };
-            let (source, target) = current_roots(c, op)?;
+            let (source, target) = root_cache.get_pair(op)?;
             let mut expected = op.fingerprint.clone().ok_or("缺少文件指纹")?;
             if let Some(previous) = &op.depends_on {
                 let (state, payload): (String, Option<String>) = sql(c.query_row(
@@ -1498,13 +1765,13 @@ pub fn execute_controlled(
             // Hold a verified original open until the isolated copy finishes.
             let retained = isolation_proof
                 .as_ref()
-                .map(|proof| proof.lock_retained(&source, &op.source))
+                .map(|proof| proof.lock_retained(source, &op.source))
                 .transpose()?;
             let expected_hash = retained.as_ref().map(|(hash, _, _)| hash.as_str());
             secure::transfer_controlled(
                 secure::Transfer {
-                    source_root: &source,
-                    target_root: &target,
+                    source_root: source,
+                    target_root: target,
                     source: &op.source,
                     target: &op.target,
                     expected: &expected,
@@ -1514,21 +1781,29 @@ pub fn execute_controlled(
                 Some(cancel),
                 pause,
                 |tp| {
-                    progress(Progress {
-                        batch_id: id.into(),
-                        done: i as u64,
-                        total: ops.len() as u64,
-                        state: "executing".into(),
-                        current_file: display_name.clone(),
-                        phase: tp.phase.into(),
-                        file_bytes_done: tp.bytes_done,
-                        file_bytes_total: tp.bytes_total,
-                        cancelling: cancel.load(Ordering::Relaxed),
-                        pausing: pause.is_some_and(|p| p.load(Ordering::Relaxed)),
-                    });
+                    if tp.bytes_total >= 1024 * 1024
+                        || last_progress_emit.elapsed().as_millis() >= 60
+                    {
+                        last_progress_emit = std::time::Instant::now();
+                        progress(Progress {
+                            batch_id: id.into(),
+                            done: i as u64,
+                            total: ops.len() as u64,
+                            state: "executing".into(),
+                            current_file: display_name.clone(),
+                            phase: tp.phase.into(),
+                            file_bytes_done: tp.bytes_done,
+                            file_bytes_total: tp.bytes_total,
+                            cancelling: cancel.load(Ordering::Relaxed),
+                            pausing: pause.is_some_and(|p| p.load(Ordering::Relaxed)),
+                        });
+                    }
                 },
                 |receipt| write_receipt(c, &op.id, receipt, false),
             )?;
+            if has_monitors {
+                let _ = crate::folder_monitor::record_executed_output(c, &target.path, &op.target);
+            }
             Ok::<(), String>(())
         })();
         if result
@@ -1550,14 +1825,12 @@ pub fn execute_controlled(
                 break;
             }
         }
-        sql(c.execute(
-            "UPDATE operations SET state=?1,error=?2 WHERE id=?3",
-            params![
-                if result.is_ok() { "done" } else { "failed" },
-                result.err(),
-                op.id
-            ],
-        ))?;
+        if let Err(err) = result {
+            sql(c.execute(
+                "UPDATE operations SET state='failed',error=?1 WHERE id=?2",
+                params![err, op.id],
+            ))?;
+        }
         processed += 1;
     }
     let state = if space_paused
@@ -1699,11 +1972,149 @@ pub fn recover(c: &Connection, id: &str) -> Result<Page> {
         "all",
     )
 }
+#[derive(Clone, Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoSourceIssue {
+    pub root_id: String,
+    pub name: String,
+    pub path: String,
+    pub kind: String,
+    pub can_recreate: bool,
+    pub can_accept_replaced: bool,
+    pub item_count: usize,
+}
+#[derive(Clone, Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoPreflight {
+    pub ready: bool,
+    pub total_items: usize,
+    pub issues: Vec<UndoSourceIssue>,
+}
+/// Read-only pre-check before opening the undo confirmation dialog.
+/// Detects missing or recreated source root folders so the UI can show clear, low-burden rescue guidance.
+pub fn undo_preflight(c: &Connection, id: &str) -> Result<UndoPreflight> {
+    let all_roots: HashMap<String, Root> =
+        roots(c)?.into_iter().map(|r| (r.id.clone(), r)).collect();
+    let mut q = sql(c.prepare(
+        "SELECT payload FROM operations WHERE batch_id=?1 AND state IN ('done','copied')",
+    ))?;
+    let rows = sql(q.query_map([id], |r| r.get::<_, String>(0)))?;
+    let mut by_source: BTreeMap<String, (String, usize, bool)> = BTreeMap::new();
+    let mut total_items = 0usize;
+    for row in rows {
+        let op: Operation = decode(&sql(row)?)?;
+        total_items += 1;
+        let entry = by_source
+            .entry(op.source_root_id.clone())
+            .or_insert_with(|| (op.source_identity.clone(), 0, false));
+        entry.1 += 1;
+        if op.action != Action::Copy {
+            entry.2 = true;
+        }
+    }
+    let mut issues = Vec::new();
+    for (root_id, (expected_identity, item_count, need_write)) in by_source {
+        let Some(root) = all_roots.get(&root_id) else {
+            issues.push(UndoSourceIssue {
+                root_id,
+                name: "已移除目录".into(),
+                path: String::new(),
+                kind: "revoked".into(),
+                can_recreate: false,
+                can_accept_replaced: false,
+                item_count,
+            });
+            continue;
+        };
+        if need_write && root.access != "readWrite" {
+            issues.push(UndoSourceIssue {
+                root_id,
+                name: root.name.clone(),
+                path: root.path.clone(),
+                kind: "readonly".into(),
+                can_recreate: false,
+                can_accept_replaced: false,
+                item_count,
+            });
+            continue;
+        }
+        let p = Path::new(&root.path);
+        match std::fs::symlink_metadata(p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let parent_ok = p
+                    .parent()
+                    .and_then(|parent| core::authorized(parent).ok())
+                    .is_some();
+                issues.push(UndoSourceIssue {
+                    root_id,
+                    name: root.name.clone(),
+                    path: root.path.clone(),
+                    kind: "missing".into(),
+                    can_recreate: parent_ok && (!need_write || root.access == "readWrite"),
+                    can_accept_replaced: false,
+                    item_count,
+                });
+            }
+            Err(_) => {
+                issues.push(UndoSourceIssue {
+                    root_id,
+                    name: root.name.clone(),
+                    path: root.path.clone(),
+                    kind: "missing".into(),
+                    can_recreate: false,
+                    can_accept_replaced: false,
+                    item_count,
+                });
+            }
+            Ok(_) => match secure::pin_root(p) {
+                Ok(guard) => {
+                    if guard.fingerprint.id != expected_identity {
+                        issues.push(UndoSourceIssue {
+                            root_id,
+                            name: root.name.clone(),
+                            path: root.path.clone(),
+                            kind: "replaced".into(),
+                            can_recreate: false,
+                            can_accept_replaced: !need_write || root.access == "readWrite",
+                            item_count,
+                        });
+                    }
+                }
+                Err(_) => {
+                    issues.push(UndoSourceIssue {
+                        root_id,
+                        name: root.name.clone(),
+                        path: root.path.clone(),
+                        kind: "revoked".into(),
+                        can_recreate: false,
+                        can_accept_replaced: false,
+                        item_count,
+                    });
+                }
+            },
+        }
+    }
+    Ok(UndoPreflight {
+        ready: issues.is_empty(),
+        total_items,
+        issues,
+    })
+}
 pub fn undo(
     c: &mut Connection,
     id: &str,
     token: &str,
     confirmed: bool,
+    progress: impl FnMut(Progress),
+) -> Result<Page> {
+    undo_with_options(c, id, token, confirmed, false, progress)
+}
+pub fn undo_with_options(
+    c: &mut Connection,
+    id: &str,
+    token: &str,
+    confirmed: bool,
+    allow_recreate_or_replaced: bool,
     mut progress: impl FnMut(Progress),
 ) -> Result<Page> {
     let b = batch(c, id)?;
@@ -1734,35 +2145,47 @@ pub fn undo(
     let rows = sql(rows)?;
     drop(q);
     sql(c.execute("UPDATE batches SET status='undoing' WHERE id=?1", [id]))?;
+    let mut root_cache = RootGuardCache::load(c)?;
+    let has_monitors = crate::folder_monitor::has_any_monitor(c);
+    let mut last_progress_emit = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(1))
+        .unwrap_or_else(std::time::Instant::now);
     let mut failed = false;
-    for (i, (op_id, payload, _old_receipt, state)) in rows.iter().enumerate() {
+    for (i, (op_id, payload, old_receipt, state)) in rows.iter().enumerate() {
         let op: Operation = decode(payload)?;
         let display_name = Path::new(&op.target)
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or(&op.target)
             .to_string();
-        progress(Progress {
-            batch_id: id.into(),
-            done: i as u64,
-            total: rows.len() as u64,
-            state: "undoing".into(),
-            current_file: display_name.clone(),
-            phase: String::new(),
-            file_bytes_done: 0,
-            file_bytes_total: op.size,
-            cancelling: false,
-            pausing: false,
-        });
-        let current_receipt: String = sql(c.query_row(
-            "SELECT receipt FROM operations WHERE id=?1",
-            [op_id],
-            |r| r.get(0),
-        ))?;
-        let receipt: Receipt = decode(&current_receipt)?;
+        if i == 0 || op.size >= 1024 * 1024 || last_progress_emit.elapsed().as_millis() >= 60 {
+            last_progress_emit = std::time::Instant::now();
+            progress(Progress {
+                batch_id: id.into(),
+                done: i as u64,
+                total: rows.len() as u64,
+                state: "undoing".into(),
+                current_file: display_name.clone(),
+                phase: String::new(),
+                file_bytes_done: 0,
+                file_bytes_total: op.size,
+                cancelling: false,
+                pausing: false,
+            });
+        }
+        let receipt: Receipt = if op.chain_id.is_some() {
+            let current_receipt: String = sql(c.query_row(
+                "SELECT receipt FROM operations WHERE id=?1",
+                [op_id],
+                |r| r.get(0),
+            ))?;
+            decode(&current_receipt)?
+        } else {
+            decode(old_receipt)?
+        };
         let result = (|| {
-            let (source, target) = current_roots(c, &op)?;
-            let (_parent, mut file) = secure::lock_file(&target, &op.target, true)?;
+            let (source, target) = root_cache.get_undo_pair(&op, allow_recreate_or_replaced)?;
+            let (_parent, mut file) = secure::lock_file(target, &op.target, true)?;
             if file.fingerprint.id != receipt.target_fingerprint.id
                 || file.fingerprint.size != receipt.target_fingerprint.size
                 || (receipt.hash.starts_with("fast:")
@@ -1773,7 +2196,7 @@ pub fn undo(
             }
             if op.action == Action::Copy || state == "copied" {
                 if state == "copied" && op.action != Action::Copy {
-                    let (_src_parent, mut src_file) = secure::lock_file(&source, &op.source, false)
+                    let (_src_parent, mut src_file) = secure::lock_file(source, &op.source, false)
                         .map_err(|_| {
                             "跨卷中断记录的源文件已不存在或不可访问，拒绝删除目标副本以防数据丢失"
                         })?;
@@ -1787,17 +2210,19 @@ pub fn undo(
                 secure::delete_handle(&file.file)?;
                 drop(file);
             } else {
-                crate::folder_monitor::reserve_restored(
-                    c,
-                    &source.path,
-                    &op.source,
-                    &receipt.target_fingerprint,
-                )?;
+                if has_monitors {
+                    crate::folder_monitor::reserve_restored(
+                        c,
+                        &source.path,
+                        &op.source,
+                        &receipt.target_fingerprint,
+                    )?;
+                }
                 drop(file);
                 let reverse_receipt = secure::transfer_controlled(
                     secure::Transfer {
-                        source_root: &target,
-                        target_root: &source,
+                        source_root: target,
+                        target_root: source,
                         source: &op.target,
                         target: &op.source,
                         expected: &receipt.target_fingerprint,
@@ -1807,18 +2232,23 @@ pub fn undo(
                     None,
                     None,
                     |tp| {
-                        progress(Progress {
-                            batch_id: id.into(),
-                            done: i as u64,
-                            total: rows.len() as u64,
-                            state: "undoing".into(),
-                            current_file: display_name.clone(),
-                            phase: tp.phase.into(),
-                            file_bytes_done: tp.bytes_done,
-                            file_bytes_total: tp.bytes_total,
-                            cancelling: false,
-                            pausing: false,
-                        });
+                        if tp.bytes_total >= 1024 * 1024
+                            || last_progress_emit.elapsed().as_millis() >= 60
+                        {
+                            last_progress_emit = std::time::Instant::now();
+                            progress(Progress {
+                                batch_id: id.into(),
+                                done: i as u64,
+                                total: rows.len() as u64,
+                                state: "undoing".into(),
+                                current_file: display_name.clone(),
+                                phase: tp.phase.into(),
+                                file_bytes_done: tp.bytes_done,
+                                file_bytes_total: tp.bytes_total,
+                                cancelling: false,
+                                pausing: false,
+                            });
+                        }
                     },
                     |reverse| write_receipt(c, op_id, reverse, true),
                 )?;
@@ -1951,6 +2381,7 @@ pub fn retry_preview(c: &mut Connection, id: &str, cancel: &AtomicBool) -> Resul
     )
 }
 
+#[allow(dead_code)]
 fn space_available(c: &Connection, op: &Operation) -> Result<bool> {
     if op.action != Action::Copy
         && op.source_identity.split(':').next() == op.target_identity.split(':').next()

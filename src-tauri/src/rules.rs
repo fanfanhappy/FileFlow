@@ -529,9 +529,11 @@ pub fn template_example_with(
     tokens(template, |token| match token {
         "filename" | "extension" | "created" | "modified" | "name" | "stem" | "ext" | "parent"
         | "subdir" | "category" | "rule" | "profile" | "exif_camera" => Ok("sample".into()),
-        "year" | "exif_year" => Ok("2026".into()),
-        "month" | "day" | "exif_month" | "exif_day" => Ok("01".into()),
-        "date" | "exif_date" => Ok("2026-01-01".into()),
+        "year" | "exif_year" | "photo_year" => Ok("2026".into()),
+        "month" | "day" | "exif_month" | "exif_day" | "photo_month" | "photo_day" => {
+            Ok("01".into())
+        }
+        "date" | "exif_date" | "photo_date" => Ok("2026-01-01".into()),
         "counter" => Ok("001".into()),
         "seq" => Ok("1".into()),
         _ if token.starts_with("env:") => variables
@@ -674,6 +676,28 @@ pub fn render_context(
                 .unwrap_or_else(|| "未知日期".into()),
             "exif_date" => e.exif_date.clone().unwrap_or_else(|| "未知日期".into()),
             "exif_camera" => e.exif_camera.clone().unwrap_or_else(|| "未知相机".into()),
+            "photo_year" => e
+                .exif_date
+                .as_deref()
+                .and_then(|d| d.get(0..4))
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{:04}", date.year())),
+            "photo_month" => e
+                .exif_date
+                .as_deref()
+                .and_then(|d| d.get(5..7))
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{:02}", date.month())),
+            "photo_day" => e
+                .exif_date
+                .as_deref()
+                .and_then(|d| d.get(8..10))
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{:02}", date.day())),
+            "photo_date" => e
+                .exif_date
+                .clone()
+                .unwrap_or_else(|| date.format("%Y-%m-%d").to_string()),
             "seq" => sequence.to_string(),
             _ if token.starts_with("seq:") => {
                 let width = token[4..].parse::<usize>().map_err(|_| "序号位数无效")?;

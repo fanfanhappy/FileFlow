@@ -159,7 +159,7 @@ pub fn configure(c: &mut Connection, input: Configure) -> Result<Completed> {
             .into_iter()
             .find(|p| p.id == id)
             .ok_or("新方案不存在")?;
-        profile.root_ids = input.root_ids.clone();
+        profile.root_ids = input.root_ids.first().cloned().into_iter().collect();
         profile.enabled = true;
         profile.monitor_enabled = false;
         organizer::save_profile(&tx, &profile)?;

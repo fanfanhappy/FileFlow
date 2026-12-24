@@ -24,6 +24,65 @@ pub struct Monitor {
     pub automatic: bool,
     #[serde(default)]
     pub approval: String,
+    #[serde(default)]
+    pub clean_empty_folders: bool,
+}
+pub fn reset_unhandled_observations_on_startup(c: &Connection) -> Result<()> {
+    let has_unhandled: bool = sql(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM folder_observations WHERE handled=0)",
+        [],
+        |r| r.get(0),
+    ))?;
+    if has_unhandled {
+        sql(c.execute(
+            "UPDATE folder_observations SET since=?1 WHERE handled=0",
+            [core::now()],
+        ))?;
+    }
+    Ok(())
+}
+pub fn has_any_monitor(c: &Connection) -> bool {
+    c.query_row("SELECT EXISTS(SELECT 1 FROM folder_monitors)", [], |r| {
+        r.get::<_, bool>(0)
+    })
+    .unwrap_or(false)
+}
+pub fn record_executed_output(c: &Connection, target_root: &Path, target_rel: &str) -> Result<()> {
+    let Ok(root_auth) = core::authorized(target_root) else {
+        return Ok(());
+    };
+    let full = root_auth.join(target_rel);
+    let Ok(meta) = std::fs::symlink_metadata(&full) else {
+        return Ok(());
+    };
+    if !meta.is_file() {
+        return Ok(());
+    }
+    let modified_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.subsec_nanos());
+    let sig = json(&(meta.len(), modified_ns))?;
+    let key = path_key(&full);
+    sql(c.execute(
+        "INSERT INTO folder_outputs VALUES(?1,?2) ON CONFLICT(path) DO UPDATE SET signature=excluded.signature",
+        params![key, sig],
+    ))?;
+    Ok(())
+}
+pub fn cleanup_stale_outputs(c: &Connection, limit: usize) -> Result<u64> {
+    let mut q = sql(c.prepare("SELECT path FROM folder_outputs LIMIT ?1"))?;
+    let paths: Vec<String> = sql(q.query_map([limit as i64], |r| r.get(0)))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    let mut removed = 0u64;
+    for path in paths {
+        if !Path::new(&path).exists() {
+            removed += sql(c.execute("DELETE FROM folder_outputs WHERE path=?1", [&path]))? as u64;
+        }
+    }
+    Ok(removed)
 }
 pub fn init(c: &Connection) -> Result<()> {
     sql(c.execute_batch("CREATE TABLE IF NOT EXISTS folder_monitors(id TEXT PRIMARY KEY,payload TEXT NOT NULL);
@@ -59,21 +118,29 @@ pub fn approval(c: &Connection, m: &Monitor) -> Result<String> {
         .filter(|r| r.settings.profile_id == m.profile_id)
         .collect();
     rules.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(format!(
-        "{:x}",
-        Sha256::digest(
-            json(&(
-                profile,
-                rules,
-                &m.root_id,
-                m.interval_seconds,
-                m.stable_seconds,
-                m.recursive,
-                &m.excluded
-            ))?
-            .as_bytes()
-        )
-    ))
+    let payload = if m.clean_empty_folders {
+        json(&(
+            profile,
+            rules,
+            &m.root_id,
+            m.interval_seconds,
+            m.stable_seconds,
+            m.recursive,
+            &m.excluded,
+            m.clean_empty_folders,
+        ))?
+    } else {
+        json(&(
+            profile,
+            rules,
+            &m.root_id,
+            m.interval_seconds,
+            m.stable_seconds,
+            m.recursive,
+            &m.excluded,
+        ))?
+    };
+    Ok(format!("{:x}", Sha256::digest(payload.as_bytes())))
 }
 /// A dedicated folder profile supersedes legacy shared/default bindings.
 fn require_current_profile(c: &Connection, m: &Monitor) -> Result<()> {
@@ -279,19 +346,42 @@ pub fn fingerprint(e: &core::Entry) -> Result<String> {
         )
     ))
 }
-fn temporary(e: &core::Entry) -> bool {
-    let name = e.name.to_lowercase();
+pub fn is_temporary_name(raw_name: &str) -> bool {
+    let name = raw_name.to_lowercase();
+    if name.starts_with("~$") || name.starts_with(".fileflow-") {
+        return true;
+    }
+    if name.starts_with('~')
+        && (name.ends_with(".wps") || name.ends_with(".et") || name.ends_with(".dps"))
+    {
+        return true;
+    }
     [
         ".crdownload",
         ".part",
         ".partial",
         ".download",
+        ".opdownload",
         ".tmp",
+        ".temp",
         ".filepart",
+        ".!ut",
+        ".!qb",
+        ".bc!",
+        ".xltd",
+        ".td",
+        ".td.cfg",
+        ".aria2",
+        ".fdmdownload",
+        ".downloading",
+        ".swp",
+        ".swx",
     ]
     .iter()
     .any(|s| name.ends_with(s))
-        || name.starts_with("~$")
+}
+fn temporary(e: &core::Entry) -> bool {
+    is_temporary_name(&e.name)
 }
 pub fn observe(c: &mut Connection, m: &Monitor, scan: &core::Scan, now: u64) -> Result<core::Scan> {
     observe_inner(c, m, scan, now, None)
@@ -416,14 +506,12 @@ pub fn record(
         "{:x}",
         Sha256::digest(json(&(m, status, message, count, &batch))?.as_bytes())
     );
-    if status == "observing" && batch.is_none() {
+    if matches!(status, "observing" | "error") && batch.is_none() {
         let previous:Option<(String,String)>=sql(c.query_row("SELECT r.payload,s.signature FROM folder_runs r JOIN monitor_record_state s ON s.monitor_id=r.monitor_id WHERE r.monitor_id=?1 ORDER BY r.created DESC,r.rowid DESC LIMIT 1",[&m.id],|r|Ok((r.get(0)?,r.get(1)?))).optional())?;
         if let Some((payload, old_signature)) = previous {
             if signature == old_signature {
                 if let Ok(mut run) = serde_json::from_str::<Run>(&payload) {
-                    if run.status == "observing"
-                        && run.created_at <= now
-                        && now - run.created_at < 86400
+                    if run.status == status && run.created_at <= now && now - run.created_at < 86400
                     {
                         run.first_at = if run.first_at == 0 {
                             run.created_at
@@ -673,10 +761,54 @@ fn finish_eligible(
     };
     let page = organizer::create_preview(c, &eligible, &m.profile_id)?;
     let batch_id = page.batch.id.clone();
+    let ready_count = page.counts.get("ready").copied().unwrap_or(0);
+    let blocked_count = page.counts.get("blocked").copied().unwrap_or(0);
+    let conflict_count = page.counts.get("conflict").copied().unwrap_or(0);
     if !m.automatic {
+        if ready_count + blocked_count + conflict_count == 0 {
+            organizer::discard_preview(c, &batch_id)?;
+            mark_handled(c, m, &eligible)?;
+            return record(
+                c,
+                m,
+                "unmatched",
+                "稳定文件无需处理或未匹配规则",
+                eligible.entries.len(),
+                Some(batch_id),
+            );
+        }
+        // Discard stale expired preview from this monitor so unviewed folders don't pile up dead previews.
+        let setting_key = format!("monitor.preview-dedup.{}", m.id);
+        if let Ok(Some(raw)) = c
+            .query_row(
+                "SELECT value FROM settings WHERE key=?1",
+                params![&setting_key],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+        {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(prev_bid) = val.get("batchId").and_then(|v| v.as_str()) {
+                    if prev_bid != batch_id {
+                        let is_expired: bool = c
+                            .query_row(
+                                "SELECT 1 FROM batches WHERE id=?1 AND status='preview' AND COALESCE(json_extract(payload,'$.expiresAt'),0)>0 AND COALESCE(json_extract(payload,'$.expiresAt'),0)<=?2",
+                                params![prev_bid, core::now()],
+                                |_| Ok(true),
+                            )
+                            .optional()
+                            .ok()
+                            .flatten()
+                            .unwrap_or(false);
+                        if is_expired {
+                            let _ = organizer::discard_preview(c, prev_bid);
+                        }
+                    }
+                }
+            }
+        }
         mark_handled(c, m, &eligible)?;
         if let Some(key) = dedup_key {
-            let setting_key = format!("monitor.preview-dedup.{}", m.id);
             let payload = json(&serde_json::json!({"key": key, "batchId": &batch_id}))?;
             let _ = c.execute(
                 "INSERT INTO settings VALUES(?1,?2,?3,1) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,revision=revision+1",
@@ -692,10 +824,31 @@ fn finish_eligible(
             Some(batch_id),
         );
     }
-    if page.counts.get("blocked").copied().unwrap_or(0) > 0
-        || page.counts.get("conflict").copied().unwrap_or(0) > 0
-        || page.counts.get("ready").copied().unwrap_or(0) > 10000
-    {
+    let mut transiently_locked: HashSet<String> = HashSet::new();
+    let mut has_permanent_block = false;
+    if blocked_count > 0 && conflict_count == 0 && ready_count <= 10000 {
+        let mut offset = 0u64;
+        loop {
+            let part = organizer::page(c, &batch_id, offset, 500, "blocked")?;
+            let count = part.rows.len();
+            for op in &part.rows {
+                let is_locked = op.reasons.iter().any(|r| is_transient_lock_message(r));
+                if is_locked {
+                    transiently_locked.insert(op.original_source.clone());
+                    transiently_locked.insert(op.source.clone());
+                } else {
+                    has_permanent_block = true;
+                }
+            }
+            offset += count as u64;
+            if count == 0 || offset >= part.total {
+                break;
+            }
+        }
+    } else if blocked_count > 0 {
+        has_permanent_block = true;
+    }
+    if has_permanent_block || conflict_count > 0 || ready_count > 10000 {
         mark_handled(c, m, &eligible)?;
         return record(
             c,
@@ -724,6 +877,18 @@ fn finish_eligible(
         .collect();
     if ids.is_empty() {
         organizer::discard_preview(c, &batch_id)?;
+        if !transiently_locked.is_empty() {
+            reset_observation_window(c, m, &eligible, &transiently_locked)?;
+            mark_handled_except(c, m, &eligible, &transiently_locked)?;
+            return record(
+                c,
+                m,
+                "observing",
+                "检测到稳定文件正被其他程序占用，已延后等待释放后自动重试",
+                0,
+                None,
+            );
+        }
         mark_handled(c, m, &eligible)?;
         return record(
             c,
@@ -735,7 +900,11 @@ fn finish_eligible(
         );
     }
     // Persist an attempt before the first mutation. A crash cannot silently retry it on restart.
-    mark_handled(c, m, &eligible)?;
+    // Files that were only transiently locked remain unhandled so they retry after unlock.
+    mark_handled_except(c, m, &eligible, &transiently_locked)?;
+    if !transiently_locked.is_empty() {
+        reset_observation_window(c, m, &eligible, &transiently_locked)?;
+    }
     record(
         c,
         m,
@@ -762,8 +931,30 @@ fn finish_eligible(
     }
     let result = organizer::execute(c, &batch_id, &page.batch.token, &ids, cancel, |_| {})?;
     suppress_outputs(c, &rows, cancel)?;
+    let done = result.counts.get("done").copied().unwrap_or(0);
+    let mut cleaned_empty = 0usize;
+    if m.clean_empty_folders && done > 0 && m.recursive {
+        if let Ok(Some(root)) =
+            organizer::roots(c).map(|rs| rs.into_iter().find(|r| r.id == m.root_id))
+        {
+            let moved_sources: Vec<String> = rows
+                .iter()
+                .filter(|op| matches!(op.action, core::Action::Move | core::Action::Recycle))
+                .map(|op| op.source.clone())
+                .collect();
+            cleaned_empty =
+                crate::smart_meta::clean_emptied_ancestors(Path::new(&root.path), &moved_sources);
+        }
+    }
     let failed = result.counts.get("failed").copied().unwrap_or(0)
         + result.counts.get("copied").copied().unwrap_or(0);
+    let mut summary_msg = format!("成功 {done} 步，失败 {failed} 步；可在历史记录撤销");
+    if cleaned_empty > 0 {
+        summary_msg.push_str(&format!("；已顺手清理 {cleaned_empty} 个残留空文件夹"));
+    }
+    if !transiently_locked.is_empty() {
+        summary_msg.push_str("；另有被占用文件已延后重试");
+    }
     record(
         c,
         m,
@@ -776,14 +967,53 @@ fn finish_eligible(
         } else {
             "completed"
         },
-        &format!(
-            "成功 {} 步，失败 {} 步；可在历史记录撤销",
-            result.counts.get("done").copied().unwrap_or(0),
-            failed
-        ),
+        &summary_msg,
         eligible.entries.len(),
         Some(batch_id),
     )
+}
+fn is_transient_lock_message(msg: &str) -> bool {
+    let lower = msg.to_lowercase();
+    msg.contains("占用")
+        || msg.contains("正在使用")
+        || lower.contains("os error 32")
+        || lower.contains("os error 33")
+        || lower.contains("sharing violation")
+        || lower.contains("lock violation")
+}
+fn mark_handled_except(
+    c: &Connection,
+    m: &Monitor,
+    scan: &core::Scan,
+    skip: &HashSet<String>,
+) -> Result<()> {
+    for e in &scan.entries {
+        if skip.contains(&e.path) {
+            continue;
+        }
+        sql(c.execute(
+            "UPDATE folder_observations SET handled=1 WHERE monitor_id=?1 AND path=?2 AND signature=?3",
+            params![m.id, e.path, fingerprint(e)?],
+        ))?;
+    }
+    Ok(())
+}
+fn reset_observation_window(
+    c: &Connection,
+    m: &Monitor,
+    scan: &core::Scan,
+    targets: &HashSet<String>,
+) -> Result<()> {
+    let now = core::now();
+    for e in &scan.entries {
+        if targets.contains(&e.path) {
+            sql(c.execute(
+                "UPDATE folder_observations SET since=?1, handled=0 WHERE monitor_id=?2 AND path=?3",
+                params![now, m.id, e.path],
+            ))?;
+        }
+    }
+    Ok(())
 }
 fn suppress_outputs(
     c: &Connection,
@@ -864,6 +1094,7 @@ mod tests {
             excluded: vec![],
             automatic: false,
             approval: String::new(),
+            clean_empty_folders: false,
         };
         (dir, c, m)
     }
@@ -1243,6 +1474,72 @@ mod tests {
             )
             .unwrap();
         assert_eq!(obs_after_del, 1);
+    }
+
+    #[test]
+    fn repeated_same_errors_coalesce_preview_skips_unmatched_and_fast_init_resets_since() {
+        let (dir, mut c, m) = fixture();
+        save(&mut c, m.clone(), false).unwrap();
+
+        // 1. Repeated identical errors coalesce into 1 row with stable run id
+        for _ in 0..10 {
+            record(&c, &m, "error", "目录不存在", 0, None).unwrap();
+        }
+        let err_runs = runs_for(&c, &m.id).unwrap();
+        assert_eq!(err_runs.len(), 1);
+        assert_eq!(err_runs[0].observations, 10);
+
+        // 2. Domestic downloader temp extensions are filtered
+        for name in [
+            "movie.xltd",
+            "video.td",
+            "clip.td.cfg",
+            "iso.!ut",
+            "game.!qb",
+            "file.downloading",
+            "archive.aria2",
+            "~lock.wps",
+            "report.opdownload",
+            "draft.temp",
+        ] {
+            assert!(is_temporary_name(name), "expected temporary: {name}");
+        }
+        assert!(!is_temporary_name("report.pdf"));
+
+        // 3. Preview mode skips 0-match files instead of emitting empty preview batches
+        old_file(&dir.path().join("unmatched.txt"));
+        let cancel = AtomicBool::new(false);
+        process(&mut c, &m, &cancel).unwrap();
+        age(&c);
+        process(&mut c, &m, &cancel).unwrap();
+        let latest = runs_for(&c, &m.id).unwrap();
+        assert_eq!(latest[0].status, "unmatched");
+        let active_previews: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM batches WHERE status='preview'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(active_previews, 0);
+
+        // 4. Fast-init startup helper resets unhandled observations' `since` timestamp
+        old_file(&dir.path().join("waiting.pdf"));
+        process(&mut c, &m, &cancel).unwrap();
+        c.execute(
+            "UPDATE folder_observations SET since=100 WHERE path='waiting.pdf'",
+            [],
+        )
+        .unwrap();
+        reset_unhandled_observations_on_startup(&c).unwrap();
+        let since: u64 = c
+            .query_row(
+                "SELECT since FROM folder_observations WHERE path='waiting.pdf'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(since > 100);
     }
 }
 

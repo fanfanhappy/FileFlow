@@ -11,7 +11,7 @@ import type {Call,Root,Profile,Preview} from './domain';
 import type {SettingsValues} from './settings';
 import './folder-monitor.css';
 
-type Monitor={id:string;rootId:string;profileId:string;state:string;intervalSeconds:number;stableSeconds:number;recursive:boolean;excluded:string[];automatic:boolean;approval?:string};
+type Monitor={id:string;rootId:string;profileId:string;state:string;intervalSeconds:number;stableSeconds:number;recursive:boolean;excluded:string[];automatic:boolean;approval?:string;cleanEmptyFolders?:boolean;approvalValid?:boolean;approvalIssue?:string|null};
 type Run={id:string;monitorId:string;createdAt:number;status:string;message:string;stableFiles:number;batchId:string|null;rootName?:string;rootPath?:string;profileName?:string;firstAt?:number;lastAt?:number;observations?:number;important?:Run|null};
 type HistorySelection={id:string;name:string;path:string;profileName:string;archived?:boolean};
 
@@ -32,13 +32,15 @@ function tone(status:string){
  if(['preview','executing'].includes(status))return 'blue';
  return 'slate';
 }
-function StatusBadge({status,automatic}:{status:string;automatic?:boolean}){
- const label=status==='running'&&automatic!==undefined
+function StatusBadge({status,automatic,approvalValid}:{status:string;automatic?:boolean;approvalValid?:boolean}){
+ const expiredAuto=status==='running'&&automatic===true&&approvalValid===false;
+ const label=expiredAuto?'授权已失效 · 需重新确认'
+  :status==='running'&&automatic!==undefined
   ?(automatic?'运行中 · 自动整理':'观察中 · 仅生成预览')
   :status==='globalPaused'?'全局已暂停 · 暂不处理'
   :status==='paused'?'已暂停 · 暂不处理'
   :(statuses[status]||'其他状态');
- const badgeTone=status==='running'&&automatic===false?'blue':tone(status);
+ const badgeTone=expiredAuto?'amber':status==='running'&&automatic===false?'blue':tone(status);
  return <span className={`monitor-status tone-${badgeTone}`}><i aria-hidden="true"/>{label}</span>;
 }
 function displayPath(path=''){
@@ -50,8 +52,8 @@ function runTime(timestamp:number){return new Date(timestamp*1000).toLocaleTimeS
 
 export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentRootId='',currentProfileId='',createRequest,onCreateRequestHandled,onPick,onRootsChange,onPreview,onHistory,onDefaults}:{defaults?:SettingsValues;active:boolean;call:Call;roots:Root[];profiles:Profile[];currentRootId?:string;currentProfileId?:string;createRequest?:{rootId:string;profileId:string;revision:number};onCreateRequestHandled?:()=>void;onPick:()=>Promise<void>;onRootsChange?:(roots:Root[])=>void;onPreview:(p:Preview)=>void;onHistory:(batchId?:string|null)=>void;onDefaults?:()=>void}){
  const [onlyAttention,setOnlyAttention]=useState(false),[attentionIds,setAttentionIds]=useState<string[]>([]),[batchMode,setBatchMode]=useState(false),[chosen,setChosen]=useState(new Set<string>()),[bulk,setBulk]=useState<'paused'|'stopped'|null>(null),[writeRootId,setWriteRootId]=useState<string|null>(null);
- const [globalPaused,setGlobalPaused]=useState(false),[globalStatusError,setGlobalStatusError]=useState(''),[globalReady,setGlobalReady]=useState(false);
- useEffect(()=>{if(!active)return;let live=true,polling=false;async function refresh(){if(polling)return;polling=true;try{const value=await call<{monitoringPaused:boolean}>('desktop_status');if(live&&value){setGlobalPaused(value.monitoringPaused);setGlobalReady(true);setGlobalStatusError('');}}catch(e){if(live){setGlobalReady(false);setGlobalStatusError('全局监控状态暂不可用：'+String(e));}}finally{polling=false;}}void refresh();const timer=setInterval(()=>void refresh(),3000);return()=>{live=false;clearInterval(timer);};},[active]);
+ const [globalPaused,setGlobalPaused]=useState(false),[monitorActive,setMonitorActive]=useState(false),[globalStatusError,setGlobalStatusError]=useState(''),[globalReady,setGlobalReady]=useState(false);
+ useEffect(()=>{if(!active)return;let live=true,polling=false;async function refresh(){if(polling)return;polling=true;try{const value=await call<{monitoringPaused:boolean;monitorActive?:boolean}>('desktop_status');if(live&&value){setGlobalPaused(value.monitoringPaused);setMonitorActive(!!value.monitorActive);setGlobalReady(true);setGlobalStatusError('');}}catch(e){if(live){setGlobalReady(false);setGlobalStatusError('全局监控状态暂不可用：'+String(e));}}finally{polling=false;}}void refresh();const timer=setInterval(()=>void refresh(),3000);return()=>{live=false;clearInterval(timer);};},[active]);
  const [items,setItems]=useState<Monitor[]>([]),[runs,setRuns]=useState<Run[]>([]),[draft,setDraft]=useState<Monitor|null>(null),[excluded,setExcluded]=useState(''),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[removing,setRemoving]=useState<Monitor|null>(null);
  const [refreshError,setRefreshError]=useState('');
  const [baseline,setBaseline]=useState('');
@@ -101,7 +103,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
   if(!m&&!defaults)return;
   const preferredRoot=(seed?.rootId&&roots.some(r=>r.id===seed.rootId)?seed.rootId:'')||(currentRootId&&roots.some(r=>r.id===currentRootId)?currentRootId:'')||roots[0]?.id||'';
   const preferredProfile=profileForRoot(preferredRoot)||(seed?.profileId&&profiles.some(p=>p.id===seed.profileId&&p.enabled!==false&&(!p.rootIds?.length||p.rootIds.includes(preferredRoot)))?seed.profileId:'')||fallbackProfileFor(preferredRoot,currentProfileId);
-  setDraft(m?{...m}:{id:crypto.randomUUID(),rootId:preferredRoot,profileId:preferredProfile,state:'running',intervalSeconds:defaults!.monitorIntervalSeconds,stableSeconds:defaults!.monitorStableSeconds,recursive:defaults!.monitorRecursive,excluded:[...defaults!.monitorExcluded],automatic:false});
+  setDraft(m?{...m}:{id:crypto.randomUUID(),rootId:preferredRoot,profileId:preferredProfile,state:'running',intervalSeconds:defaults!.monitorIntervalSeconds,stableSeconds:defaults!.monitorStableSeconds,recursive:defaults!.monitorRecursive,excluded:[...defaults!.monitorExcluded],automatic:false,cleanEmptyFolders:false});
   setExcluded((m?.excluded||defaults?.monitorExcluded||[]).join('\n'));
   setConfirmed(false);setError('');
  }
@@ -118,6 +120,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
  const countFor=(filter:RunFilter)=>{const sum=Object.entries(runCounts).filter(([s])=>filter==='all'||runGroup(s)===filter).reduce((n,[,c])=>n+c,0);if(filter==='all')return Math.max(sum,runFilter==='all'?runTotal:0,historyRows.length);return Object.keys(runCounts).length?sum:historyRows.filter(r=>runGroup(r.status)===filter).length;};
  return <><section className="workflow-page folder-monitor-page" hidden={!active}>
   <div className="panel-head" data-tauri-drag-region><b data-tauri-drag-region>文件夹监控</b><div className="lh-drag-spacer" data-tauri-drag-region/><div className="workflow-toolbar">
+   {monitorActive&&<button className="rule-danger-button" onClick={()=>void call('folder_monitor_cancel_active').then(()=>refresh()).catch(e=>setError(String(e)))}>取消当前后台任务</button>}
    <button className={globalPaused?'button-accent':undefined} disabled={busy||!globalReady} onClick={()=>void action(async()=>{await call('desktop_action',{action:globalPaused?'resume':'pause'});const value=await call<{monitoringPaused:boolean}>('desktop_status');setGlobalPaused(value.monitoringPaused);})}>{globalPaused?'恢复全部监控':'暂停全部监控'}</button>
    <button disabled={busy} onClick={()=>void refresh()}><RefreshCw size={14}/>刷新</button>
    <details className="panel-more-menu"><summary aria-label="更多监控操作"><MoreHorizontal size={15}/>更多</summary><div className="panel-more-popover"><button disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');onDefaults?.();}}><Settings2 size={14}/>新监控默认值</button><button disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setArchiveOpen(true);}}><Archive size={14}/>已移除监控</button><button disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');void onPick();}}><Folder size={14}/>添加授权目录</button></div></details>
@@ -157,21 +160,21 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
         </div>
        </div>
        <div className="monitor-row-controls">
-        <StatusBadge status={effectiveStatus} automatic={m.automatic}/>
+        <StatusBadge status={effectiveStatus} automatic={m.automatic} approvalValid={m.approvalValid}/>
         {m.state==='running'&&<button type="button" disabled={busy} title={m.automatic?'立即运行一轮自动整理':'立即检查目录并生成待确认预览'} onClick={()=>void action(()=>call('folder_monitor_run_now',{id:m.id}))}><RefreshCw size={12}/>{m.automatic?'立即自动整理':'立即生成预览'}</button>}
         <button className={`monitor-toggle${m.state==='running'?' is-running':' is-paused'}`} disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:m.state==='running'?'paused':'running'}))}>{m.state==='running'?<Pause size={13}/>:<Play size={13}/>}{m.state==='running'?'暂停此目录':m.state==='stopped'?'启动此目录':'恢复此目录'}</button>
-        <button disabled={busy} onClick={()=>edit(m)}><Settings2 size={13}/>设置</button>
+        <button disabled={busy} onClick={()=>edit(m)}><Settings2 size={13}/>{m.automatic&&m.approvalValid===false?'重新授权':'设置'}</button>
         <details className="monitor-card-more"><summary aria-label="更多操作" title="更多操作"><MoreHorizontal size={15}/></summary><div className="monitor-card-more-menu">{m.state!=='stopped'&&<button disabled={busy} onClick={()=>void action(()=>call('folder_monitor_control',{id:m.id,state:'stopped'}))}><Square size={12}/>停止监控（保留配置）</button>}<button className="monitor-remove" disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setRemoving(m);}}><Trash2 size={13}/>移除</button></div></details>
        </div>
       </div>
       <button className="monitor-card-open" aria-label={`查看${root?.name||'此目录'}的运行记录`} onClick={openRecords}>
        <span className="monitor-meta-scheme" title={profile?.name}>{profile?.name||'方案已删除'}</span>
        <span className="monitor-meta-dot" aria-hidden="true">·</span>
-       <span className={`monitor-meta-mode${m.automatic?' is-auto':''}`}>{m.automatic?'自动整理（已授权）':'新文件进待处理队列'}</span>
+       <span className={`monitor-meta-mode${m.automatic&&m.approvalValid!==false?' is-auto':''}`}>{m.automatic?(m.approvalValid===false?'自动授权已失效（需重新确认）':'自动整理（已授权）'):'新文件进待处理队列'}</span>
        <span className="monitor-meta-divider" aria-hidden="true"/>
-       <span className={`monitor-activity-dot tone-${eventTone}`} aria-hidden="true"/>
+       <span className={`monitor-activity-dot tone-${m.automatic&&m.approvalValid===false?'amber':eventTone}`} aria-hidden="true"/>
        <span className="monitor-activity-time" title={checkAt?`最近检查 ${runTime(checkAt)}`:undefined}>{eventTimeText}</span>
-       <span className={`monitor-latest tone-${eventTone}`} title={cleanTextPath(important?.message||'')}>{cleanTextPath(important?.message||'')||'暂无处理事件，目录将持续观察'}</span>
+       <span className={`monitor-latest tone-${m.automatic&&m.approvalValid===false?'amber':eventTone}`} title={cleanTextPath(m.approvalIssue||important?.message||'')}>{cleanTextPath(m.approvalIssue||important?.message||'')||'暂无处理事件，目录将持续观察'}</span>
        <span className="monitor-activity-link">运行记录<ChevronRight size={13}/></span>
       </button>
      </article>;
@@ -214,7 +217,8 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
    <label>定期扫描间隔（秒）<input type="number" min="5" max="86400" value={draft.intervalSeconds} onChange={e=>{setDraft({...draft,intervalSeconds:Number(e.target.value)});setConfirmed(false);}}/></label>
    <label>文件稳定时间（秒）<input type="number" min="5" max="86400" value={draft.stableSeconds} onChange={e=>{setDraft({...draft,stableSeconds:Number(e.target.value)});setConfirmed(false);}}/></label>
   </div><p>文件停止变化满稳定时间后触发，事件监听辅以定期补漏。</p></details>
-   <label className="workflow-check"><input type="checkbox" checked={draft.recursive} onChange={e=>{setDraft({...draft,recursive:e.target.checked});setConfirmed(false);}}/>扫描子文件夹</label>
+   <label className="workflow-check"><input type="checkbox" checked={draft.recursive} onChange={e=>{setDraft({...draft,recursive:e.target.checked,cleanEmptyFolders:e.target.checked?draft.cleanEmptyFolders:false});setConfirmed(false);}}/>扫描子文件夹</label>
+   {draft.recursive&&<label className="workflow-check"><input type="checkbox" checked={!!draft.cleanEmptyFolders} onChange={e=>{setDraft({...draft,cleanEmptyFolders:e.target.checked});setConfirmed(false);}}/>自动整理移出文件后顺手清理产生的空子目录</label>}
    <label>排除目录（相对路径，每行一项）<textarea rows={3} placeholder={'例如：临时下载\n备份\n照片/原始文件'} value={excluded} onChange={e=>{setExcluded(e.target.value);setConfirmed(false);}}/></label>
   </section>
   <section className="dialog-section"><h3>处理方式</h3>

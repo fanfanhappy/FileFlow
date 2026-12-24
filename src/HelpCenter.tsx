@@ -85,7 +85,8 @@ const shortcutRows:[string,string][]=[
 
 const variableRows:[string,string,string][]=[
  ['{year} / {month} / {day}','文件修改时间的年 / 月 / 日','归档/{year}/{month} → 归档/2026/12'],
- ['{exif_year} / {exif_month}','照片 EXIF 拍摄年份 / 月份（无 EXIF 时归入未知年份/未知月份，不冒用修改日期）','照片/{exif_year}/{exif_month} → 照片/2026/08'],
+ ['{photo_year} / {photo_month}','优先按照片 EXIF 拍摄年月归档（支持 JPEG/HEIC/TIFF/PNG），无 EXIF 自动按修改年月','照片/{photo_year}/{photo_month} → 照片/2026/08'],
+ ['{exif_year} / {exif_month}','严格读取照片 EXIF 拍摄年份 / 月份（无 EXIF 时归入未知年份/未知月份）','照片/{exif_year}/{exif_month} → 照片/2026/08'],
  ['{exif_camera}','照片 EXIF 相机型号','相机/{exif_camera} → 相机/Sony ILCE-7M4'],
  ['{ext} / {extension}','文件扩展名（不含点号）','按格式/{ext} → 按格式/pdf'],
  ['{stem} / {filename}','不含扩展名的原文件名','{year}{month}_{stem}.{ext} → 202612_报价.pdf'],

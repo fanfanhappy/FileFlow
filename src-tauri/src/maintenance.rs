@@ -495,6 +495,118 @@ pub fn areas(root: &organizer::Root) -> Result<Vec<Area>> {
     }
     Ok(out)
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashAreaResult {
+    pub kind: String,
+    pub moved_entries: usize,
+}
+
+#[cfg(windows)]
+fn strip_win_extended_prefix(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(plain) = raw.strip_prefix(r"\\?\") {
+        plain.to_string()
+    } else {
+        raw.into_owned()
+    }
+}
+
+/// Sends validated filesystem paths to the real Windows Recycle Bin via `SHFileOperationW`
+/// (`FO_DELETE | FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI`).
+#[cfg(windows)]
+pub fn send_to_windows_recycle_bin(paths: &[std::path::PathBuf]) -> Result<usize> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            Foundation::HWND,
+            UI::Shell::{
+                SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+                FO_DELETE, SHFILEOPSTRUCTW,
+            },
+        },
+    };
+    if paths.is_empty() {
+        return Ok(0);
+    }
+    let mut wide: Vec<u16> = Vec::new();
+    for p in paths {
+        let s = strip_win_extended_prefix(p);
+        wide.extend(std::ffi::OsStr::new(&s).encode_wide());
+        wide.push(0);
+    }
+    wide.push(0);
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: HWND::default(),
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(wide.as_ptr()),
+        pTo: PCWSTR::null(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
+        fAnyOperationsAborted: false.into(),
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: PCWSTR::null(),
+    };
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    if rc != 0 || op.fAnyOperationsAborted.as_bool() {
+        return Err(format!("移入 Windows 系统回收站失败（错误码 {rc}）"));
+    }
+    Ok(paths.len())
+}
+
+#[cfg(not(windows))]
+pub fn send_to_windows_recycle_bin(_paths: &[std::path::PathBuf]) -> Result<usize> {
+    Err("当前平台暂不支持移入系统回收站".into())
+}
+
+/// Moves the direct contents of a FileFlow staging area (`recycle` / `duplicates` / `overwrite`)
+/// inside an authorized read-write root into the Windows Recycle Bin so users can reclaim space safely.
+pub fn trash_staging_area(
+    root: &organizer::Root,
+    kind: &str,
+    confirmed: bool,
+) -> Result<TrashAreaResult> {
+    if !confirmed {
+        return Err("请先勾选确认再将暂存区文件移入系统回收站".into());
+    }
+    if root.access != "readWrite" {
+        return Err("当前目录仅有读取权限，请先授予写入权限后再清理暂存区".into());
+    }
+    let base = core::authorized(Path::new(&root.path))?;
+    let guard = secure::pin_root(&base)?;
+    let dir = guard.path.join(area_name(kind)?);
+    let meta = match fs::symlink_metadata(&dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(TrashAreaResult {
+                kind: kind.into(),
+                moved_entries: 0,
+            });
+        }
+        Err(e) => return Err(format!("无法访问暂存目录：{e}")),
+        Ok(m) => m,
+    };
+    if core::special(&meta) || !meta.is_dir() {
+        return Err("暂存区不是普通目录，已拒绝操作".into());
+    }
+    let mut targets = Vec::new();
+    for item in fs::read_dir(&dir).map_err(|e| format!("读取暂存目录失败：{e}"))? {
+        let entry = item.map_err(|e| format!("读取暂存项失败：{e}"))?;
+        let p = entry.path();
+        let em = fs::symlink_metadata(&p).map_err(|e| format!("读取暂存项属性失败：{e}"))?;
+        if core::special(&em) {
+            return Err("暂存区内包含链接或重解析点，已安全中止，请手动核查".into());
+        }
+        targets.push(p);
+    }
+    let moved_entries = send_to_windows_recycle_bin(&targets)?;
+    Ok(TrashAreaResult {
+        kind: kind.into(),
+        moved_entries,
+    })
+}
 pub fn diagnostics(c: &Connection, build: &str) -> Result<Vec<u8>> {
     fn safe_access(value: &str) -> &str {
         match value {

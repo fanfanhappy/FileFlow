@@ -272,6 +272,68 @@ pub async fn sandbox_create(app: tauri::AppHandle) -> Result<SandboxResult, Stri
                 r.get(0)
             })
             .map_err(|e| e.to_string())?;
+        // Ensure the sandbox directory immediately has a dedicated ready-to-run rule set
+        // so first-time users can preview and experience real classification right away.
+        let has_dedicated = organizer::profiles(&c)
+            .ok()
+            .is_some_and(|ps| ps.iter().any(|p| p.root_ids == [id.as_str()]));
+        if !has_dedicated {
+            let pid = uuid::Uuid::new_v4().to_string();
+            let profile = organizer::Profile {
+                id: pid.clone(),
+                name: "安全演练示例规则".into(),
+                enabled: true,
+                root_ids: vec![id.clone()],
+                monitor_enabled: false,
+                interval_seconds: 60,
+            };
+            let _ = organizer::save_profile(&c, &profile);
+            let demo_rules: [(&str, i32, serde_json::Value, &str); 4] = [
+                (
+                    "发票与办公文档",
+                    200,
+                    serde_json::json!({"type":"extensions","values":["pdf","docx","xlsx"]}),
+                    "财务与办公文档",
+                ),
+                (
+                    "旅行照片与截图",
+                    190,
+                    serde_json::json!({"type":"fileType","value":"image"}),
+                    "照片与截图",
+                ),
+                (
+                    "资料压缩包",
+                    180,
+                    serde_json::json!({"type":"fileType","value":"archive"}),
+                    "资料压缩包",
+                ),
+                (
+                    "会议与备忘笔记",
+                    170,
+                    serde_json::json!({"type":"extension","value":"txt"}),
+                    "备忘笔记",
+                ),
+            ];
+            for (rname, prio, cond, folder) in demo_rules {
+                let rid = uuid::Uuid::new_v4().to_string();
+                let payload = serde_json::json!({
+                    "id": rid,
+                    "name": rname,
+                    "enabled": true,
+                    "priority": prio,
+                    "condition": cond,
+                    "profileId": pid,
+                    "action": "move",
+                    "targetFolder": folder,
+                    "renameTemplate": "{name}",
+                    "conflict": "skip"
+                });
+                let _ = c.execute(
+                    "INSERT INTO rules VALUES(?1,?2)",
+                    params![rid, payload.to_string()],
+                );
+            }
+        }
         let roots = organizer::roots(&c)?;
         let root = roots
             .iter()

@@ -248,11 +248,13 @@ pub fn authorized(path: &Path) -> Result<PathBuf, String> {
 pub fn category(ext: &str) -> String {
     match ext {
         "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" | "wma" | "opus" => "音乐",
-        "jpg" | "jpeg" | "png" | "webp" | "gif" | "svg" | "bmp" | "heic" | "ico" | "tif"
-        | "tiff" => "图片",
-        "mp4" | "mov" | "mkv" | "avi" | "webm" | "wmv" | "flv" | "m4v" => "视频",
+        "jpg" | "jpeg" | "jfif" | "png" | "webp" | "avif" | "gif" | "svg" | "bmp" | "heic"
+        | "heif" | "ico" | "tif" | "tiff" | "dng" | "raw" | "cr2" | "cr3" | "arw" | "nef" => "图片",
+        "mp4" | "mov" | "mkv" | "avi" | "webm" | "wmv" | "flv" | "m4v" | "3gp" | "ts" | "mts" => {
+            "视频"
+        }
         "pdf" | "doc" | "docx" | "txt" | "xls" | "xlsx" | "ppt" | "pptx" | "md" | "csv" | "rtf"
-        | "wps" => "文档",
+        | "wps" | "et" | "dps" | "ofd" => "文档",
         "zip" | "7z" | "rar" | "tar" | "gz" | "bz2" | "xz" => "压缩包",
         _ => "其他",
     }

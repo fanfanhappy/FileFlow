@@ -36,6 +36,7 @@ struct State {
     cancel: AtomicBool,
     tasks: task_control::TaskSlot,
     busy: Arc<AtomicBool>,
+    monitor_active: AtomicBool,
     progress: Mutex<Option<core::ScanProgress>>,
     operation_progress: Mutex<Option<organizer::Progress>>,
     duplicate_progress: Mutex<Option<fileflow::duplicates::Progress>>,
@@ -73,11 +74,12 @@ struct Root {
 }
 fn db_init(c: &Connection) -> Result<(), String> {
     c.execute_batch(
-        "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=16777216; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;",
+        "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=16777216; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-16000; PRAGMA temp_store=MEMORY; PRAGMA busy_timeout=5000;",
     )
     .map_err(|e| e.to_string())?;
     if organizer::is_fast_init_ready(c) {
-        return organizer::recover_interrupted_on_startup(c);
+        organizer::recover_interrupted_on_startup(c)?;
+        return fileflow::folder_monitor::reset_unhandled_observations_on_startup(c);
     }
     c.execute_batch("CREATE TABLE IF NOT EXISTS roots(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,name TEXT NOT NULL); CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY,root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,payload TEXT NOT NULL,timestamp INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS rules(id TEXT PRIMARY KEY,payload TEXT NOT NULL);").map_err(|e|e.to_string())?;
     organizer::init(c)?;
@@ -839,6 +841,7 @@ fn main() {
                 cancel: AtomicBool::new(false),
                 tasks: task_control::TaskSlot::default(),
                 busy: Arc::new(AtomicBool::new(false)),
+                monitor_active: AtomicBool::new(false),
                 progress: Mutex::new(None),
                 operation_progress: Mutex::new(None),
                 duplicate_progress: Mutex::new(None),
@@ -889,6 +892,7 @@ fn main() {
             maintenance_commands::maintenance_overview,
             maintenance_commands::maintenance_backups,
             maintenance_commands::maintenance_areas,
+            maintenance_commands::maintenance_trash_area,
             maintenance_commands::maintenance_backup,
             maintenance_commands::maintenance_export,
             maintenance_commands::maintenance_prepare_restore,
@@ -926,6 +930,7 @@ fn main() {
             monitor_commands::folder_monitor_list,
             monitor_commands::folder_monitor_attention,
             monitor_commands::folder_monitor_run_now,
+            monitor_commands::folder_monitor_cancel_active,
             monitor_commands::folder_monitor_save,
             monitor_commands::folder_monitor_control,
             monitor_commands::folder_monitor_bulk_stop,
@@ -970,6 +975,7 @@ fn main() {
             commands::preview_regenerate,
             commands::preview_discard,
             commands::batch_recover,
+            commands::batch_undo_preflight,
             commands::batch_undo,
             commands::rule_duplicate,
             commands::rules_export,
@@ -1116,6 +1122,7 @@ mod tests {
             cancel: AtomicBool::new(false),
             tasks: task_control::TaskSlot::default(),
             busy: Arc::new(AtomicBool::new(false)),
+            monitor_active: AtomicBool::new(false),
             progress: Mutex::new(None),
             operation_progress: Mutex::new(None),
             duplicate_progress: Mutex::new(None),

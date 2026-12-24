@@ -679,7 +679,15 @@ footer {
 
 /* Fix Organizer Select Column & Execute Manifest Table Widths */
 .organizer-table .select-col {
-  width: 38px;
+  width: 44px;
+}
+.organizer-table th:first-child,
+.organizer-table td:first-child {
+  overflow: visible;
+  text-overflow: clip;
+  padding-left: 10px;
+  padding-right: 6px;
+  text-align: center;
 }
 .organizer-table .source-col {
   width: 22%;

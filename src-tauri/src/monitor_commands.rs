@@ -62,9 +62,50 @@ fn emit_monitor_files_changed(
     };
     let _ = app.emit("fileflow:files-changed", payload);
 }
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorView {
+    #[serde(flatten)]
+    pub monitor: fm::Monitor,
+    pub approval_valid: bool,
+    pub approval_issue: Option<String>,
+}
 #[tauri::command]
-pub fn folder_monitor_list(s: tauri::State<State>) -> Result<Vec<fm::Monitor>, String> {
-    fm::list(&*s.db.lock().map_err(|e| e.to_string())?)
+pub fn folder_monitor_list(s: tauri::State<State>) -> Result<Vec<MonitorView>, String> {
+    let c = s.db.lock().map_err(|e| e.to_string())?;
+    let monitors = fm::list(&c)?;
+    Ok(monitors
+        .into_iter()
+        .map(|m| {
+            let (approval_valid, approval_issue) = if !m.automatic {
+                (true, None)
+            } else {
+                match fm::approval(&c, &m) {
+                    Ok(expected) if !m.approval.is_empty() && m.approval == expected => {
+                        (true, None)
+                    }
+                    Ok(_) => (
+                        false,
+                        Some("规则或方案已变化，自动整理授权已失效，请重新编辑并确认".into()),
+                    ),
+                    Err(e) => (false, Some(e)),
+                }
+            };
+            MonitorView {
+                monitor: m,
+                approval_valid,
+                approval_issue,
+            }
+        })
+        .collect())
+}
+#[tauri::command]
+pub fn folder_monitor_cancel_active(s: tauri::State<State>) -> Result<bool, String> {
+    if s.monitor_active.load(Ordering::SeqCst) {
+        s.cancel.store(true, Ordering::SeqCst);
+        return Ok(true);
+    }
+    Ok(false)
 }
 #[tauri::command]
 pub fn folder_monitor_runs(
@@ -220,21 +261,7 @@ mod win_watch {
             return true;
         }
         let name = lower.rsplit('/').next().unwrap_or(&lower);
-        if name.starts_with("~$")
-            || name.starts_with(".fileflow-")
-            || [
-                ".part",
-                ".partial",
-                ".filepart",
-                ".crdownload",
-                ".tmp",
-                ".temp",
-                ".download",
-                ".opdownload",
-            ]
-            .iter()
-            .any(|ext| name.ends_with(ext))
-        {
+        if fileflow::folder_monitor::is_temporary_name(name) {
             return true;
         }
         excluded.iter().any(|pattern| {
@@ -247,7 +274,7 @@ mod win_watch {
     }
 
     impl Watch {
-        pub fn new(path: &Path, recursive: bool) -> Option<Self> {
+        pub fn new(path: &Path, recursive: bool, excluded: Vec<String>) -> Option<Self> {
             let path = core::authorized(path).ok()?;
             let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
             let dir = unsafe {
@@ -374,7 +401,10 @@ mod win_watch {
                                                 name_len / 2,
                                             )
                                         };
-                                        batch.push(String::from_utf16_lossy(slice));
+                                        let raw = String::from_utf16_lossy(slice);
+                                        if !is_noise_path(&raw, &excluded) {
+                                            batch.push(raw);
+                                        }
                                     }
                                     if info.NextEntryOffset == 0 {
                                         break;
@@ -385,12 +415,14 @@ mod win_watch {
                                     }
                                     offset = offset.saturating_add(step);
                                 }
-                                if let Ok(mut st) = state_c.lock() {
-                                    if st.paths.len() + batch.len() > 512 {
-                                        st.overflow = true;
-                                        st.paths.clear();
-                                    } else {
-                                        st.paths.extend(batch);
+                                if !batch.is_empty() {
+                                    if let Ok(mut st) = state_c.lock() {
+                                        if st.paths.len() + batch.len() > 512 {
+                                            st.overflow = true;
+                                            st.paths.clear();
+                                        } else {
+                                            st.paths.extend(batch);
+                                        }
                                     }
                                 }
                             }
@@ -518,7 +550,7 @@ enum ChangeDelta {
 struct Watch;
 #[cfg(not(windows))]
 impl Watch {
-    fn new(_: &Path, _: bool) -> Option<Self> {
+    fn new(_: &Path, _: bool, _: Vec<String>) -> Option<Self> {
         None
     }
     fn is_alive(&self) -> bool {
@@ -538,12 +570,16 @@ struct Runtime {
     retry_after: u64,
     watch_retry_after: u64,
     last_notified_run_id: String,
+    consecutive_errors: u32,
+    burst_started_at: u64,
+    last_event_at: u64,
 }
 pub fn start(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut states: HashMap<String, Runtime> = HashMap::new();
         let mut last_tick_wall = std::time::SystemTime::now();
         let mut last_tick_mono = std::time::Instant::now();
+        let mut conn: Option<rusqlite::Connection> = None;
         loop {
             std::thread::sleep(Duration::from_secs(2));
             let now_wall = std::time::SystemTime::now();
@@ -555,8 +591,8 @@ pub fn start(app: tauri::AppHandle) {
                 .unwrap_or(mono_secs);
             last_tick_wall = now_wall;
             last_tick_mono = now_mono;
-            // Detect OS sleep/hibernate resume or large clock jump: rebuild watchers & clear backoff.
-            if wall_secs > mono_secs.saturating_add(15) {
+            // Detect OS sleep/hibernate resume or large clock jump (on Windows, QPC/Instant also advances during S0ix/S3 sleep).
+            if mono_secs > 15 || wall_secs > mono_secs.saturating_add(15) {
                 states.clear();
             }
             if app
@@ -569,23 +605,29 @@ pub fn start(app: tauri::AppHandle) {
             if super::desktop::blocked(&app) {
                 continue;
             }
-            let Ok(mut c) = commands::open_db(&app) else {
+            if conn.is_none() {
+                conn = commands::open_db(&app).ok();
+            }
+            let Some(c) = conn.as_mut() else {
                 continue;
             };
-            let Ok(monitors) = fm::list(&c) else {
+            let Ok(monitors) = fm::list(c) else {
+                conn = None;
                 continue;
             };
             states.retain(|id, _| monitors.iter().any(|m| &m.id == id && m.state == "running"));
             for m in monitors.iter().filter(|m| m.state == "running") {
                 let revision = serde_json::to_string(m).unwrap_or_default();
                 if states.get(&m.id).is_none_or(|s| s.revision != revision) {
-                    let watch = organizer::roots(&c)
+                    let watch = organizer::roots(c)
                         .ok()
                         .and_then(|rs| rs.into_iter().find(|r| r.id == m.root_id))
-                        .and_then(|r| Watch::new(Path::new(&r.path), m.recursive));
+                        .and_then(|r| {
+                            Watch::new(Path::new(&r.path), m.recursive, m.excluded.clone())
+                        });
                     if watch.is_none() {
                         let _ = fm::record(
-                            &c,
+                            c,
                             m,
                             "fallback",
                             "事件监听不可用，使用定期扫描补漏",
@@ -612,6 +654,9 @@ pub fn start(app: tauri::AppHandle) {
                             retry_after: 0,
                             watch_retry_after: 0,
                             last_notified_run_id: initial_run_id,
+                            consecutive_errors: 0,
+                            burst_started_at: 0,
+                            last_event_at: 0,
                         },
                     );
                 }
@@ -620,10 +665,12 @@ pub fn start(app: tauri::AppHandle) {
                 // Auto-heal exited watcher threads (e.g. SMB disconnect or transient OS error) with 30s cooldown.
                 let watch_dead = runtime.watch.as_ref().is_some_and(|w| !w.is_alive());
                 if (watch_dead || runtime.watch.is_none()) && now >= runtime.watch_retry_after {
-                    let rebuilt = organizer::roots(&c)
+                    let rebuilt = organizer::roots(c)
                         .ok()
                         .and_then(|rs| rs.into_iter().find(|r| r.id == m.root_id))
-                        .and_then(|r| Watch::new(Path::new(&r.path), m.recursive));
+                        .and_then(|r| {
+                            Watch::new(Path::new(&r.path), m.recursive, m.excluded.clone())
+                        });
                     if rebuilt.is_some() {
                         runtime.watch = rebuilt;
                         runtime.needs_full_scan = true;
@@ -632,7 +679,7 @@ pub fn start(app: tauri::AppHandle) {
                         if watch_dead {
                             runtime.watch = None;
                             let _ = fm::record(
-                                &c,
+                                c,
                                 m,
                                 "fallback",
                                 "事件监听异常中断，已降级为定期扫描补漏并将在目录恢复后自动重连",
@@ -649,8 +696,16 @@ pub fn start(app: tauri::AppHandle) {
                         ChangeDelta::FullScan => {
                             runtime.needs_full_scan = true;
                             runtime.pending_paths.clear();
+                            if runtime.burst_started_at == 0 {
+                                runtime.burst_started_at = now;
+                            }
+                            runtime.last_event_at = now;
                         }
                         ChangeDelta::Paths(paths) => {
+                            if runtime.burst_started_at == 0 {
+                                runtime.burst_started_at = now;
+                            }
+                            runtime.last_event_at = now;
                             if runtime.pending_paths.len() + paths.len() > 256 {
                                 runtime.needs_full_scan = true;
                                 runtime.pending_paths.clear();
@@ -664,6 +719,10 @@ pub fn start(app: tauri::AppHandle) {
                 if now < runtime.retry_after {
                     continue;
                 }
+                // Trailing debounce: when an event burst just arrived, wait up to 3s for it to settle (capped at 15s total).
+                let burst_settling = runtime.last_event_at > 0
+                    && now.saturating_sub(runtime.last_event_at) < 3
+                    && now.saturating_sub(runtime.burst_started_at) < 15;
                 let full_sweep_interval = m.interval_seconds.saturating_mul(5).clamp(300, 1800);
                 let periodic_full_due = runtime.last_full_scan == 0
                     || now >= runtime.last_full_scan.saturating_add(full_sweep_interval)
@@ -671,6 +730,7 @@ pub fn start(app: tauri::AppHandle) {
                 let incremental_due = (!runtime.pending_paths.is_empty()
                     || runtime.needs_full_scan
                     || stable_due.is_some_and(|t| now >= t + m.stable_seconds))
+                    && !burst_settling
                     && now >= runtime.last + 5;
                 if !periodic_full_due && !incremental_due {
                     continue;
@@ -680,8 +740,10 @@ pub fn start(app: tauri::AppHandle) {
                     continue;
                 }
                 let _guard = BusyGuard(&s.busy);
+                s.monitor_active.store(true, Ordering::SeqCst);
                 s.cancel.store(false, Ordering::SeqCst);
                 if super::desktop::blocked(&app) {
+                    s.monitor_active.store(false, Ordering::SeqCst);
                     if app
                         .state::<super::desktop::Desktop>()
                         .quitting
@@ -693,6 +755,8 @@ pub fn start(app: tauri::AppHandle) {
                     continue;
                 }
                 runtime.last = now;
+                runtime.burst_started_at = 0;
+                runtime.last_event_at = 0;
                 let mut candidates: Vec<String> = Vec::new();
                 let mut do_full = runtime.needs_full_scan || periodic_full_due;
                 if !do_full {
@@ -717,15 +781,43 @@ pub fn start(app: tauri::AppHandle) {
                     runtime.needs_full_scan = false;
                     runtime.pending_paths.clear();
                     runtime.last_full_scan = now;
-                    fm::process(&mut c, m, &s.cancel)
+                    fm::process(c, m, &s.cancel)
                 } else if !candidates.is_empty() {
-                    fm::process_incremental(&mut c, m, &candidates, &s.cancel)
+                    fm::process_incremental(c, m, &candidates, &s.cancel)
                 } else {
                     Ok(())
                 };
-                if let Err(error) = run_res {
-                    runtime.retry_after = now + m.interval_seconds;
-                    let _ = fm::record(&c, m, "error", &error, 0, None);
+                s.monitor_active.store(false, Ordering::SeqCst);
+                match run_res {
+                    Ok(()) => {
+                        runtime.consecutive_errors = 0;
+                    }
+                    Err(error) => {
+                        runtime.consecutive_errors = runtime.consecutive_errors.saturating_add(1);
+                        let shift = runtime.consecutive_errors.saturating_sub(1).min(6);
+                        let backoff = m
+                            .interval_seconds
+                            .saturating_mul(1u64 << shift)
+                            .clamp(m.interval_seconds, 1800);
+                        runtime.retry_after = now + backoff;
+                        let is_missing_dir = error.contains("不存在")
+                            || error.contains("找不到")
+                            || error.contains("无法访问")
+                            || error.contains("目录授权已撤销");
+                        if is_missing_dir && runtime.consecutive_errors >= 5 {
+                            let _ = fm::control(c, &m.id, "paused");
+                            let _ = fm::record(
+                                c,
+                                m,
+                                "error",
+                                &format!("连续多次无法访问目录（{error}），已自动暂停监控；目录恢复后可手动重新启用"),
+                                0,
+                                None,
+                            );
+                        } else {
+                            let _ = fm::record(c, m, "error", &error, 0, None);
+                        }
+                    }
                 }
                 let latest_run: Option<(String, String, String, String)> = c
                     .query_row(
@@ -746,7 +838,7 @@ pub fn start(app: tauri::AppHandle) {
                         ]
                         .contains(&status.as_str())
                         {
-                            emit_monitor_files_changed(&app, &c, m, &run_id);
+                            emit_monitor_files_changed(&app, c, m, &run_id);
                         }
                         runtime.last_notified_run_id = run_id;
                         let label = if root_name.is_empty() {
@@ -759,19 +851,19 @@ pub fn start(app: tauri::AppHandle) {
                                 &app,
                                 &format!("FileFlow · 已自动整理「{label}」"),
                                 &msg,
-                                false,
+                                "none",
                             ),
                             "preview" => super::desktop::notify_monitor(
                                 &app,
                                 &format!("FileFlow · 「{label}」有待确认预览"),
                                 &msg,
-                                false,
+                                "monitor",
                             ),
                             "failed" | "error" | "review" => super::desktop::notify_monitor(
                                 &app,
                                 &format!("FileFlow · 「{label}」需要关注"),
                                 &msg,
-                                true,
+                                "monitor",
                             ),
                             _ => {}
                         }

@@ -234,6 +234,14 @@ pub fn revoke_automatic(c: &Connection, ids: &HashSet<String>) -> Result<()> {
                 "UPDATE folder_monitors SET payload=?1 WHERE id=?2",
                 params![json(&monitor)?, monitor.id],
             ))?;
+            let _ = folder_monitor::record(
+                c,
+                &monitor,
+                "review",
+                "关联目录权限已变更，已自动暂停并撤销自动整理授权，请核对后重新启用",
+                0,
+                None,
+            );
         }
     }
     Ok(())
@@ -276,7 +284,9 @@ pub fn change(
         }
         chosen.push(item);
     }
-    revoke_automatic(&tx, &ids)?;
+    if action != "readWrite" {
+        revoke_automatic(&tx, &ids)?;
+    }
     for item in chosen {
         let root = &item.root;
         if action.starts_with("remove") {
@@ -605,6 +615,7 @@ mod tests {
             excluded: vec![],
             automatic: true,
             approval: "old-confirmation".into(),
+            clean_empty_folders: false,
         };
         c.execute(
             "INSERT INTO folder_monitors VALUES('m',?1)",

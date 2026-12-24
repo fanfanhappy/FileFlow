@@ -3,13 +3,15 @@ use chrono::{Datelike, TimeZone};
 use serde::Serialize;
 pub fn file_type(ext: &str) -> String {
     match ext.to_lowercase().as_str() {
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "svg" | "bmp" | "tif" | "tiff" | "heic" => {
+        "jpg" | "jpeg" | "jfif" | "png" | "gif" | "webp" | "avif" | "svg" | "bmp" | "ico"
+        | "tif" | "tiff" | "heic" | "heif" | "dng" | "raw" | "cr2" | "cr3" | "arw" | "nef" => {
             "image"
         }
-        "pdf" | "doc" | "docx" | "txt" | "md" | "xls" | "xlsx" | "ppt" | "pptx" | "csv" | "rtf" => {
-            "document"
+        "pdf" | "doc" | "docx" | "txt" | "md" | "xls" | "xlsx" | "ppt" | "pptx" | "csv" | "rtf"
+        | "wps" | "et" | "dps" | "ofd" => "document",
+        "mp4" | "mov" | "m4v" | "3gp" | "avi" | "mkv" | "webm" | "wmv" | "flv" | "ts" | "mts" => {
+            "video"
         }
-        "mp4" | "mov" | "avi" | "mkv" | "webm" => "video",
         "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" => "audio",
         "zip" | "7z" | "rar" | "tar" | "gz" | "bz2" | "xz" => "archive",
         _ => "other",

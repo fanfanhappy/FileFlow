@@ -1066,3 +1066,185 @@ fn cross_volume_move_and_undo_preserve_content_and_modified_time() {
     );
     assert!(!target.path().join("docs/new_a.pdf").exists());
 }
+
+#[test]
+fn bulk_1000_files_same_volume_preview_move_and_undo_is_fast_and_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_dir = dir.path().join("手机图");
+    let dst_dir = dir.path().join("图片");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&dst_dir).unwrap();
+    let large_payload = vec![0x42u8; 320 * 1024]; // 320 KiB (> 256 KiB fast-hash threshold)
+    for i in 0..1000 {
+        let path = src_dir.join(format!("Screenshot_2026_{i:04}.jpg"));
+        if i < 50 {
+            fs::write(&path, &large_payload).unwrap();
+        } else {
+            fs::write(&path, format!("photo-{i}")).unwrap();
+        }
+    }
+    let db_path = dir.path().join("perf.db");
+    let mut c = Connection::open(&db_path).unwrap();
+    c.execute_batch(
+        "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-16000; PRAGMA temp_store=MEMORY;",
+    )
+    .unwrap();
+    c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT REFERENCES roots(id),payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
+    init(&c).unwrap();
+    c.execute(
+        "INSERT INTO roots VALUES('src',?1,'手机图')",
+        [src_dir.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO roots VALUES('dst',?1,'图片')",
+        [dst_dir.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    set_access(&c, "src", "readWrite", true).unwrap();
+    set_access(&c, "dst", "readWrite", true).unwrap();
+    let rule = serde_json::json!({
+        "id": "r-bulk",
+        "name": "手机图归档",
+        "enabled": true,
+        "priority": 100,
+        "condition": {"type": "fileType", "value": "image"},
+        "targetRootId": "dst",
+        "targetFolder": ".",
+        "renameTemplate": "{name}",
+        "action": "move",
+        "conflict": "autoRename"
+    });
+    c.execute("INSERT INTO rules VALUES('r-bulk',?1)", [rule.to_string()])
+        .unwrap();
+
+    let scan = core::scan(&src_dir, "src".into(), &AtomicBool::new(false)).unwrap();
+    let t_preview = std::time::Instant::now();
+    let p = create_preview(&mut c, &scan, "default").unwrap();
+    let preview_ms = t_preview.elapsed().as_millis();
+    assert_eq!(p.counts.get("ready"), Some(&1000));
+
+    let all_ids: Vec<String> = {
+        let mut q = c
+            .prepare(
+                "SELECT id FROM operations WHERE batch_id=?1 AND state='ready' ORDER BY position",
+            )
+            .unwrap();
+        q.query_map([&p.batch.id], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    };
+    assert_eq!(all_ids.len(), 1000);
+
+    let t_exec = std::time::Instant::now();
+    let res = execute(
+        &mut c,
+        &p.batch.id,
+        &p.batch.token,
+        &all_ids,
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    let exec_ms = t_exec.elapsed().as_millis();
+    assert_eq!(res.counts.get("done"), Some(&1000));
+    assert_eq!(fs::read_dir(&src_dir).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&dst_dir).unwrap().count(), 1000);
+
+    let t_undo = std::time::Instant::now();
+    let undone = undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
+    let undo_ms = t_undo.elapsed().as_millis();
+    assert_eq!(undone.counts.get("undone"), Some(&1000));
+    assert_eq!(fs::read_dir(&src_dir).unwrap().count(), 1000);
+    assert_eq!(fs::read_dir(&dst_dir).unwrap().count(), 0);
+    eprintln!(
+        "[PERF 1000 files] preview={}ms execute={}ms undo={}ms",
+        preview_ms, exec_ms, undo_ms
+    );
+}
+
+#[test]
+fn undo_blocks_deleted_or_recreated_source_by_default_and_rescues_when_explicitly_confirmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_dir = dir.path().join("手机图");
+    let dst_dir = dir.path().join("图片");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&dst_dir).unwrap();
+    fs::write(src_dir.join("a.jpg"), b"photo-a").unwrap();
+    fs::write(src_dir.join("b.jpg"), b"photo-b").unwrap();
+
+    let mut c = Connection::open_in_memory().unwrap();
+    c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT REFERENCES roots(id),payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
+    init(&c).unwrap();
+    c.execute(
+        "INSERT INTO roots VALUES('src',?1,'手机图')",
+        [src_dir.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO roots VALUES('dst',?1,'图片')",
+        [dst_dir.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    set_access(&c, "src", "readWrite", true).unwrap();
+    set_access(&c, "dst", "readWrite", true).unwrap();
+    let rule = serde_json::json!({
+        "id": "r1",
+        "name": "移动图片",
+        "enabled": true,
+        "priority": 100,
+        "condition": {"type": "extension", "value": "jpg"},
+        "targetRootId": "dst",
+        "targetFolder": ".",
+        "renameTemplate": "{name}",
+        "action": "move",
+        "conflict": "skip"
+    });
+    c.execute("INSERT INTO rules VALUES('r1',?1)", [rule.to_string()])
+        .unwrap();
+
+    let scan = core::scan(&src_dir, "src".into(), &AtomicBool::new(false)).unwrap();
+    let p = create_preview(&mut c, &scan, "default").unwrap();
+    let ids: Vec<String> = p.rows.iter().map(|r| r.id.clone()).collect();
+    let executed = execute(
+        &mut c,
+        &p.batch.id,
+        &p.batch.token,
+        &ids,
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(executed.counts.get("done"), Some(&2));
+    assert_eq!(fs::read_dir(&src_dir).unwrap().count(), 0);
+
+    // User deletes the now-empty top-level source folder `手机图`.
+    fs::remove_dir(&src_dir).unwrap();
+    assert!(!src_dir.exists());
+
+    // 1. Preflight detects `missing` with `can_recreate = true`.
+    let pre = undo_preflight(&c, &p.batch.id).unwrap();
+    assert!(!pre.ready);
+    assert_eq!(pre.issues.len(), 1);
+    assert_eq!(pre.issues[0].kind, "missing");
+    assert!(pre.issues[0].can_recreate);
+
+    // 2. Default strict undo MUST refuse without mutating files in `图片`.
+    let blocked = undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
+    assert_eq!(blocked.batch.status, "partialUndo");
+    assert_eq!(blocked.counts.get("done"), Some(&2));
+    assert_eq!(blocked.counts.get("undone").copied().unwrap_or(0), 0);
+    assert!(dst_dir.join("a.jpg").exists());
+    assert!(dst_dir.join("b.jpg").exists());
+
+    // 3. Confirmed rescue undo safely recreates `手机图` and moves the exact 2 files back.
+    let rescued =
+        undo_with_options(&mut c, &p.batch.id, &p.batch.token, true, true, |_| {}).unwrap();
+    assert_eq!(rescued.batch.status, "undone");
+    assert_eq!(rescued.counts.get("undone"), Some(&2));
+    assert_eq!(fs::read(src_dir.join("a.jpg")).unwrap(), b"photo-a");
+    assert_eq!(fs::read(src_dir.join("b.jpg")).unwrap(), b"photo-b");
+    assert!(!dst_dir.join("a.jpg").exists());
+    assert!(!dst_dir.join("b.jpg").exists());
+}

@@ -92,7 +92,7 @@ function analyzeRuleWarnings(orderedSaved:Rule[]):Map<string,RuleWarning>{
 type RulePreset={id:string;label:string;desc:string;name:string;condition:Record<string,unknown>;targetFolder:string;renameTemplate?:string;priority?:number};
 const RULE_PRESETS:RulePreset[]=[
  {id:'preset-images',label:'图片按年月归类',desc:'jpg / png / webp → 图片/{year}/{month}',name:'图片按年月归类',condition:{type:'fileType',value:'image'},targetFolder:'图片/{year}/{month}'},
- {id:'preset-exif',label:'照片按拍摄年月整理',desc:'读取 JPEG EXIF 拍摄时间（无 EXIF 归入未知年份/未知月份）',name:'照片按拍摄年月整理',condition:{type:'fileType',value:'image'},targetFolder:'照片/{exif_year}/{exif_month}'},
+ {id:'preset-exif',label:'照片按拍摄年月整理',desc:'优先读取 EXIF 拍摄时间，无 EXIF 自动按修改年月归档',name:'照片按拍摄年月整理',condition:{type:'fileType',value:'image'},targetFolder:'照片/{photo_year}/{photo_month}'},
  {id:'preset-keywords',label:'发票 / 合同 / 报销归档',desc:'文件名包含任一关键词自动归入财务目录',name:'发票与合同归档',condition:{type:'any',conditions:[{type:'nameContains',value:'发票'},{type:'nameContains',value:'合同'},{type:'nameContains',value:'报销'}]},targetFolder:'财务票据/{year}/{month}'},
  {id:'preset-installers',label:'安装包与镜像整理',desc:'exe / msi / dmg / iso → 安装包',name:'安装包整理',condition:{type:'extensions',values:['exe','msi','dmg','iso']},targetFolder:'安装包'},
  {id:'preset-old',label:'30 天以上旧文件归档',desc:'长期未修改文件按年份归档',name:'历史旧文件归档',condition:{type:'olderThanDays',value:30},targetFolder:'历史归档/{year}'},
@@ -153,7 +153,7 @@ function describeDest(draft:Rule,roots:Root[]){
  const prefix=draft.targetRootId?`${roots.find(r=>r.id===draft.targetRootId)?.name||'指定目录'}/`:'';
  return {actionLabel:act==='copy'?'复制':'移至',isRecycle:false,targetText:`${prefix}${draft.targetFolder||'所选位置'}`};
 }
-const createRule=(profileId:string,defaults:SettingsValues):Rule=>({id:crypto.randomUUID(),name:'新规则',enabled:true,priority:100,condition:{type:'extension',value:'pdf'},targetFolder:'文档归档',renameTemplate:'{stem}.{ext}',profileId,action:'move',sourceRootIds:[],targetRootId:null,conflict:defaults.defaultConflict,preserveStructure:false});
+const createRule=(profileId:string,defaults:SettingsValues):Rule=>({id:crypto.randomUUID(),name:'新规则',enabled:true,priority:100,condition:{type:'extension',value:'pdf'},targetFolder:'文档归档',renameTemplate:'{name}',profileId,action:'move',sourceRootIds:[],targetRootId:null,conflict:defaults.defaultConflict,preserveStructure:false});
 function parseRule(json:string,id:string):Rule {
  const value:unknown=JSON.parse(json);
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('规则配置必须是一个对象');
@@ -465,16 +465,27 @@ export function RulesPanel({onFolderChange,profileManagerRequest,draftSeed,onDra
  const simHitMap=new Map<string,RuleHitSummary>();
  sim?.byRule.forEach(item=>simHitMap.set(item.ruleId,item));
 
- function nextPriorityForNew(){
+ function nextPriorityForNew(isCatchAll=false){
   const current=[...profileSaved,...newRules.filter(r=>!savedIds.has(r.id)&&draftRoots.current.get(r.id)===rootId&&(r.profileId||'default')===profileId)];
-  return current.length?Math.max(-2147483648,Math.min(...current.map(r=>r.priority))-10):100;
+  if(isCatchAll){
+   const minAll=current.length?Math.min(...current.map(r=>r.priority)):11;
+   return Math.max(-2147483648,Math.min(1,minAll-10));
+  }
+  const catchAlls=current.filter(r=>r.condition?.type==='always');
+  const maxCatchAll=catchAlls.length?Math.max(...catchAlls.map(r=>r.priority)):null;
+  const specifics=current.filter(r=>r.condition?.type!=='always');
+  if(!specifics.length)return maxCatchAll!==null?Math.max(100,maxCatchAll+10):100;
+  const minSpecific=Math.min(...specifics.map(r=>r.priority));
+  const candidate=Math.max(-2147483648,minSpecific-10);
+  return maxCatchAll!==null&&candidate<=maxCatchAll?maxCatchAll+1:candidate;
  }
- const add=()=>{if(!defaults)return;setSearch('');const rule={...createRule(profileId,defaults),priority:nextPriorityForNew()};draftRoots.current.set(rule.id,rootId);setNewRules(current=>[...current,rule]);setOpenId(rule.id);};
+ const add=()=>{if(!defaults)return;setSearch('');const rule={...createRule(profileId,defaults),priority:nextPriorityForNew(false)};draftRoots.current.set(rule.id,rootId);setNewRules(current=>[...current,rule]);setOpenId(rule.id);};
  function addFromPreset(preset:RulePreset){
   if(!defaults)return;
   setSearch('');
   const base=createRule(profileId,defaults);
-  const seeded:Rule={...base,name:preset.name,condition:preset.condition,targetFolder:preset.targetFolder,renameTemplate:preset.renameTemplate||base.renameTemplate,priority:nextPriorityForNew()};
+  const isCatchAll=preset.condition?.type==='always';
+  const seeded:Rule={...base,name:preset.name,condition:preset.condition,targetFolder:preset.targetFolder,renameTemplate:preset.renameTemplate||base.renameTemplate,priority:nextPriorityForNew(isCatchAll)};
   draftRoots.current.set(seeded.id,rootId);setNewRules(current=>[...current,seeded]);
   setOpenId(seeded.id);
  }

@@ -79,7 +79,7 @@ impl Sessions {
             matched: session.matched,
             total: filtered.clone().count() as u64,
             offset,
-            rows: filtered.skip(offset as usize).take(100).cloned().collect(),
+            rows: filtered.skip(offset as usize).take(20).cloned().collect(),
         })
     }
 }

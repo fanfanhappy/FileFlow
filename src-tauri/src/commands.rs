@@ -13,7 +13,7 @@ pub(super) fn open_db(app: &tauri::AppHandle) -> Result<Connection, String> {
     c.busy_timeout(Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
     c.execute_batch(
-        "PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA journal_size_limit=16777216;",
+        "PRAGMA foreign_keys=ON;PRAGMA synchronous=NORMAL;PRAGMA cache_size=-16000;PRAGMA temp_store=MEMORY;PRAGMA journal_size_limit=16777216;",
     )
     .map_err(|e| e.to_string())?;
     Ok(c)
@@ -535,15 +535,25 @@ pub async fn batch_recover(id: String, app: tauri::AppHandle) -> Result<organize
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+pub fn batch_undo_preflight(
+    id: String,
+    s: tauri::State<State>,
+) -> Result<organizer::UndoPreflight, String> {
+    let c = s.db.lock().map_err(|e| e.to_string())?;
+    organizer::undo_preflight(&c, &id)
+}
+#[tauri::command]
 pub async fn batch_undo(
     id: String,
     token: String,
     confirmed: bool,
+    allow_recreate_source: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<organizer::Page, String> {
     if !confirmed {
         return Err("请明确确认撤销".into());
     }
+    let allow_rescue = allow_recreate_source.unwrap_or(false);
     let s = app.state::<State>();
     if s.busy.swap(true, Ordering::SeqCst) {
         return Err("已有任务进行中".into());
@@ -551,11 +561,18 @@ pub async fn batch_undo(
     tauri::async_runtime::spawn_blocking(move || {
         let s = app.state::<State>();
         let _guard = BusyGuard(&s.busy);
-        organizer::undo(&mut open_db(&app)?, &id, &token, confirmed, |p| {
-            if let Ok(mut current) = s.operation_progress.lock() {
-                *current = Some(p);
-            }
-        })
+        organizer::undo_with_options(
+            &mut open_db(&app)?,
+            &id,
+            &token,
+            confirmed,
+            allow_rescue,
+            |p| {
+                if let Ok(mut current) = s.operation_progress.lock() {
+                    *current = Some(p);
+                }
+            },
+        )
     })
     .await
     .map_err(|e| e.to_string())?

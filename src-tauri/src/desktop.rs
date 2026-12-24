@@ -24,6 +24,8 @@ pub struct Status {
     pub legacy: u64,
     pub pending: u64,
     pub attention: u64,
+    pub monitor_attention: u64,
+    pub monitor_active: bool,
     pub error: String,
 }
 #[cfg(windows)]
@@ -299,7 +301,20 @@ pub fn start(app: &tauri::AppHandle) {
                 "show" => show(app),
                 "attention" => {
                     show(app);
-                    let _ = app.emit("fileflow:open-attention", ());
+                    let only_monitor = app
+                        .state::<Desktop>()
+                        .status
+                        .lock()
+                        .ok()
+                        .is_some_and(|s| s.monitor_attention > 0 && s.attention == s.monitor_attention);
+                    let _ = app.emit(
+                        if only_monitor {
+                            "fileflow:open-monitor"
+                        } else {
+                            "fileflow:open-attention"
+                        },
+                        (),
+                    );
                 }
                 "exit" => request(app, true),
                 "toggle" => {
@@ -350,86 +365,99 @@ pub fn start(app: &tauri::AppHandle) {
         }
     };
     let app = app.clone();
-    std::thread::spawn(move || loop {
-        if app.state::<Desktop>().quitting.load(Ordering::SeqCst) {
-            break;
-        }
-        if let Ok(c) = commands::open_db(&app) {
-            let update = (|| -> Result<Status, String> {
-                let d = app.state::<Desktop>();
-                let mut value = d.status.lock().map_err(|e| e.to_string())?.clone();
-                let monitors = fileflow::folder_monitor::list(&c)?;
-                value.running = monitors.iter().filter(|m| m.state == "running").count() as u64;
-                value.paused = monitors.iter().filter(|m| m.state == "paused").count() as u64;
-                value.stopped = monitors.iter().filter(|m| m.state == "stopped").count() as u64;
-                value.legacy = fileflow::organizer::profiles(&c)?
-                    .iter()
-                    .filter(|p| p.enabled && p.monitor_enabled)
-                    .count() as u64;
-                value.pending=c.query_row("SELECT (SELECT COUNT(*) FROM batches WHERE status='preview')+(SELECT COUNT(*) FROM queue WHERE state='pending')",[],|r|r.get(0)).or_else(|_|c.query_row("SELECT COUNT(*) FROM batches WHERE status='preview'",[],|r|r.get(0))).map_err(|e|e.to_string())?;
-                value.attention = fileflow::attention::summary(&c)
-                    .map(|a| a.total)
-                    .unwrap_or(0);
-                value.monitoring_paused = d.paused.load(Ordering::SeqCst);
-                value.quitting = d.quitting.load(Ordering::SeqCst);
-                Ok(value)
-            })();
-            match update {
-                Ok(value) => {
-                    if let Some((summary, toggle, attention_item)) = &controls {
-                        let _ = summary.set_text(format!(
-                            "{} · 运行 {} / 暂停 {} / 待确认 {} / 需关注 {}",
-                            if value.monitoring_paused {
-                                "全部暂停"
+    std::thread::spawn(move || {
+        let mut conn: Option<rusqlite::Connection> = None;
+        loop {
+            if app.state::<Desktop>().quitting.load(Ordering::SeqCst) {
+                break;
+            }
+            if conn.is_none() {
+                conn = commands::open_db(&app).ok();
+            }
+            if let Some(c) = conn.as_ref() {
+                let update = (|| -> Result<Status, String> {
+                    let d = app.state::<Desktop>();
+                    let mut value = d.status.lock().map_err(|e| e.to_string())?.clone();
+                    let monitors = fileflow::folder_monitor::list(c)?;
+                    value.running = monitors.iter().filter(|m| m.state == "running").count() as u64;
+                    value.paused = monitors.iter().filter(|m| m.state == "paused").count() as u64;
+                    value.stopped = monitors.iter().filter(|m| m.state == "stopped").count() as u64;
+                    value.legacy = fileflow::organizer::profiles(c)?
+                        .iter()
+                        .filter(|p| p.enabled && p.monitor_enabled)
+                        .count() as u64;
+                    value.pending=c.query_row("SELECT (SELECT COUNT(*) FROM batches WHERE status='preview')+(SELECT COUNT(*) FROM queue WHERE state='pending')",[],|r|r.get(0)).or_else(|_|c.query_row("SELECT COUNT(*) FROM batches WHERE status='preview'",[],|r|r.get(0))).map_err(|e|e.to_string())?;
+                    let att = fileflow::attention::summary(c).ok();
+                    value.monitor_attention =
+                        att.as_ref().map(|a| a.monitor_attention).unwrap_or(0);
+                    value.attention = att
+                        .as_ref()
+                        .map(|a| a.total.saturating_add(a.monitor_attention))
+                        .unwrap_or(0);
+                    value.monitor_active =
+                        app.state::<State>().monitor_active.load(Ordering::Relaxed);
+                    value.monitoring_paused = d.paused.load(Ordering::SeqCst);
+                    value.quitting = d.quitting.load(Ordering::SeqCst);
+                    Ok(value)
+                })();
+                match update {
+                    Ok(value) => {
+                        if let Some((summary, toggle, attention_item)) = &controls {
+                            let _ = summary.set_text(format!(
+                                "{} · 运行 {} / 暂停 {} / 待确认 {} / 需关注 {}",
+                                if value.monitoring_paused {
+                                    "全部暂停"
+                                } else {
+                                    "监控就绪"
+                                },
+                                value.running,
+                                value.paused,
+                                value.pending,
+                                value.attention
+                            ));
+                            let _ = attention_item.set_text(if value.attention > 0 {
+                                format!("需关注 {} 项 · 点击查看", value.attention)
                             } else {
-                                "监控就绪"
-                            },
-                            value.running,
-                            value.paused,
-                            value.pending,
-                            value.attention
-                        ));
-                        let _ = attention_item.set_text(if value.attention > 0 {
-                            format!("需关注 {} 项 · 点击查看", value.attention)
-                        } else {
-                            "暂无异常与需关注项".into()
-                        });
-                        let _ = attention_item.set_enabled(value.attention > 0);
-                        let _ = toggle.set_text(if value.monitoring_paused {
-                            "恢复全部监控"
-                        } else {
-                            "暂停全部监控"
-                        });
-                    }
-                    if let Some(tray) = app.tray_by_id("fileflow-background") {
-                        let _ = tray.set_tooltip(Some(format!(
-                            "FileFlow · {} · {}个监控 · {}项待确认{}",
-                            if value.monitoring_paused {
-                                "全部监控已暂停"
+                                "暂无异常与需关注项".into()
+                            });
+                            let _ = attention_item.set_enabled(value.attention > 0);
+                            let _ = toggle.set_text(if value.monitoring_paused {
+                                "恢复全部监控"
                             } else {
-                                "后台运行"
-                            },
-                            value.running,
-                            value.pending,
-                            if value.attention > 0 {
-                                format!(" · 需关注 {}", value.attention)
-                            } else {
-                                String::new()
-                            }
-                        )));
+                                "暂停全部监控"
+                            });
+                        }
+                        if let Some(tray) = app.tray_by_id("fileflow-background") {
+                            let _ = tray.set_tooltip(Some(format!(
+                                "FileFlow · {} · {}个监控 · {}项待确认{}",
+                                if value.monitoring_paused {
+                                    "全部监控已暂停"
+                                } else {
+                                    "后台运行"
+                                },
+                                value.running,
+                                value.pending,
+                                if value.attention > 0 {
+                                    format!(" · 需关注 {}", value.attention)
+                                } else {
+                                    String::new()
+                                }
+                            )));
+                        }
+                        if let Ok(mut status) = app.state::<Desktop>().status.lock() {
+                            *status = value;
+                        }
                     }
-                    if let Ok(mut status) = app.state::<Desktop>().status.lock() {
-                        *status = value;
-                    }
-                }
-                Err(error) => {
-                    if let Ok(mut status) = app.state::<Desktop>().status.lock() {
-                        status.error = error;
+                    Err(error) => {
+                        conn = None;
+                        if let Ok(mut status) = app.state::<Desktop>().status.lock() {
+                            status.error = error;
+                        }
                     }
                 }
             }
+            std::thread::sleep(std::time::Duration::from_secs(3));
         }
-        std::thread::sleep(std::time::Duration::from_secs(3));
     });
 }
 
@@ -437,7 +465,7 @@ static LAST_NOTIFY: Mutex<(String, u64)> = Mutex::new((String::new(), 0));
 
 /// Shows a quiet native Windows notification when background monitoring finishes or needs attention.
 /// Respects the `desktopNotifications` setting and Windows Focus Assist (`NIIF_RESPECT_QUIET_TIME`).
-pub fn notify_monitor(app: &tauri::AppHandle, title: &str, body: &str, open_attention: bool) {
+pub fn notify_monitor(app: &tauri::AppHandle, title: &str, body: &str, click_target: &str) {
     if app.state::<Desktop>().quitting.load(Ordering::SeqCst) {
         return;
     }
@@ -462,13 +490,14 @@ pub fn notify_monitor(app: &tauri::AppHandle, title: &str, body: &str, open_atte
         let app = app.clone();
         let title = title.to_string();
         let body = body.to_string();
+        let target = click_target.to_string();
         let _ = std::thread::Builder::new()
             .name("fileflow-notify".into())
-            .spawn(move || show_windows_toast(app, &title, &body, open_attention));
+            .spawn(move || show_windows_toast(app, &title, &body, &target));
     }
     #[cfg(not(windows))]
     {
-        let _ = (title, body, open_attention);
+        let _ = (title, body, click_target);
     }
 }
 
@@ -494,7 +523,7 @@ fn copy_utf16_trunc(src: &str, dst: &mut [u16]) {
 }
 
 #[cfg(windows)]
-fn show_windows_toast(app: tauri::AppHandle, title: &str, body: &str, open_attention: bool) {
+fn show_windows_toast(app: tauri::AppHandle, title: &str, body: &str, click_target: &str) {
     use std::sync::atomic::AtomicU32;
     use windows::{
         core::PCWSTR,
@@ -574,7 +603,7 @@ fn show_windows_toast(app: tauri::AppHandle, title: &str, body: &str, open_atten
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO,
             uCallbackMessage: WM_NOTIFY_CB,
             hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
-            dwInfoFlags: (if open_attention {
+            dwInfoFlags: (if click_target != "none" && title.contains("需要关注") {
                 NIIF_WARNING
             } else {
                 NIIF_INFO
@@ -599,7 +628,9 @@ fn show_windows_toast(app: tauri::AppHandle, title: &str, body: &str, open_atten
             }
             if CLICKED.swap(false, Ordering::SeqCst) {
                 show(&app);
-                if open_attention {
+                if click_target == "monitor" {
+                    let _ = app.emit("fileflow:open-monitor", ());
+                } else if click_target == "attention" {
                     let _ = app.emit("fileflow:open-attention", ());
                 }
             }

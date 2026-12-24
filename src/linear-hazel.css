@@ -5194,8 +5194,62 @@ dialog.workflow-dialog.setup-dialog .workflow-dialog-content {
   color: #fbbf24;
 }
 .lh-rule-drawer .rule-test-report .record-table-wrap {
-  max-height: none !important;
-  overflow-y: visible !important;
+  max-height: min(300px, 34dvh) !important;
+  overflow-y: auto !important;
+}
+.lh-rule-drawer .rule-test-report td {
+  padding-top: 6px !important;
+  padding-bottom: 6px !important;
+}
+.lh-test-single-line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.lh-test-target-compact {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.lh-test-action-mini {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ff-ink-secondary);
+  background: var(--ff-surface-subtle);
+  border: 1px solid var(--ff-line);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.undo-rescue-box {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  background: rgba(245, 158, 11, 0.08);
+  font-size: var(--ff-text-sm);
+  line-height: 1.55;
+}
+.undo-rescue-box > strong {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--ff-ink);
+}
+.undo-rescue-box ul {
+  margin: 0 0 8px 18px;
+  padding: 0;
+  color: var(--ff-ink-secondary);
+}
+.undo-rescue-box li {
+  margin-bottom: 4px;
+}
+.undo-rescue-hint {
+  margin: 6px 0 0;
+  color: var(--ff-danger-ink, #b91c1c);
+  font-weight: 500;
 }
 .lh-history-page .batch-history-table {
   max-width: 1240px;

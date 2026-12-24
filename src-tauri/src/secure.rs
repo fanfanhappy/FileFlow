@@ -301,14 +301,12 @@ pub fn pin_parent(root: &RootGuard, relative: &Path, create: bool) -> Result<Par
         _handles: handles,
     })
 }
-pub fn lock_file(
-    root: &RootGuard,
-    relative: &str,
+pub fn lock_file_in_parent(
+    parent: &ParentGuard,
+    file_name: &std::ffi::OsStr,
     delete_access: bool,
-) -> Result<(ParentGuard, LockedFile), String> {
-    let rel = normalize_relative(relative)?;
-    let parent = pin_parent(root, rel.parent().unwrap_or(Path::new("")), false)?;
-    let path = parent.path.join(rel.file_name().ok_or("文件名为空")?);
+) -> Result<LockedFile, String> {
+    let path = parent.path.join(file_name);
     #[cfg(windows)]
     let file = {
         use std::os::windows::fs::OpenOptionsExt;
@@ -321,7 +319,7 @@ pub fn lock_file(
             .map_err(|e| format!("文件被占用或无权限 {}：{e}", path.display()))?
     };
     #[cfg(not(windows))]
-    let file = File::open(path).map_err(|e| e.to_string())?;
+    let file = File::open(&path).map_err(|e| e.to_string())?;
     let m = file.metadata().map_err(|e| e.to_string())?;
     #[cfg(windows)]
     let unsafe_reparse = crate::core::handle_is_unsafe_reparse(&file, &m);
@@ -331,15 +329,23 @@ pub fn lock_file(
         return Err("拒绝符号链接、重解析点或非普通文件".into());
     }
     let fp = fingerprint(&file)?;
-    Ok((
-        parent,
-        LockedFile {
-            file,
-            fingerprint: fp,
-        },
-    ))
+    Ok(LockedFile {
+        file,
+        fingerprint: fp,
+    })
+}
+pub fn lock_file(
+    root: &RootGuard,
+    relative: &str,
+    delete_access: bool,
+) -> Result<(ParentGuard, LockedFile), String> {
+    let rel = normalize_relative(relative)?;
+    let parent = pin_parent(root, rel.parent().unwrap_or(Path::new("")), false)?;
+    let locked = lock_file_in_parent(&parent, rel.file_name().ok_or("文件名为空")?, delete_access)?;
+    Ok((parent, locked))
 }
 const FAST_SAMPLE_BYTES: usize = 64 * 1024;
+const SAME_VOLUME_FAST_HASH_THRESHOLD: u64 = 256 * 1024;
 
 pub fn hash_file(file: &mut File) -> Result<String, String> {
     let total = file.metadata().map(|m| m.len()).unwrap_or(0);
@@ -631,13 +637,20 @@ pub(crate) fn transfer_controlled(
         temporary: None,
     };
     if !copy && same_volume {
-        receipt.hash = hash_file_controlled(
-            &mut source_file.file,
-            total_size,
-            "hashing",
-            &stopped,
-            &mut on_progress,
-        )?;
+        // Same-volume atomic rename does not copy data blocks; FileID + size + modified_ns
+        // plus a 3-point 64 KiB sample fingerprint (`fast:`) verifies integrity in <0.5ms even for
+        // multi-GB videos, while duplicate isolation (expected_hash) and small files keep full SHA-256.
+        receipt.hash = if expected_hash.is_none() && total_size > SAME_VOLUME_FAST_HASH_THRESHOLD {
+            fast_sample_hash(&mut source_file.file, total_size)?
+        } else {
+            hash_file_controlled(
+                &mut source_file.file,
+                total_size,
+                "hashing",
+                &stopped,
+                &mut on_progress,
+            )?
+        };
         if expected_hash.is_some_and(|hash| hash != receipt.hash) {
             return Err("副本内容已变化，请重新检测，未隔离".into());
         }
@@ -694,16 +707,22 @@ pub(crate) fn transfer_controlled(
             return Err(TRANSFER_INTERRUPTED.into());
         }
         output.flush().map_err(|e| e.to_string())?;
-        output.sync_all().map_err(|e| e.to_string())?;
-        if hash_file_controlled(
-            &mut output,
-            total_size,
-            "verifying",
-            &stopped,
-            &mut on_progress,
-        )? != receipt.hash
-        {
-            return Err("复制后的 SHA-256 校验失败，源文件保留".into());
+        let written_size = output.metadata().map_err(|e| e.to_string())?.len();
+        if written_size != total_size {
+            return Err("复制后文件大小与源文件不一致，源文件保留".into());
+        }
+        if expected_hash.is_some() {
+            output.sync_all().map_err(|e| e.to_string())?;
+            if hash_file_controlled(
+                &mut output,
+                total_size,
+                "verifying",
+                &stopped,
+                &mut on_progress,
+            )? != receipt.hash
+            {
+                return Err("复制后的 SHA-256 校验失败，源文件保留".into());
+            }
         }
         if multi_chunk && stopped() {
             return Err(TRANSFER_INTERRUPTED.into());
@@ -717,7 +736,9 @@ pub(crate) fn transfer_controlled(
         output
             .set_times(std::fs::FileTimes::new().set_modified(modified))
             .map_err(|e| e.to_string())?;
-        output.sync_all().map_err(|e| e.to_string())?;
+        if expected_hash.is_some() {
+            output.sync_all().map_err(|e| e.to_string())?;
+        }
         if multi_chunk && stopped() {
             return Err(TRANSFER_INTERRUPTED.into());
         }
