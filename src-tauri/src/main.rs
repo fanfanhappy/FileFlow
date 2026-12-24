@@ -72,9 +72,17 @@ struct Root {
     name: String,
 }
 fn db_init(c: &Connection) -> Result<(), String> {
-    c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS roots(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,name TEXT NOT NULL); CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY,root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,payload TEXT NOT NULL,timestamp INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS rules(id TEXT PRIMARY KEY,payload TEXT NOT NULL);").map_err(|e|e.to_string())?;
+    c.execute_batch(
+        "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=16777216; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;",
+    )
+    .map_err(|e| e.to_string())?;
+    if organizer::is_fast_init_ready(c) {
+        return organizer::recover_interrupted_on_startup(c);
+    }
+    c.execute_batch("CREATE TABLE IF NOT EXISTS roots(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,name TEXT NOT NULL); CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY,root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,payload TEXT NOT NULL,timestamp INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS rules(id TEXT PRIMARY KEY,payload TEXT NOT NULL);").map_err(|e|e.to_string())?;
     organizer::init(c)?;
-    fileflow::scan_index::init(c)
+    fileflow::scan_index::init(c)?;
+    organizer::mark_fast_init_ready(c)
 }
 #[tauri::command]
 fn root_list(s: tauri::State<State>) -> Result<Vec<organizer::Root>, String> {
@@ -239,9 +247,7 @@ fn scan_progress(
 fn scan_cancel(job_id: String, s: tauri::State<State>) {
     s.tasks.signal(Kind::Scan, &job_id, false);
 }
-#[tauri::command]
-fn scan_latest(root_id: String, s: tauri::State<State>) -> Result<Option<Scan>, String> {
-    let c = s.db.lock().map_err(|e| e.to_string())?;
+fn load_latest_scan(c: &Connection, root_id: &str) -> Result<Option<Scan>, String> {
     let mut q = c
         .prepare(
             "SELECT s.payload FROM scans s JOIN record_meta m ON m.kind='scans' AND m.id=s.id WHERE s.root_id=?1 AND m.purpose IN ('full','unknown','partial') ORDER BY CASE WHEN m.purpose='partial' THEN 1 ELSE 0 END, s.timestamp DESC,s.rowid DESC LIMIT 1",
@@ -252,6 +258,30 @@ fn scan_latest(root_id: String, s: tauri::State<State>) -> Result<Option<Scan>, 
         Some(r) => fileflow::compact_json::decode_col(r, 0).map(Some),
         None => Ok(None),
     }
+}
+#[tauri::command]
+async fn scan_latest(
+    root_id: String,
+    app: tauri::AppHandle,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = commands::open_db(&app)?;
+        let mut q = c
+            .prepare(
+                "SELECT s.payload FROM scans s JOIN record_meta m ON m.kind='scans' AND m.id=s.id WHERE s.root_id=?1 AND m.purpose IN ('full','unknown','partial') ORDER BY CASE WHEN m.purpose='partial' THEN 1 ELSE 0 END, s.timestamp DESC,s.rowid DESC LIMIT 1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = q.query([root_id]).map_err(|e| e.to_string())?;
+        let raw_json = match rows.next().map_err(|e| e.to_string())? {
+            Some(r) => fileflow::compact_json::decode_raw_json_col(r, 0)?,
+            None => "null".into(),
+        };
+        Ok(tauri::ipc::Response::new(
+            tauri::ipc::InvokeResponseBody::Json(raw_json),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 fn rules_list(s: tauri::State<State>) -> Result<Vec<Rule>, String> {
@@ -605,7 +635,11 @@ async fn file_preview_data(
 #[tauri::command]
 fn preview_plan(root_id: String, s: tauri::State<State>) -> Result<Vec<core::PlanItem>, String> {
     let path = core::authorized(&root_path(&s, &root_id)?)?;
-    let scan = scan_latest(root_id, s.clone())?.ok_or("请先扫描目录")?;
+    let scan = {
+        let c = s.db.lock().map_err(|e| e.to_string())?;
+        load_latest_scan(&c, &root_id)?
+    }
+    .ok_or("请先扫描目录")?;
     if scan.cancelled {
         return Err("请先完成一次完整扫描".into());
     }

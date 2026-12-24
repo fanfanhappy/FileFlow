@@ -174,10 +174,49 @@ pub fn init(c: &Connection) -> Result<()> {
         params![profile.id, json(&profile)?],
     ))?;
     // An interrupted operation is never retried automatically.
+    recover_interrupted_on_startup(c)?;
+    Ok(())
+}
+
+pub const FAST_INIT_MARKER: &str = "v4.4.0-lean";
+
+pub fn is_fast_init_ready(c: &Connection) -> bool {
+    let schema: u32 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap_or(0);
+    if schema != 10 {
+        return false;
+    }
+    let marker: Option<String> = c
+        .query_row(
+            "SELECT value FROM settings WHERE key='schema.init.ready'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    marker.as_deref() == Some(FAST_INIT_MARKER)
+}
+
+pub fn mark_fast_init_ready(c: &Connection) -> Result<()> {
     sql(c.execute(
-        "UPDATE batches SET status='interrupted' WHERE status IN ('executing','undoing')",
-        [],
+        "INSERT INTO settings VALUES('schema.init.ready',?1,?2,1) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+        params![FAST_INIT_MARKER, core::now()],
     ))?;
+    Ok(())
+}
+
+pub fn recover_interrupted_on_startup(c: &Connection) -> Result<()> {
+    let has_interrupted: bool = sql(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM batches WHERE status IN ('executing','undoing'))",
+        [],
+        |r| r.get(0),
+    ))?;
+    if has_interrupted {
+        sql(c.execute(
+            "UPDATE batches SET status='interrupted' WHERE status IN ('executing','undoing')",
+            [],
+        ))?;
+    }
     Ok(())
 }
 pub fn roots(c: &Connection) -> Result<Vec<Root>> {

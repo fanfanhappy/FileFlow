@@ -182,6 +182,56 @@ pub fn decode_col<T: DeserializeOwned>(row: &rusqlite::Row<'_>, idx: usize) -> R
     decode_value(value)
 }
 
+/// Inflates a stored payload straight into raw JSON text without deserializing
+/// into intermediate Rust structs (avoids double JSON parse/serialize over IPC).
+pub fn decode_raw_json_value(value: ValueRef<'_>) -> Result<String, String> {
+    match value {
+        ValueRef::Blob(bytes) => {
+            if let Some(rest) = bytes.strip_prefix(V2_MAGIC) {
+                let sep = rest
+                    .iter()
+                    .position(|&b| b == 0)
+                    .ok_or("压缩快照头格式无效")?;
+                let raw = inflate_raw(&rest[sep + 1..])?;
+                String::from_utf8(raw).map_err(|e| e.to_string())
+            } else {
+                let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+                if is_compressed(text) {
+                    let env: CompressedEnvelope =
+                        serde_json::from_str(text).map_err(|e| e.to_string())?;
+                    if env.version != 1 {
+                        return Err("快照压缩格式版本不受支持，请升级软件".into());
+                    }
+                    let raw = inflate_b64(&env.z)?;
+                    String::from_utf8(raw).map_err(|e| e.to_string())
+                } else {
+                    Ok(text.to_string())
+                }
+            }
+        }
+        ValueRef::Text(bytes) => {
+            let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+            if is_compressed(text) {
+                let env: CompressedEnvelope =
+                    serde_json::from_str(text).map_err(|e| e.to_string())?;
+                if env.version != 1 {
+                    return Err("快照压缩格式版本不受支持，请升级软件".into());
+                }
+                let raw = inflate_b64(&env.z)?;
+                String::from_utf8(raw).map_err(|e| e.to_string())
+            } else {
+                Ok(text.to_string())
+            }
+        }
+        _ => Err("快照载荷格式无效".into()),
+    }
+}
+
+pub fn decode_raw_json_col(row: &rusqlite::Row<'_>, idx: usize) -> Result<String, String> {
+    let value = row.get_ref(idx).map_err(|e| e.to_string())?;
+    decode_raw_json_value(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,6 +303,15 @@ mod tests {
         assert_eq!(decoded.root_id, scan.root_id);
         assert_eq!(decoded.entries.len(), 200);
         assert_eq!(decoded.entries[42].path, scan.entries[42].path);
+
+        let raw_json: String = c
+            .query_row("SELECT payload FROM t", [], |r| {
+                Ok(decode_raw_json_col(r, 0).unwrap())
+            })
+            .unwrap();
+        let reparsed: Scan = serde_json::from_str(&raw_json).unwrap();
+        assert_eq!(reparsed.id, scan.id);
+        assert_eq!(reparsed.entries.len(), 200);
 
         // Verify SQLite native metadata extraction matches retention.rs queries.
         let header = "CASE WHEN typeof(payload)='blob' AND substr(payload,1,5)=X'46465A320A' AND instr(payload,X'00')>6 THEN CAST(substr(payload,6,instr(payload,X'00')-6) AS TEXT) ELSE payload END";

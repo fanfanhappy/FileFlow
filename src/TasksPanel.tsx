@@ -17,7 +17,32 @@ export function TasksPanel({deferInput=false,active,roots,call,profiles,profileI
  const [requests,setRequests]=useState<Proposal[]>([]),[intakeProfile,setIntakeProfile]=useState(profileId);
  const [previews,setPreviews]=useState<HistoryItem[]>([]);
  const [items,setItems]=useState<Task[]>([]),[monitors,setMonitors]=useState<Monitor[]>([]),[proposal,setProposal]=useState<Proposal|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- async function refresh(){const id=++request.current;try{const taskResult=await call<Task[]|{items:Task[];total:number}>('queue_list',{query:{offset:stage==='discover'?offset:0,limit:50}});const tasks=Array.isArray(taskResult)?taskResult:taskResult.items;const pendingResult=await call<HistoryItem[]|{items:HistoryItem[];total:number}>('preview_list',{query:{status:focusIds.length?'':stage==='expired'?'expired':'pending',ids:focusIds.length?focusIds:null,offset:stage==='discover'?0:offset,limit:50}});const pending=Array.isArray(pendingResult)?pendingResult:pendingResult.items;if(id!==request.current)return;setItems(tasks);setPreviews(pending);setTotal(stage==='discover'?(Array.isArray(taskResult)?tasks.length:taskResult.total):(Array.isArray(pendingResult)?pending.filter(p=>focusIds.length?focusIds.includes(p.batch.id):stage==='expired'?p.batch.expiresAt<Date.now()/1000:p.batch.expiresAt>=Date.now()/1000).length:pendingResult.total));let summary:typeof totals={discovered:Array.isArray(taskResult)?tasks.length:taskResult.total,ready:pending.filter(p=>p.batch.expiresAt>=Date.now()/1000).length,expired:pending.filter(p=>p.batch.expiresAt<Date.now()/1000).length};try{summary=await call<typeof summary>('pending_summary');}catch{/* Older presentations can still show their returned records. */}if(id!==request.current)return;setTotals(summary);if(active){setMonitors(await call<Monitor[]>('monitor_status'));setRefreshError('');}}catch(e){if(active)setRefreshError(String(e));}}
+ async function refresh(){
+  const id=++request.current;
+  try{
+   if(!active){
+    try{
+     const fastSummary=await call<typeof totals>('pending_summary');
+     if(id===request.current)setTotals(fastSummary);
+     return;
+    }catch{/* Fall back to full list queries for legacy test fixtures without pending_summary. */}
+   }
+   const [taskResult,pendingResult,summaryResult,monitorResult]=await Promise.all([
+    call<Task[]|{items:Task[];total:number}>('queue_list',{query:{offset:stage==='discover'?offset:0,limit:50}}),
+    call<HistoryItem[]|{items:HistoryItem[];total:number}>('preview_list',{query:{status:focusIds.length?'':stage==='expired'?'expired':'pending',ids:focusIds.length?focusIds:null,offset:stage==='discover'?0:offset,limit:50}}),
+    call<typeof totals>('pending_summary').catch(()=>null),
+    active?call<Monitor[]>('monitor_status').catch(()=>null):Promise.resolve(null),
+   ]);
+   const tasks=Array.isArray(taskResult)?taskResult:taskResult.items;
+   const pending=Array.isArray(pendingResult)?pendingResult:pendingResult.items;
+   if(id!==request.current)return;
+   setItems(tasks);setPreviews(pending);
+   setTotal(stage==='discover'?(Array.isArray(taskResult)?tasks.length:taskResult.total):(Array.isArray(pendingResult)?pending.filter(p=>focusIds.length?focusIds.includes(p.batch.id):stage==='expired'?p.batch.expiresAt<Date.now()/1000:p.batch.expiresAt>=Date.now()/1000).length:pendingResult.total));
+   const summary:typeof totals=summaryResult||{discovered:Array.isArray(taskResult)?tasks.length:taskResult.total,ready:pending.filter(p=>p.batch.expiresAt>=Date.now()/1000).length,expired:pending.filter(p=>p.batch.expiresAt<Date.now()/1000).length};
+   setTotals(summary);
+   if(active){if(monitorResult)setMonitors(monitorResult);setRefreshError('');}
+  }catch(e){if(active)setRefreshError(String(e));}
+ }
  useEffect(()=>{if(offset>0&&offset>=total)setOffset(total?Math.floor((total-1)/50)*50:0);},[total]);
  const currentRefresh=useRef(refresh);currentRefresh.current=refresh;
  useEffect(()=>{void refresh();if(!active)return()=>{request.current++;};const timer=setInterval(()=>void refresh(),10000);return()=>{clearInterval(timer);request.current++;};},[active,stage,offset,focusIds.join(',')]);
