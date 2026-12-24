@@ -12,13 +12,23 @@ export function HistoryPanel({pageSize,active,refreshKey,call,onBusy,onChanged,e
   if(status==='partialUndo'&&!(counts.undone||0))return {state:'partialUndo',label:'撤销受阻（文件未动）'};
   return {state:status,label:undefined};
  };
- type UndoSourceIssue={rootId:string;name:string;path:string;kind:'missing'|'replaced'|'readonly'|'revoked';canRecreate:boolean;canAcceptReplaced:boolean;itemCount:number};
+ type UndoSourceIssue={rootId:string;role?:'source'|'target'|'both';name:string;path:string;kind:'missing'|'replaced'|'readonly'|'revoked';canRecreate:boolean;canAcceptReplaced:boolean;itemCount:number};
  type UndoPreflight={ready:boolean;totalItems:number;issues:UndoSourceIssue[]};
+ type UndoProgress={done:number;total:number;currentFile?:string;phase?:string;fileBytesDone?:number;fileBytesTotal?:number;cancelling?:boolean};
  type Review={revision:number;reviewed:boolean;allowed:boolean;retryOf:string|null};
  const [review,setReview]=useState<Review|null>(null),[reviewOpen,setReviewOpen]=useState(false);
  async function openReview(){if(!details||busy||detailLoading)return;const request=detailRequest.current;setBusy(true);setError('');try{const next=await call<Review>('attention_review_state',{id:details.batch.id});if(request!==detailRequest.current)return;setReview(next);setChecked(false);setReviewOpen(true);}catch(e){if(request===detailRequest.current)setError(String(e));}finally{setBusy(false);}}
  async function saveReview(){if(!details||!review)return;setBusy(true);try{await call('attention_review',{id:details.batch.id,revision:review.revision,reviewed:!review.reviewed,confirmed:true});setReviewOpen(false);await refresh();window.dispatchEvent(new Event('focus'));}catch(e){setError(String(e));}finally{setBusy(false);}}
- const request=useRef(0),detailRequest=useRef(0),resumeJob=useRef("");
+ const request=useRef(0),detailRequest=useRef(0),resumeJob=useRef(""),undoJob=useRef("");
+ const [undoProgress,setUndoProgress]=useState<UndoProgress|null>(null),[undoCancelling,setUndoCancelling]=useState(false);
+ function formatBytes(n?:number){if(!n)return '0 B';if(n<1024)return `${n} B`;const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return `${(n/1024**i).toLocaleString('zh-CN',{maximumFractionDigits:1})} ${['B','KB','MB','GB','TB'][i]}`;}
+ function undoProgressSummary(p:UndoProgress){
+  const cur=Math.min(p.done+(p.currentFile?1:0),Math.max(p.total,1));
+  const phase=p.phase==='copying'?'正在跨盘移回':p.phase==='hashing'?'正在校验文件':p.phase==='verifying'?'回读校验':'正在还原';
+  const bytes=p.fileBytesTotal&&p.fileBytesTotal>=1024*1024?` · ${formatBytes(p.fileBytesDone)} / ${formatBytes(p.fileBytesTotal)} (${Math.min(100,Math.round(((p.fileBytesDone||0)/p.fileBytesTotal)*100))}%)`:'';
+  const tail=p.cancelling||undoCancelling?' · 正在安全中止当前文件…':'';
+  return p.currentFile?`第 ${cur} / ${p.total} 项 · ${phase} ${p.currentFile}${bytes}${tail}`:`撤销进度 ${p.done} / ${p.total}${tail}`;
+ }
  const [detailLoading,setDetailLoading]=useState(false),[detailFilter,setDetailFilter]=useState<'all'|'attention'|'done'|'unmatched'>('all');
  function closeDetails(){detailRequest.current++;setDetails(null);setDetailLoading(false);setDetailFilter('all');setError('');}
  const isDetailAttention=(state:string)=>['failed','conflict','blocked','copied'].includes(state);
@@ -59,8 +69,24 @@ export function HistoryPanel({pageSize,active,refreshKey,call,onBusy,onChanged,e
  const undoNeedsRescue=undoIssues.length>0;
  const undoCanRescue=undoNeedsRescue&&undoIssues.every(i=>i.canRecreate||i.canAcceptReplaced);
  const undoHasMissing=undoIssues.some(i=>i.kind==='missing');
+ const undoHasTargetLost=undoIssues.some(i=>(i.role==='target'||i.role==='both')&&(i.kind==='missing'||i.kind==='replaced'));
  const undoCanSubmit=!busy&&!detailLoading&&checked&&(!undoNeedsRescue||(undoCanRescue&&rescueChecked));
- async function undo(){if(!details||!undoCanSubmit)return;setBusy(true);onBusy(true);setError('');try{const payload=undoNeedsRescue&&rescueChecked?{id:details.batch.id,token:details.batch.token,confirmed:true,allowRecreateSource:true}:{id:details.batch.id,token:details.batch.token,confirmed:true};const result=await call<Preview>('batch_undo',payload);setConfirmation(false);setUndoPreflight(null);setDetails(result);await refresh();onChanged();}catch(e){setError(String(e));}finally{setBusy(false);onBusy(false);}}
+ async function undo(){
+  if(!details||!undoCanSubmit||undoJob.current)return;
+  const jobId=crypto.randomUUID();
+  undoJob.current=jobId;
+  setBusy(true);onBusy(true);setError('');setUndoProgress(null);setUndoCancelling(false);
+  let live=true;
+  const timer=setInterval(()=>{
+   void call<UndoProgress>('operation_progress',{jobId}).then(p=>{if(live&&p)setUndoProgress(p);}).catch(()=>{});
+  },200);
+  try{
+   const payload=undoNeedsRescue&&rescueChecked?{id:details.batch.id,token:details.batch.token,confirmed:true,allowRecreateSource:true,jobId}:{id:details.batch.id,token:details.batch.token,confirmed:true,jobId};
+   const result=await call<Preview>('batch_undo',payload);
+   setConfirmation(false);setUndoPreflight(null);setDetails(result);await refresh();onChanged();
+  }catch(e){setError(String(e));}
+  finally{live=false;clearInterval(timer);undoJob.current='';setUndoProgress(null);setUndoCancelling(false);setBusy(false);onBusy(false);}
+ }
  return <section className={`workflow-page history-page records-page lh-history-page ${exceptions?'exceptions-page':''}`} hidden={!active}>
   <div className="lh-sub-bar lh-history-bar">
    <label className="lh-search-wrap"><Search size={13}/><input className="lh-flat-search" aria-label="搜索历史或异常" placeholder="搜索目录、规则、路径或错误…" value={search} onChange={e=>{setSearch(e.target.value);setOffset(0);}}/></label>
@@ -93,12 +119,13 @@ export function HistoryPanel({pageSize,active,refreshKey,call,onBusy,onChanged,e
     return <>{detailLoading&&<p role="status">正在读取批次详情…</p>}{error&&<div className="workflow-dialog-error" role="alert">{error}</div>}<div className="detail-batch-heading"><div className="detail-batch-title"><strong>{batchFolderName(details.batch.rootId)||details.batch.profileName}</strong>{batchFolderName(details.batch.rootId)&&details.batch.profileName&&<span className="record-secondary">{details.batch.profileName}</span>}<StatusTag state={detailStatus.state} label={detailStatus.label}/></div><div className="detail-filter-pills" role="tablist" aria-label="按结果筛选">{([['all',`全部 ${totalAll}`],...(attentionCount?[['attention',`失败 / 异常 ${attentionCount}`]]:[]),...(doneCount?[['done',doneLabel]]:[]),...(unmatchedCount?[['unmatched',`未命中 ${unmatchedCount}`]]:[])] as ['all'|'attention'|'done'|'unmatched',string][]).map(([key,label])=><button key={key} type="button" role="tab" aria-selected={detailFilter===key} className={`detail-filter-pill tone-${key} ${detailFilter===key?'is-active':''}`} onClick={()=>void view(details.batch.id,0,key)}>{label}</button>)}</div></div><div className="record-table-wrap"><table className="record-table operation-detail-table"><colgroup><col className="detail-col-file"/><col className="detail-col-action"/><col className="detail-col-result"/></colgroup><thead><tr><th>文件与去向</th><th className="col-center">动作</th><th>结果与原因</th></tr></thead><tbody>{shownRows.map(op=>{const hasTarget=!!op.target&&op.target!=='—'&&op.state!=='unmatched';const src=splitFileDisplay(op.source);return <tr key={op.id} data-state={op.state}><td><div className="detail-path-pair"><div className="detail-source-line" title={displayPath(op.source)}>{src.dir&&<span className="detail-dir-prefix">{src.dir}</span>}<strong className="detail-file-name">{src.name||displayPath(op.source)}</strong></div>{hasTarget?<div className="detail-target-line" title={displayPath(op.target)}><span className="detail-arrow" aria-hidden="true">↳</span><span>{displayPath(op.target)}</span></div>:<div className="detail-target-muted">无匹配规则，保持原位</div>}</div></td><td className="col-center"><span className="detail-action-text">{actionLabels[op.action]||op.action}</span>{op.chainId&&<small className="record-secondary">第{op.stepIndex}步</small>}</td><td><div className="detail-result-head"><StatusTag state={op.state}/>{['done','copied','undone','ready','failed','conflict','blocked'].includes(op.state)&&<button className="reveal-btn detail-locate-btn" disabled={busy} title="在资源管理器中定位文件" onClick={()=>void call('reveal_in_explorer',{rootId:op.state==='done'?op.targetRootId:op.sourceRootId,relativePath:op.state==='done'?op.target:op.source}).catch(e=>setError(String(e)))}>定位</button>}</div>{op.reasons.length>0&&<div className="detail-reason-list">{op.reasons.map((r,i)=>{const h=humanizeReason(r);return <div key={i} className="detail-reason-item"><p className="detail-reason-summary">{h.summary}</p>{h.detail&&<details className="detail-tech-toggle"><summary>技术详情</summary><p>{h.detail}</p></details>}</div>;})}</div>}</td></tr>;})}{shownRows.length===0&&<tr><td colSpan={3} className="detail-empty-row">此分类暂无条目，可切换「全部」查看。</td></tr>}</tbody></table></div>{(details.total>details.rows.length||details.offset>0)&&<div className="workflow-pager"><span>{details.total?details.offset+1:0}–{Math.min(details.offset+details.rows.length,details.total)} / {details.total}</span><button disabled={details.offset===0||busy} onClick={()=>void view(details.batch.id,Math.max(0,details.offset-pageSize),detailFilter)}>上一页</button><button disabled={details.offset+details.rows.length>=details.total||busy} onClick={()=>void view(details.batch.id,details.offset+details.rows.length,detailFilter)}>下一页</button></div>}</>;
    })()}
   </Modal>
-  <Modal open={active&&confirmation} title="确认撤销本批次" tone="warning" busy={busy} onClose={()=>setConfirmation(false)} actions={<><button disabled={busy} onClick={()=>setConfirmation(false)}>返回详情</button><button className="primary" disabled={!undoCanSubmit} onClick={()=>void undo()}>{busy?'正在撤销…':undoNeedsRescue&&undoCanRescue?(undoHasMissing?'重建并还原':'确认还原至此目录'):'确认撤销'}</button></>}>
+  <Modal open={active&&confirmation} title="确认撤销本批次" tone="warning" busy={busy} onClose={()=>setConfirmation(false)} actions={<><button disabled={busy} onClick={()=>setConfirmation(false)}>返回详情</button>{busy&&<button disabled={undoCancelling} onClick={()=>{setUndoCancelling(true);void call('operation_cancel',{jobId:undoJob.current}).catch(e=>{setUndoCancelling(false);setError(String(e));});}}>{undoCancelling?'正在安全中止…':'请求取消'}</button>}<button className="primary" disabled={!undoCanSubmit} onClick={()=>void undo()}>{busy?'正在撤销…':undoNeedsRescue&&undoCanRescue?(undoHasMissing?'重建并还原':'确认还原至此目录'):'确认撤销'}</button></>}>
    <p>将逆序恢复本批次移动、暂存或重命名的文件，并移除创建的副本；若原位被占或内容已变动则自动跳过。新建空目录保留。</p>
+   {busy&&undoProgress&&<div className="execute-progress-box" role="status"><div className="execute-progress-text">{undoProgressSummary(undoProgress)}</div>{(undoProgress.total>0||(undoProgress.fileBytesTotal||0)>=1024*1024)&&<div className="execute-progress-track"><div className="execute-progress-fill" style={{width:`${Math.min(100,Math.round(undoProgress.fileBytesTotal&&undoProgress.fileBytesTotal>=1024*1024?((undoProgress.fileBytesDone||0)/undoProgress.fileBytesTotal)*100:(undoProgress.done/Math.max(undoProgress.total,1))*100))}%`}}/></div>}</div>}
    {undoNeedsRescue&&<div className="undo-rescue-box" role="note">
-    <strong>{undoHasMissing?'原目录已不存在，文件目前仍完好保留在目标目录':'原目录已被重建或权限变更，文件目前仍完好保留在目标目录'}</strong>
-    <ul>{undoIssues.map(issue=><li key={issue.rootId}><b>{issue.name}</b>{issue.path?`（${displayPath(issue.path)}）`:''} · 涉及 {issue.itemCount} 项：{issue.kind==='missing'?'原文件夹已删除（若在系统回收站中还原可直接原样撤销）':issue.kind==='replaced'?'目录已被删除并重建，系统目录身份已变化':issue.kind==='readonly'?'目录当前仅有读取权限，请先在「目录与权限」授予写入':'目录授权已移除或路径无效，请先重新授权'}</li>)}</ul>
-    {undoCanRescue?<label className="workflow-check"><input type="checkbox" checked={rescueChecked} disabled={busy} onChange={e=>setRescueChecked(e.target.checked)}/>{undoHasMissing?'我确认允许在原路径自动重建缺失的源目录，并按本批次精确清单将文件安全移回。':'我确认上述当前目录为预期还原位置，按本批次精确清单将文件安全移回。'}</label>:<p className="undo-rescue-hint">当前存在权限不足或未授权的目录，请先在「设置与授权 → 目录与权限」补齐写入权限后再重试撤销。</p>}
+    <strong>{undoCanRescue?(undoHasMissing?'原目录已不存在，文件目前仍完好保留在目标目录':'原目录已被重建或身份变化，文件目前仍完好保留在目标目录'):undoHasTargetLost?'目标目录已不存在或已变化，无法安全找回原已移动文件':'相关目录权限不足或授权已变更，暂不能撤销'}</strong>
+    <ul>{undoIssues.map(issue=>{const isTarget=issue.role==='target'||issue.role==='both';const roleTag=issue.role==='target'?'目标目录':issue.role==='both'?'源/目标目录':'原目录';return <li key={issue.rootId}><b>{issue.name}</b>（{roleTag}{issue.path?` · ${displayPath(issue.path)}`:''}）· 涉及 {issue.itemCount} 项：{issue.kind==='missing'?(isTarget?'目标文件夹已删除，无法从中取回已移动文件（请先从系统回收站或备份恢复该目录）':'原文件夹已删除（若在系统回收站中还原可直接原样撤销）'):issue.kind==='replaced'?(isTarget?'目标文件夹已被删除并重建，系统身份已变化，无法安全校验文件':'目录已被删除并重建，系统目录身份已变化'):issue.kind==='readonly'?'目录当前仅有读取权限，请先在「目录与权限」授予写入':'目录授权已移除或路径无效，请先重新授权'}</li>;})}</ul>
+    {undoCanRescue?<label className="workflow-check"><input type="checkbox" checked={rescueChecked} disabled={busy} onChange={e=>setRescueChecked(e.target.checked)}/>{undoHasMissing?'我确认允许在原路径自动重建缺失的源目录，并按本批次精确清单将文件安全移回。':'我确认上述当前目录为预期还原位置，按本批次精确清单将文件安全移回。'}</label>:<p className="undo-rescue-hint">{undoHasTargetLost?'当前目标目录已缺失或重建，无法自动还原；请先恢复目标目录或手动核对文件位置。':'当前存在权限不足或未授权的目录，请先在「设置与授权 → 目录与权限」补齐写入权限后再重试撤销。'}</p>}
    </div>}
    <label className="workflow-check"><input type="checkbox" checked={checked} disabled={busy} onChange={e=>setChecked(e.target.checked)}/>我确认撤销此批次，并移除本次创建的副本。</label>
    {error&&<div className="workflow-dialog-error">{error}</div>}

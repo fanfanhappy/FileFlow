@@ -548,6 +548,7 @@ pub async fn batch_undo(
     token: String,
     confirmed: bool,
     allow_recreate_source: Option<bool>,
+    job_id: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<organizer::Page, String> {
     if !confirmed {
@@ -555,18 +556,23 @@ pub async fn batch_undo(
     }
     let allow_rescue = allow_recreate_source.unwrap_or(false);
     let s = app.state::<State>();
-    if s.busy.swap(true, Ordering::SeqCst) {
-        return Err("已有任务进行中".into());
+    let job_id = job_id
+        .filter(|j| !j.trim().is_empty())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let task = s.tasks.start(&s.busy, Kind::Execute, job_id)?;
+    if let Ok(mut p) = s.operation_progress.lock() {
+        *p = None;
     }
     tauri::async_runtime::spawn_blocking(move || {
         let s = app.state::<State>();
-        let _guard = BusyGuard(&s.busy);
-        organizer::undo_with_options(
+        let task = task;
+        organizer::undo_controlled(
             &mut open_db(&app)?,
             &id,
             &token,
             confirmed,
             allow_rescue,
+            Some(&task.signals.cancel),
             |p| {
                 if let Ok(mut current) = s.operation_progress.lock() {
                     *current = Some(p);

@@ -1223,10 +1223,11 @@ fn undo_blocks_deleted_or_recreated_source_by_default_and_rescues_when_explicitl
     fs::remove_dir(&src_dir).unwrap();
     assert!(!src_dir.exists());
 
-    // 1. Preflight detects `missing` with `can_recreate = true`.
+    // 1. Preflight detects `missing` with `can_recreate = true` and `role == "source"`.
     let pre = undo_preflight(&c, &p.batch.id).unwrap();
     assert!(!pre.ready);
     assert_eq!(pre.issues.len(), 1);
+    assert_eq!(pre.issues[0].role, "source");
     assert_eq!(pre.issues[0].kind, "missing");
     assert!(pre.issues[0].can_recreate);
 
@@ -1247,4 +1248,114 @@ fn undo_blocks_deleted_or_recreated_source_by_default_and_rescues_when_explicitl
     assert_eq!(fs::read(src_dir.join("b.jpg")).unwrap(), b"photo-b");
     assert!(!dst_dir.join("a.jpg").exists());
     assert!(!dst_dir.join("b.jpg").exists());
+}
+
+#[test]
+fn undo_preflight_checks_target_root_and_undo_controlled_supports_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_dir = dir.path().join("源目录");
+    let dst_dir = dir.path().join("目标目录");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&dst_dir).unwrap();
+    fs::write(src_dir.join("1.jpg"), b"one").unwrap();
+    fs::write(src_dir.join("2.jpg"), b"two").unwrap();
+    fs::write(src_dir.join("3.jpg"), b"three").unwrap();
+
+    let mut c = Connection::open_in_memory().unwrap();
+    c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT REFERENCES roots(id),payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
+    init(&c).unwrap();
+    c.execute(
+        "INSERT INTO roots VALUES('src',?1,'源目录')",
+        [src_dir.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO roots VALUES('dst',?1,'目标目录')",
+        [dst_dir.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    set_access(&c, "src", "readWrite", true).unwrap();
+    set_access(&c, "dst", "readWrite", true).unwrap();
+    let rule = serde_json::json!({
+        "id": "r1",
+        "name": "移动图片",
+        "enabled": true,
+        "priority": 100,
+        "condition": {"type": "extension", "value": "jpg"},
+        "targetRootId": "dst",
+        "targetFolder": ".",
+        "renameTemplate": "{name}",
+        "action": "move",
+        "conflict": "skip"
+    });
+    c.execute("INSERT INTO rules VALUES('r1',?1)", [rule.to_string()])
+        .unwrap();
+
+    let scan = core::scan(&src_dir, "src".into(), &AtomicBool::new(false)).unwrap();
+    let p = create_preview(&mut c, &scan, "default").unwrap();
+    let ids: Vec<String> = p.rows.iter().map(|r| r.id.clone()).collect();
+    let executed = execute(
+        &mut c,
+        &p.batch.id,
+        &p.batch.token,
+        &ids,
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(executed.counts.get("done"), Some(&3));
+
+    // Downgrade target root to readOnly -> preflight must flag target readonly (cannot auto-rescue).
+    set_access(&c, "dst", "readOnly", true).unwrap();
+    let pre_ro = undo_preflight(&c, &p.batch.id).unwrap();
+    assert!(!pre_ro.ready);
+    assert_eq!(pre_ro.issues.len(), 1);
+    assert_eq!(pre_ro.issues[0].role, "target");
+    assert_eq!(pre_ro.issues[0].kind, "readonly");
+    assert!(!pre_ro.issues[0].can_recreate);
+    assert!(!pre_ro.issues[0].can_accept_replaced);
+
+    // Restore target root write access -> preflight is ready again.
+    set_access(&c, "dst", "readWrite", true).unwrap();
+    let pre_ok = undo_preflight(&c, &p.batch.id).unwrap();
+    assert!(pre_ok.ready);
+
+    // Cancel after the first file starts -> partialUndo with remaining files cleanly untouched.
+    let cancel = AtomicBool::new(false);
+    let mut progress_events = 0usize;
+    let partial = undo_controlled(
+        &mut c,
+        &p.batch.id,
+        &p.batch.token,
+        true,
+        false,
+        Some(&cancel),
+        |prog| {
+            progress_events += 1;
+            if prog.state == "undoing" {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        },
+    )
+    .unwrap();
+    assert!(progress_events >= 1);
+    assert_eq!(partial.batch.status, "partialUndo");
+    assert_eq!(partial.counts.get("undone"), Some(&1));
+    assert_eq!(partial.counts.get("done"), Some(&2));
+
+    // Re-running undo finishes the remaining 2 files cleanly.
+    let finished = undo_controlled(
+        &mut c,
+        &p.batch.id,
+        &p.batch.token,
+        true,
+        false,
+        Some(&AtomicBool::new(false)),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(finished.batch.status, "undone");
+    assert_eq!(finished.counts.get("undone"), Some(&3));
+    assert_eq!(fs::read_dir(&src_dir).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(&dst_dir).unwrap().count(), 0);
 }

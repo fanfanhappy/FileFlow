@@ -204,7 +204,7 @@ function summarizeCondition(c:Rule['condition']):string{
   default:return '自定义组合条件';
  }
 }
-const QUICK_VARS:[string,string][]=[['{year}','年份'],['{month}','月份'],['{day}','日期'],['{ext}','扩展名'],['{stem}','原文件名'],['{counter}','序号'],['{parent}','父目录'],['{exif_year}','拍摄年份'],['{exif_month}','拍摄月份'],['{exif_camera}','相机型号']];
+const QUICK_VARS:[string,string,string?][]=[['{year}','年份'],['{month}','月份'],['{day}','日期'],['{photo_year}','照片年份','优先读取 EXIF 拍摄年份，缺失时自动回退文件修改年份'],['{photo_month}','照片月份','优先读取 EXIF 拍摄月份，缺失时自动回退文件修改月份'],['{ext}','扩展名'],['{stem}','原文件名'],['{counter}','序号'],['{parent}','父目录'],['{exif_year}','仅EXIF年','严格读取 EXIF 拍摄年份，缺失时归入未知年份'],['{exif_month}','仅EXIF月','严格读取 EXIF 拍摄月份，缺失时归入未知月份'],['{exif_camera}','相机型号']];
 function describeRulePlain(rule:Rule,roots:Root[]){
  const cond=summarizeCondition(rule.condition);
  const conflictMap:Record<string,string>={skip:'重名时跳过保留原文件',autoRename:'重名时自动加序号',backupReplace:'重名时先备份原目标再替换'};
@@ -358,7 +358,7 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
        </div>
        {!['rename','ignore','recycle'].includes(draft.action||'move')&&<>
         <TargetLocation roots={roots} sourceRootId={rootId||testRootId} targetRootId={draft.targetRootId} folder={draft.targetFolder} call={call} onRootsChange={onRootsChange} onChange={value=>change({...draft,...value})} extraSlot={<button type="button" className={`lh-var-btn${varMenu==='dir'?' is-open':''}`} title="插入目录变量" onClick={()=>setVarMenu(v=>v==='dir'?null:'dir')}>{'{}'}</button>}/>
-        {varMenu==='dir'&&<div className="lh-var-popover" role="group" aria-label="插入目录变量"><span>插入目录变量：</span>{QUICK_VARS.map(([token,tip])=><button key={`dir-${token}`} type="button" className="var-chip" title={tip} onClick={()=>{change({...draft,targetFolder:`${draft.targetFolder?`${draft.targetFolder.replace(/[\\/]+$/,'')}/`:''}${token}`});setVarMenu(null);}}>{token}<em>{tip}</em></button>)}</div>}
+        {varMenu==='dir'&&<div className="lh-var-popover" role="group" aria-label="插入目录变量"><span>插入目录变量：</span>{QUICK_VARS.map(([token,tip,detail])=><button key={`dir-${token}`} type="button" className="var-chip" title={detail||tip} onClick={()=>{change({...draft,targetFolder:`${draft.targetFolder?`${draft.targetFolder.replace(/[\\/]+$/,'')}/`:''}${token}`});setVarMenu(null);}}>{token}<em>{tip}</em></button>)}</div>}
        </>}
        {!['ignore','recycle'].includes(draft.action||'move')&&<>
         <div className="lh-re-field is-grow">
@@ -368,7 +368,7 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
          </div>
          <span className="lh-input-var-wrap"><input aria-label="命名模板" value={draft.renameTemplate} onChange={e=>change({...draft,renameTemplate:e.target.value})}/><button type="button" className={`lh-var-btn${varMenu==='tpl'?' is-open':''}`} title="插入命名变量" onClick={()=>setVarMenu(v=>v==='tpl'?null:'tpl')}>{'{}'}</button></span>
         </div>
-        {varMenu==='tpl'&&<div className="lh-var-popover" role="group" aria-label="插入命名变量"><span>插入命名变量：</span>{QUICK_VARS.map(([token,tip])=><button key={`tpl-${token}`} type="button" className="var-chip" title={tip} onClick={()=>{change({...draft,renameTemplate:`${draft.renameTemplate}${token}`});setVarMenu(null);}}>{token}<em>{tip}</em></button>)}</div>}
+        {varMenu==='tpl'&&<div className="lh-var-popover" role="group" aria-label="插入命名变量"><span>插入命名变量：</span>{QUICK_VARS.map(([token,tip,detail])=><button key={`tpl-${token}`} type="button" className="var-chip" title={detail||tip} onClick={()=>{change({...draft,renameTemplate:`${draft.renameTemplate}${token}`});setVarMenu(null);}}>{token}<em>{tip}</em></button>)}</div>}
        </>}
       </>}
       <TemplatePreview active={expanded} rule={draft} call={call}/>
@@ -376,7 +376,7 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
      {(supportsTemplates||!!variableError)&&<details className="rule-editor-advanced lh-re-disclosure"><summary><span>命名变量与高级设置</span><small>{Object.keys(draft.variables||{}).length?`已配置 ${Object.keys(draft.variables||{}).length} 个变量`:'可选'}</small></summary>
       <div className="lh-re-disclosure-body">
        <label>自定义变量（每行 名称=值；用 {'{env:项目}'} 引用）<textarea rows={3} value={variablesText} onChange={e=>{const raw=e.target.value;setVariablesText(raw);e.currentTarget.setCustomValidity('');try{const variables=parseVariables(raw);setVariableError('');change({...draft,variables});}catch(err){setVariableError(String(err).replace(/^Error:\s*/,''));}}} onBlur={e=>{try{const variables=parseVariables(e.target.value);setVariableError('');e.currentTarget.setCustomValidity('');change({...draft,variables});}catch{setVariableError('请修正自定义变量格式：每行一个 名称=值，名称不能重复');e.target.setCustomValidity('每行填写 名称=值，例如 项目=客户甲');e.target.reportValidity();}}}/></label>
-       <details className="rule-template-details"><summary>支持的全部内置变量与过滤器</summary><small className="rule-template-help">{'{filename} {extension} {year} {month} {day} {created} {modified} {exif_year} {exif_month} {exif_day} {exif_date} {exif_camera} {counter} {counter:4} {parent} {subdir} {name} {stem} {ext} {seq:3}'}；支持 {'{filename|upper} {filename|lower} {filename|replace:空格:_}'}。EXIF 拍摄变量会自动读取 JPEG 拍摄时间与相机型号，缺失时明确归入未知分组，不会冒用文件修改日期。</small></details>
+       <details className="rule-template-details"><summary>支持的全部内置变量与过滤器</summary><small className="rule-template-help">{'{filename} {extension} {year} {month} {day} {created} {modified} {photo_year} {photo_month} {photo_day} {photo_date} {exif_year} {exif_month} {exif_day} {exif_date} {exif_camera} {counter} {counter:4} {parent} {subdir} {name} {stem} {ext} {seq:3}'}；支持 {'{filename|upper} {filename|lower} {filename|replace:空格:_}'}。拍摄变量支持读取 JPEG / HEIC / TIFF / PNG 的 EXIF 拍摄时间与相机型号；其中 {'{photo_*}'} 缺失拍摄时间时自动回退文件修改时间，{'{exif_*}'} 则明确归入未知分组。</small></details>
       </div>
      </details>}
      <details className="rule-editor-scope lh-re-disclosure"><summary><span>优先级与高级作用域</span><small>{(draft.sourceRootIds||[]).length?`限 ${(draft.sourceRootIds||[]).length} 个目录`:'默认跟随当前文件夹'}</small></summary>

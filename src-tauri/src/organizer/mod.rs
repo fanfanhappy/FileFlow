@@ -1976,6 +1976,7 @@ pub fn recover(c: &Connection, id: &str) -> Result<Page> {
 #[serde(rename_all = "camelCase")]
 pub struct UndoSourceIssue {
     pub root_id: String,
+    pub role: String,
     pub name: String,
     pub path: String,
     pub kind: String,
@@ -1991,7 +1992,8 @@ pub struct UndoPreflight {
     pub issues: Vec<UndoSourceIssue>,
 }
 /// Read-only pre-check before opening the undo confirmation dialog.
-/// Detects missing or recreated source root folders so the UI can show clear, low-burden rescue guidance.
+/// Detects missing, recreated, read-only, or revoked source and target root folders
+/// so the UI can show clear, accurate guidance before starting undo.
 pub fn undo_preflight(c: &Connection, id: &str) -> Result<UndoPreflight> {
     let all_roots: HashMap<String, Root> =
         roots(c)?.into_iter().map(|r| (r.id.clone(), r)).collect();
@@ -1999,24 +2001,50 @@ pub fn undo_preflight(c: &Connection, id: &str) -> Result<UndoPreflight> {
         "SELECT payload FROM operations WHERE batch_id=?1 AND state IN ('done','copied')",
     ))?;
     let rows = sql(q.query_map([id], |r| r.get::<_, String>(0)))?;
-    let mut by_source: BTreeMap<String, (String, usize, bool)> = BTreeMap::new();
+    // Track per root_id: (expected_identity, item_count, need_write, is_source, is_target)
+    let mut by_root: BTreeMap<String, (String, usize, bool, bool, bool)> = BTreeMap::new();
     let mut total_items = 0usize;
     for row in rows {
         let op: Operation = decode(&sql(row)?)?;
         total_items += 1;
-        let entry = by_source
-            .entry(op.source_root_id.clone())
-            .or_insert_with(|| (op.source_identity.clone(), 0, false));
-        entry.1 += 1;
-        if op.action != Action::Copy {
+        if op.source_root_id == op.target_root_id {
+            let entry = by_root
+                .entry(op.source_root_id.clone())
+                .or_insert_with(|| (op.source_identity.clone(), 0, false, false, false));
+            entry.1 += 1;
             entry.2 = true;
+            entry.3 = true;
+            entry.4 = true;
+        } else {
+            let src_entry = by_root
+                .entry(op.source_root_id.clone())
+                .or_insert_with(|| (op.source_identity.clone(), 0, false, false, false));
+            src_entry.1 += 1;
+            if op.action != Action::Copy {
+                src_entry.2 = true;
+            }
+            src_entry.3 = true;
+
+            let dst_entry = by_root
+                .entry(op.target_root_id.clone())
+                .or_insert_with(|| (op.target_identity.clone(), 0, false, false, false));
+            dst_entry.1 += 1;
+            dst_entry.2 = true;
+            dst_entry.4 = true;
         }
     }
     let mut issues = Vec::new();
-    for (root_id, (expected_identity, item_count, need_write)) in by_source {
+    for (root_id, (expected_identity, item_count, need_write, is_source, is_target)) in by_root {
+        let role = match (is_source, is_target) {
+            (true, true) => "both",
+            (true, false) => "source",
+            _ => "target",
+        };
+        let source_only = role == "source";
         let Some(root) = all_roots.get(&root_id) else {
             issues.push(UndoSourceIssue {
                 root_id,
+                role: role.into(),
                 name: "已移除目录".into(),
                 path: String::new(),
                 kind: "revoked".into(),
@@ -2029,6 +2057,7 @@ pub fn undo_preflight(c: &Connection, id: &str) -> Result<UndoPreflight> {
         if need_write && root.access != "readWrite" {
             issues.push(UndoSourceIssue {
                 root_id,
+                role: role.into(),
                 name: root.name.clone(),
                 path: root.path.clone(),
                 kind: "readonly".into(),
@@ -2041,12 +2070,13 @@ pub fn undo_preflight(c: &Connection, id: &str) -> Result<UndoPreflight> {
         let p = Path::new(&root.path);
         match std::fs::symlink_metadata(p) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let parent_ok = p
-                    .parent()
-                    .and_then(|parent| core::authorized(parent).ok())
-                    .is_some();
+                let parent_ok = source_only
+                    && p.parent()
+                        .and_then(|parent| core::authorized(parent).ok())
+                        .is_some();
                 issues.push(UndoSourceIssue {
                     root_id,
+                    role: role.into(),
                     name: root.name.clone(),
                     path: root.path.clone(),
                     kind: "missing".into(),
@@ -2058,6 +2088,7 @@ pub fn undo_preflight(c: &Connection, id: &str) -> Result<UndoPreflight> {
             Err(_) => {
                 issues.push(UndoSourceIssue {
                     root_id,
+                    role: role.into(),
                     name: root.name.clone(),
                     path: root.path.clone(),
                     kind: "missing".into(),
@@ -2071,11 +2102,13 @@ pub fn undo_preflight(c: &Connection, id: &str) -> Result<UndoPreflight> {
                     if guard.fingerprint.id != expected_identity {
                         issues.push(UndoSourceIssue {
                             root_id,
+                            role: role.into(),
                             name: root.name.clone(),
                             path: root.path.clone(),
                             kind: "replaced".into(),
                             can_recreate: false,
-                            can_accept_replaced: !need_write || root.access == "readWrite",
+                            can_accept_replaced: source_only
+                                && (!need_write || root.access == "readWrite"),
                             item_count,
                         });
                     }
@@ -2083,6 +2116,7 @@ pub fn undo_preflight(c: &Connection, id: &str) -> Result<UndoPreflight> {
                 Err(_) => {
                     issues.push(UndoSourceIssue {
                         root_id,
+                        role: role.into(),
                         name: root.name.clone(),
                         path: root.path.clone(),
                         kind: "revoked".into(),
@@ -2107,7 +2141,7 @@ pub fn undo(
     confirmed: bool,
     progress: impl FnMut(Progress),
 ) -> Result<Page> {
-    undo_with_options(c, id, token, confirmed, false, progress)
+    undo_controlled(c, id, token, confirmed, false, None, progress)
 }
 pub fn undo_with_options(
     c: &mut Connection,
@@ -2115,6 +2149,25 @@ pub fn undo_with_options(
     token: &str,
     confirmed: bool,
     allow_recreate_or_replaced: bool,
+    progress: impl FnMut(Progress),
+) -> Result<Page> {
+    undo_controlled(
+        c,
+        id,
+        token,
+        confirmed,
+        allow_recreate_or_replaced,
+        None,
+        progress,
+    )
+}
+pub fn undo_controlled(
+    c: &mut Connection,
+    id: &str,
+    token: &str,
+    confirmed: bool,
+    allow_recreate_or_replaced: bool,
+    cancel: Option<&AtomicBool>,
     mut progress: impl FnMut(Progress),
 ) -> Result<Page> {
     let b = batch(c, id)?;
@@ -2151,7 +2204,13 @@ pub fn undo_with_options(
         .checked_sub(std::time::Duration::from_secs(1))
         .unwrap_or_else(std::time::Instant::now);
     let mut failed = false;
+    let mut cancelled = false;
+    let mut processed = 0usize;
     for (i, (op_id, payload, old_receipt, state)) in rows.iter().enumerate() {
+        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            cancelled = true;
+            break;
+        }
         let op: Operation = decode(payload)?;
         let display_name = Path::new(&op.target)
             .file_name()
@@ -2169,7 +2228,7 @@ pub fn undo_with_options(
                 phase: String::new(),
                 file_bytes_done: 0,
                 file_bytes_total: op.size,
-                cancelling: false,
+                cancelling: cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)),
                 pausing: false,
             });
         }
@@ -2229,7 +2288,7 @@ pub fn undo_with_options(
                         copy: false,
                     },
                     None,
-                    None,
+                    cancel,
                     None,
                     |tp| {
                         if tp.bytes_total >= 1024 * 1024
@@ -2245,7 +2304,7 @@ pub fn undo_with_options(
                                 phase: tp.phase.into(),
                                 file_bytes_done: tp.bytes_done,
                                 file_bytes_total: tp.bytes_total,
-                                cancelling: false,
+                                cancelling: cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)),
                                 pausing: false,
                             });
                         }
@@ -2256,6 +2315,26 @@ pub fn undo_with_options(
             }
             Ok::<(), String>(())
         })();
+        if result
+            .as_ref()
+            .err()
+            .is_some_and(|e| e == secure::TRANSFER_INTERRUPTED)
+        {
+            let uncommitted: bool = sql(c.query_row(
+                "SELECT undo_receipt IS NULL FROM operations WHERE id=?1",
+                [op_id],
+                |r| r.get(0),
+            ))?;
+            if uncommitted {
+                sql(c.execute(
+                    "UPDATE operations SET state=?1,error=NULL WHERE id=?2",
+                    params![state, op_id],
+                ))?;
+            }
+            cancelled = true;
+            break;
+        }
+        processed += 1;
         if result.is_err() {
             failed = true;
             sql(c.execute(
@@ -2269,9 +2348,26 @@ pub fn undo_with_options(
             ))?;
         }
     }
+    let final_status = if failed || cancelled {
+        "partialUndo"
+    } else {
+        "undone"
+    };
+    progress(Progress {
+        batch_id: id.into(),
+        done: processed as u64,
+        total: rows.len() as u64,
+        state: final_status.into(),
+        current_file: String::new(),
+        phase: String::new(),
+        file_bytes_done: 0,
+        file_bytes_total: 0,
+        cancelling: cancelled,
+        pausing: false,
+    });
     sql(c.execute(
         "UPDATE batches SET status=?1 WHERE id=?2",
-        params![if failed { "partialUndo" } else { "undone" }, id],
+        params![final_status, id],
     ))?;
     page(
         c,
