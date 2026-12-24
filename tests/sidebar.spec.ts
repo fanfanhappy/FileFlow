@@ -25,7 +25,7 @@ test.beforeEach(async({page})=>{
 });
 test('navigation retains order with folder rail, divider and bounded badges at compact heights',async({page})=>{
  const sidebar=page.locator('.app-sidebar'),nav=sidebar.getByRole('navigation',{name:'全局功能'});
- await expect(nav.getByRole('button')).toHaveText(['待处理队列999+','文件夹监控','历史与恢复3']);
+ await expect(nav.getByRole('button')).toHaveText(['待处理队列999+','文件夹监控','历史与恢复','3']);
  await expect(sidebar.locator('.lh-side-divider')).toHaveCount(1);await expect(sidebar.getByLabel('版本 9.8.7')).toHaveText('9.8');
  await expect(page.locator('footer')).toContainText('V9.8.7');await expect(page.getByTestId('exception-count')).toHaveClass(/is-red/);
  for(const [width,height] of [[1440,1000],[1000,650]]){

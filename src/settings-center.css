@@ -110,7 +110,7 @@
 .entry-points-panel>.compact-entry p,.entry-points-panel>.integration-shell>p{font-size:12px;line-height:1.8;color:#73879b}
 .entry-points-panel .settings-muted{font-size:11px}
 .entry-points-panel>.advanced-entry{border-style:dashed;background:#f8fafc}
-.workflow-dialog.bookmark-settings-dialog,.workflow-dialog.retention-policy-dialog{width:760px}
+.workflow-dialog.retention-policy-dialog{width:760px}
 .settings-dialog-draft{font-size:12px;color:#7b8fa3;margin-right:auto}
 .settings-backup-latest{font-size:13px;padding:14px 0;color:#526e88;border-top:1px solid #e5ebf2;margin-top:16px}
 .settings-page .maintenance-panel>.settings-section{padding:20px}

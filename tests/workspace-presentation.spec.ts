@@ -117,7 +117,7 @@ test('module filters, authorization tools, monitor records and input proposals o
   await page.setViewportSize({width,height});
   for(const id of ['organizer','exceptions','history']){
    await openModule(page,id);
-   if(id==='organizer')await page.getByRole('button',{name:'生成预览',exact:true}).click();
+   if(id==='organizer')await page.getByRole('button',{name:/^(重新)?生成预览$/}).click();
    if(id==='history'||id==='exceptions'){
     const filterDetails=page.locator('.history-page:visible .lh-history-more-filter');
     if(!await filterDetails.evaluate(el=>(el as HTMLDetailsElement).open))await filterDetails.locator('>summary').click();
@@ -151,7 +151,7 @@ test('all modules present bounded layouts and reserve scan controls for the scan
   await page.setViewportSize({width,height});
   for(const id of moduleIds){
    await openModule(page,id);
-   if(id==='organizer')await page.getByRole('button',{name:'生成预览',exact:true}).click();
+   if(id==='organizer')await page.getByRole('button',{name:/^(重新)?生成预览$/}).click();
    if(id==='scanner'){await expect(page.locator('.lh-storage-strip')).toBeVisible();await expect(page.locator('.lh-scanner-bar')).toBeVisible();}
    else{await expect(page.locator('.lh-storage-strip')).toHaveCount(0);await expect(page.locator('.lh-scanner-bar')).toHaveCount(0);}
    const workspace=page.locator('.workflow-page:not([hidden]) > .workflow-body');
@@ -231,7 +231,7 @@ test('configuration, record and confirmation dialogs preserve hierarchy and fixe
   await page.getByRole('dialog',{name:'操作批次详情',exact:true}).getByRole('button',{name:'继续任务…',exact:true}).click();
   dialog=await inspect('确认继续任务','resume');await expect(dialog.getByRole('button',{name:'确认继续',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'取消',exact:true}).click();
   await page.getByRole('dialog',{name:'操作批次详情',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
-  await openModule(page,'organizer');await page.getByRole('button',{name:'生成预览',exact:true}).click();
+  await openModule(page,'organizer');await page.getByRole('button',{name:/^(重新)?生成预览$/}).click();
   await page.getByRole('button',{name:/^执行所选/}).click();
   dialog=await inspect('确认执行整理','execute');await expect(dialog.getByRole('button',{name:'确认执行',exact:true})).toBeEnabled();await dialog.getByRole('button',{name:'返回检查',exact:true}).click();
   await openModule(page,'rules');
@@ -291,7 +291,7 @@ test('long lists keep module actions, table headings, history filters and task s
   await page.setViewportSize({width,height});
   for(const id of ['scanner','rules','organizer','monitor','tasks','duplicates','exceptions','history']){
    await openModule(page,id);
-   if(id==='organizer')await page.getByRole('button',{name:'生成预览',exact:true}).click();
+   if(id==='organizer')await page.getByRole('button',{name:/^(重新)?生成预览$/}).click();
    if(id==='duplicates'&&(await page.locator('.duplicate-expand').first().innerText()).startsWith('展开'))await page.locator('.duplicate-expand').first().click();
    const content=id==='scanner'?page.locator('.table-scroll'):id==='rules'?page.locator('.rules-grid-scroll'):page.locator('.workflow-page:not([hidden])>.workflow-body');
    const viewport=id==='scanner'?page.locator('.lh-scanner-bar'):id==='rules'?page.locator('.rules-card-page .lh-sub-bar'):['tasks','monitor'].includes(id)?page.locator('.workflow-page:not([hidden])>.panel-head'):page.locator('.workflow-page:not([hidden])>.lh-sub-bar');

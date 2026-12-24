@@ -120,6 +120,18 @@ pub struct Progress {
     pub done: u64,
     pub total: u64,
     pub state: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub current_file: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub phase: String,
+    #[serde(default)]
+    pub file_bytes_done: u64,
+    #[serde(default)]
+    pub file_bytes_total: u64,
+    #[serde(default)]
+    pub cancelling: bool,
+    #[serde(default)]
+    pub pausing: bool,
 }
 
 pub fn init(c: &Connection) -> Result<()> {
@@ -592,21 +604,22 @@ pub(crate) fn build_leaf_operations(
                 if let Some(fp) = virtual_files.and_then(|v| v.get(&virtual_key)) {
                     op.fingerprint = Some(fp.clone());
                 } else {
-                    let (_parent, source_file) = match secure::lock_file(&source_guard, &e.path, false) {
-                        Ok(locked) => locked,
-                        Err(err) => {
-                            op.target = planned_target;
-                            op.state = "blocked".into();
-                            op.reasons.push(err);
-                            if op.action != Action::Copy && source.access != "readWrite" {
-                                op.reasons.push("源目录只有读取权限".into());
+                    let (_parent, source_file) =
+                        match secure::lock_file(&source_guard, &e.path, false) {
+                            Ok(locked) => locked,
+                            Err(err) => {
+                                op.target = planned_target;
+                                op.state = "blocked".into();
+                                op.reasons.push(err);
+                                if op.action != Action::Copy && source.access != "readWrite" {
+                                    op.reasons.push("源目录只有读取权限".into());
+                                }
+                                if target.access != "readWrite" {
+                                    op.reasons.push("目标目录只有读取权限".into());
+                                }
+                                return Ok(());
                             }
-                            if target.access != "readWrite" {
-                                op.reasons.push("目标目录只有读取权限".into());
-                            }
-                            return Ok(());
-                        }
-                    };
+                        };
                     let same_volume = source_file.fingerprint.id.split(':').next()
                         == target_guard.fingerprint.id.split(':').next();
                     if op.action == Action::Copy || !same_volume {
@@ -801,7 +814,10 @@ pub(crate) fn create_custom_preview_with_metadata(
             "UPDATE batches SET status='superseded' WHERE id=?1 AND status='preview'",
             [old],
         ))?;
-        prune_unexecuted_operations(&tx, old);
+        let _ = tx.execute(
+            "DELETE FROM operations WHERE batch_id=?1 AND state='unmatched'",
+            [old],
+        );
     }
     sql(tx.commit())?;
     page(
@@ -1127,7 +1143,11 @@ pub fn prune_unexecuted_operations(c: &Connection, batch_id: &str) {
 }
 pub fn prune_all_inactive_preview_operations(c: &Connection) {
     let _ = c.execute(
-        "DELETE FROM operations WHERE receipt IS NULL AND undo_receipt IS NULL AND state IN ('unmatched','ready','blocked','conflict') AND batch_id IN (SELECT id FROM batches WHERE status IN ('discarded','superseded'))",
+        "DELETE FROM operations WHERE receipt IS NULL AND undo_receipt IS NULL AND state IN ('unmatched','ready','blocked','conflict') AND batch_id IN (SELECT id FROM batches WHERE status='discarded')",
+        [],
+    );
+    let _ = c.execute(
+        "DELETE FROM operations WHERE state='unmatched' AND batch_id IN (SELECT id FROM batches WHERE status='superseded')",
         [],
     );
 }
@@ -1189,7 +1209,10 @@ pub fn rebuild_preview(c: &mut Connection, id: &str, token: Option<&str>) -> Res
         "UPDATE batches SET status='superseded' WHERE id=?1 AND status='preview'",
         [id],
     ))?;
-    prune_unexecuted_operations(c, id);
+    let _ = c.execute(
+        "DELETE FROM operations WHERE batch_id=?1 AND state='unmatched'",
+        [id],
+    );
     Ok(result)
 }
 fn write_receipt(c: &Connection, id: &str, receipt: &Receipt, undo: bool) -> Result<()> {
@@ -1377,11 +1400,22 @@ pub fn execute_controlled(
             ))?;
             break;
         }
+        let display_name = Path::new(&op.source)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&op.source)
+            .to_string();
         progress(Progress {
             batch_id: id.into(),
             done: i as u64,
             total: ops.len() as u64,
             state: "executing".into(),
+            current_file: display_name.clone(),
+            phase: String::new(),
+            file_bytes_done: 0,
+            file_bytes_total: op.size,
+            cancelling: cancel.load(Ordering::Relaxed),
+            pausing: pause.is_some_and(|p| p.load(Ordering::Relaxed)),
         });
         let result = (|| {
             let _backup_guard = if let Some(backup) = &op.backup_id {
@@ -1428,7 +1462,7 @@ pub fn execute_controlled(
                 .map(|proof| proof.lock_retained(&source, &op.source))
                 .transpose()?;
             let expected_hash = retained.as_ref().map(|(hash, _, _)| hash.as_str());
-            secure::transfer_verified(
+            secure::transfer_controlled(
                 secure::Transfer {
                     source_root: &source,
                     target_root: &target,
@@ -1438,10 +1472,45 @@ pub fn execute_controlled(
                     copy: op.action == Action::Copy,
                 },
                 expected_hash,
+                Some(cancel),
+                pause,
+                |tp| {
+                    progress(Progress {
+                        batch_id: id.into(),
+                        done: i as u64,
+                        total: ops.len() as u64,
+                        state: "executing".into(),
+                        current_file: display_name.clone(),
+                        phase: tp.phase.into(),
+                        file_bytes_done: tp.bytes_done,
+                        file_bytes_total: tp.bytes_total,
+                        cancelling: cancel.load(Ordering::Relaxed),
+                        pausing: pause.is_some_and(|p| p.load(Ordering::Relaxed)),
+                    });
+                },
                 |receipt| write_receipt(c, &op.id, receipt, false),
             )?;
             Ok::<(), String>(())
         })();
+        if result
+            .as_ref()
+            .err()
+            .is_some_and(|e| e == secure::TRANSFER_INTERRUPTED)
+        {
+            let uncommitted: bool = sql(c.query_row(
+                "SELECT receipt IS NULL FROM operations WHERE id=?1",
+                [&op.id],
+                |r| r.get(0),
+            ))?;
+            if uncommitted {
+                // Cleanly aborted before commit: keep operation ready so pause/resume stays lossless.
+                sql(c.execute(
+                    "UPDATE operations SET state='ready',error=NULL WHERE id=?1",
+                    [&op.id],
+                ))?;
+                break;
+            }
+        }
         sql(c.execute(
             "UPDATE operations SET state=?1,error=?2 WHERE id=?3",
             params![
@@ -1470,6 +1539,12 @@ pub fn execute_controlled(
         done: processed as u64,
         total: ops.len() as u64,
         state: state.into(),
+        current_file: String::new(),
+        phase: String::new(),
+        file_bytes_done: 0,
+        file_bytes_total: 0,
+        cancelling: false,
+        pausing: false,
     });
     page(
         c,
@@ -1622,13 +1697,24 @@ pub fn undo(
     sql(c.execute("UPDATE batches SET status='undoing' WHERE id=?1", [id]))?;
     let mut failed = false;
     for (i, (op_id, payload, _old_receipt, state)) in rows.iter().enumerate() {
+        let op: Operation = decode(payload)?;
+        let display_name = Path::new(&op.target)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&op.target)
+            .to_string();
         progress(Progress {
             batch_id: id.into(),
             done: i as u64,
             total: rows.len() as u64,
             state: "undoing".into(),
+            current_file: display_name.clone(),
+            phase: String::new(),
+            file_bytes_done: 0,
+            file_bytes_total: op.size,
+            cancelling: false,
+            pausing: false,
         });
-        let op: Operation = decode(payload)?;
         let current_receipt: String = sql(c.query_row(
             "SELECT receipt FROM operations WHERE id=?1",
             [op_id],
@@ -1669,7 +1755,7 @@ pub fn undo(
                     &receipt.target_fingerprint,
                 )?;
                 drop(file);
-                let reverse_receipt = secure::transfer(
+                let reverse_receipt = secure::transfer_controlled(
                     secure::Transfer {
                         source_root: &target,
                         target_root: &source,
@@ -1677,6 +1763,23 @@ pub fn undo(
                         target: &op.source,
                         expected: &receipt.target_fingerprint,
                         copy: false,
+                    },
+                    None,
+                    None,
+                    None,
+                    |tp| {
+                        progress(Progress {
+                            batch_id: id.into(),
+                            done: i as u64,
+                            total: rows.len() as u64,
+                            state: "undoing".into(),
+                            current_file: display_name.clone(),
+                            phase: tp.phase.into(),
+                            file_bytes_done: tp.bytes_done,
+                            file_bytes_total: tp.bytes_total,
+                            cancelling: false,
+                            pausing: false,
+                        });
                     },
                     |reverse| write_receipt(c, op_id, reverse, true),
                 )?;
@@ -1708,1017 +1811,6 @@ pub fn undo(
         crate::settings::get(c)?.values.preview_page_size,
         "all",
     )
-}
-
-#[cfg(all(test, windows))]
-mod tests {
-    use super::*;
-    use std::fs;
-    fn fixture(action: &str) -> (tempfile::TempDir, tempfile::TempDir, Connection, Scan) {
-        let root = tempfile::tempdir().unwrap();
-        let db = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("a.pdf"), b"original-content").unwrap();
-        let c = Connection::open(db.path().join("test.db")).unwrap();
-        c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT REFERENCES roots(id),payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
-        init(&c).unwrap();
-        c.execute(
-            "INSERT INTO roots VALUES('root',?1,'test')",
-            [root.path().to_string_lossy().as_ref()],
-        )
-        .unwrap();
-        set_access(&c, "root", "readWrite", true).unwrap();
-        let r:Rule=serde_json::from_value(serde_json::json!({"id":"rule","name":"PDF","enabled":true,"priority":100,"condition":{"type":"extension","value":"pdf"},"targetFolder":"docs","renameTemplate":"new_{stem}.{ext}","action":action})).unwrap();
-        c.execute("INSERT INTO rules VALUES('rule',?1)", [json(&r).unwrap()])
-            .unwrap();
-        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
-        (root, db, c, scan)
-    }
-    #[test]
-    fn selection_manifest_is_exact_bounded_and_readonly() {
-        let (root, _db, mut c, scan) = fixture("copy");
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let id = p.rows[0].id.clone();
-        let page = selection_page(&c, &p.batch.id, std::slice::from_ref(&id), 0).unwrap();
-        assert_eq!(page.total, 1);
-        assert_eq!(page.rows[0].source, "a.pdf");
-        assert_eq!(
-            search_page(&c, &p.batch.id, 0, 1, "all", "A.PDF")
-                .unwrap()
-                .total,
-            1
-        );
-        assert_eq!(
-            search_page(&c, &p.batch.id, 0, 1, "all", "%")
-                .unwrap()
-                .total,
-            0
-        );
-        assert_eq!(
-            expand_selection(&c, &p.batch.id, std::slice::from_ref(&id)).unwrap(),
-            vec![id.clone()]
-        );
-        assert!(selection_page(&c, &p.batch.id, &[], 0).is_err());
-        assert!(selection_page(&c, &p.batch.id, &[id.clone(), id.clone()], 0).is_err());
-        assert!(selection_page(&c, &p.batch.id, &["foreign-operation".into()], 0).is_err());
-        assert_eq!(
-            fs::read(root.path().join("a.pdf")).unwrap(),
-            b"original-content"
-        );
-        assert!(!root.path().join("docs").exists());
-        c.execute("UPDATE operations SET state='blocked' WHERE id=?1", [&id])
-            .unwrap();
-        assert!(selection_page(&c, &p.batch.id, std::slice::from_ref(&id), 0).is_err());
-    }
-    #[test]
-    fn manifest_summary_includes_risk_outside_requested_page() {
-        let (_root, _db, mut c, scan) = fixture("copy");
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let mut selected = vec![p.rows[0].id.clone()];
-        for i in 1..=100 {
-            let mut op = p.rows[0].clone();
-            op.id = format!("manifest-{i}");
-            if i == 100 {
-                op.action = Action::Recycle;
-                op.reasons = vec!["原目标备份后替换".into()];
-            }
-            c.execute("INSERT INTO operations(id,batch_id,position,state,payload) VALUES(?1,?2,?3,'ready',?4)",params![op.id,p.batch.id,i,json(&op).unwrap()]).unwrap();
-            selected.push(op.id);
-        }
-        let first = selection_page(&c, &p.batch.id, &selected, 0).unwrap();
-        assert_eq!(first.rows.len(), 100);
-        assert!(!first.rows.iter().any(|op| op.action == Action::Recycle));
-        assert_eq!(first.counts["selectedRecycle"], 1);
-        assert_eq!(first.counts["selectedBackup"], 1);
-    }
-    #[test]
-    fn attention_page_contains_ready_conflict_and_blocked_but_not_unmatched() {
-        let (_root, _db, mut c, scan) = fixture("copy");
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let id = p.rows[0].id.clone();
-        let attention = page(&c, &p.batch.id, 0, 10, "attention").unwrap();
-        assert_eq!(attention.total, 1);
-        assert_eq!(attention.rows.len(), 1);
-        c.execute("UPDATE operations SET state='unmatched' WHERE id=?1", [&id])
-            .unwrap();
-        let attention = page(&c, &p.batch.id, 0, 10, "attention").unwrap();
-        assert_eq!(attention.total, 0);
-        assert!(attention.rows.is_empty());
-        assert_eq!(page(&c, &p.batch.id, 0, 10, "all").unwrap().total, 1);
-    }
-    #[test]
-    fn preview_search_filters_before_pagination() {
-        let (root, _db, mut c, _) = fixture("copy");
-        for i in 0..5 {
-            fs::write(root.path().join(format!("extra-{i}.pdf")), b"disposable").unwrap();
-        }
-        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let found = search_page(&c, &p.batch.id, 0, 1, "attention", "extra-4").unwrap();
-        assert_eq!(found.total, 1);
-        assert_eq!(found.rows[0].source, "extra-4.pdf");
-        let second = search_page(&c, &p.batch.id, 1, 1, "attention", "extra-").unwrap();
-        assert_eq!(second.total, 5);
-        assert_eq!(second.rows.len(), 1);
-        assert_eq!(
-            search_page(&c, &p.batch.id, 0, 1, "unmatched", "extra-")
-                .unwrap()
-                .total,
-            0
-        );
-    }
-    #[test]
-    fn archived_flag_comes_from_record_not_the_list_filter() {
-        let (_root, _db, mut c, scan) = fixture("copy");
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        assert!(!batch(&c, &p.batch.id).unwrap().archived);
-        c.execute(
-            "UPDATE record_meta SET archived=1 WHERE kind='batches' AND id=?1",
-            [&p.batch.id],
-        )
-        .unwrap();
-        assert!(page(&c, &p.batch.id, 0, 10, "all").unwrap().batch.archived);
-    }
-    #[test]
-    fn insufficient_space_pauses_before_mutation_and_failed_retry_is_preview_only() {
-        let (root, _db, mut c, scan) = fixture("copy");
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let mut oversized = p.rows[0].clone();
-        oversized.size = u64::MAX;
-        c.execute(
-            "UPDATE operations SET payload=?1 WHERE id=?2",
-            params![json(&oversized).unwrap(), oversized.id],
-        )
-        .unwrap();
-        let result = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &[oversized.id],
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(result.batch.status, "paused");
-        assert!(!root.path().join("docs/new_a.pdf").exists());
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        use std::os::windows::fs::OpenOptionsExt;
-        let held = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(root.path().join("a.pdf"))
-            .unwrap();
-        let done = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &[p.rows[0].id.clone()],
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(done.counts["failed"], 1);
-        drop(held);
-        let retry = retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).unwrap();
-        assert_eq!(retry.counts["ready"], 1);
-        assert!(!root.path().join("docs/new_a.pdf").exists());
-    }
-    #[test]
-    fn backup_replace_and_undo_preserve_both_files_and_validate_fingerprints() {
-        let (root, _db, mut c, scan) = fixture("copy");
-        fs::create_dir(root.path().join("docs")).unwrap();
-        fs::write(root.path().join("docs/new_a.pdf"), b"old target contents").unwrap();
-        c.execute(
-            "UPDATE rules SET payload=json_set(payload,'$.conflict','backupReplace')",
-            [],
-        )
-        .unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        assert_eq!(p.counts["ready"], 2);
-        let ids = p.rows.iter().map(|o| o.id.clone()).collect::<Vec<_>>();
-        assert!(execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &ids[1..],
-            &AtomicBool::new(false),
-            |_| {}
-        )
-        .is_err());
-        let done = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &ids,
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(done.counts["done"], 2);
-        assert_eq!(
-            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
-            b"original-content"
-        );
-        let result = undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
-        assert_eq!(result.counts["undone"], 2);
-        assert_eq!(
-            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
-            b"old target contents"
-        );
-        assert_eq!(
-            fs::read(root.path().join("a.pdf")).unwrap(),
-            b"original-content"
-        );
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        fs::write(root.path().join("docs/new_a.pdf"), b"changed after preview").unwrap();
-        let ids = p.rows.iter().map(|o| o.id.clone()).collect::<Vec<_>>();
-        let done = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &ids,
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(done.counts["failed"], 2);
-        assert_eq!(
-            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
-            b"changed after preview"
-        );
-    }
-    #[test]
-    fn pause_resume_only_runs_original_selection_and_retry_builds_preview() {
-        let (root, _db, mut c, _) = fixture("copy");
-        fs::write(root.path().join("b.pdf"), b"b").unwrap();
-        fs::write(root.path().join("c.pdf"), b"c").unwrap();
-        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let ids = p
-            .rows
-            .iter()
-            .take(2)
-            .map(|o| o.id.clone())
-            .collect::<Vec<_>>();
-        let pause = AtomicBool::new(false);
-        let result = execute_controlled(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &ids,
-            &AtomicBool::new(false),
-            Some(&pause),
-            |_| pause.store(true, Ordering::Relaxed),
-        )
-        .unwrap();
-        assert_eq!(result.batch.status, "paused");
-        assert_eq!(result.counts["done"], 1);
-        let remaining = resume_ids(&c, &p.batch.id).unwrap();
-        assert_eq!(remaining, vec![ids[1].clone()]);
-        let unselected = p.rows.iter().find(|o| !ids.contains(&o.id)).unwrap();
-        assert!(execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            std::slice::from_ref(&unselected.id),
-            &AtomicBool::new(false),
-            |_| {}
-        )
-        .is_err());
-        let done = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &remaining,
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(done.counts["done"], 2);
-        assert!(!root.path().join("docs/new_c.pdf").exists());
-        assert!(retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).is_err());
-        assert!(!root.path().join("docs/new_c.pdf").exists());
-    }
-    #[test]
-    fn profile_name_validation_distinguishes_empty_length_and_interval_without_writing() {
-        let (_root, _db, c, _) = fixture("copy");
-        let mut p = profiles(&c).unwrap().remove(0);
-        let original = p.clone();
-        p.name = " ".into();
-        assert_eq!(save_profile(&c, &p).unwrap_err(), "方案名称不能为空");
-        p.name = "中".repeat(51);
-        assert!(save_profile(&c, &p).unwrap_err().contains("超过长度上限"));
-        assert_eq!(profiles(&c).unwrap()[0].name, original.name);
-        for name in [
-            "中".repeat(50),
-            "a".repeat(150),
-            format!("{}ab", "😀".repeat(37)),
-        ] {
-            p.name = name;
-            save_profile(&c, &p).unwrap();
-        }
-        p.name = "有效名称".into();
-        p.interval_seconds = 29;
-        assert_eq!(save_profile(&c, &p).unwrap_err(), "监听间隔应为30至86400秒");
-    }
-    #[test]
-    fn modified_backup_blocks_replacement_after_a_deterministic_pause() {
-        let (root, _db, mut c, scan) = fixture("copy");
-        fs::create_dir(root.path().join("docs")).unwrap();
-        fs::write(root.path().join("docs/new_a.pdf"), b"old target").unwrap();
-        c.execute(
-            "UPDATE rules SET payload=json_set(payload,'$.conflict','backupReplace')",
-            [],
-        )
-        .unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let ids = p.rows.iter().map(|o| o.id.clone()).collect::<Vec<_>>();
-        let pause = AtomicBool::new(false);
-        let paused = execute_controlled(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &ids,
-            &AtomicBool::new(false),
-            Some(&pause),
-            |_| pause.store(true, Ordering::Relaxed),
-        )
-        .unwrap();
-        assert_eq!(paused.batch.status, "paused");
-        assert_eq!(paused.counts.get("done"), Some(&1));
-        let backup = root
-            .path()
-            .join(secure::normalize_relative(&p.rows[0].target).unwrap());
-        assert_eq!(fs::read(&backup).unwrap(), b"old target");
-        assert!(!root.path().join("docs/new_a.pdf").exists());
-        fs::write(&backup, b"modified backup").unwrap();
-        let remaining = resume_ids(&c, &p.batch.id).unwrap();
-        let result = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &remaining,
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(result.counts.get("failed"), Some(&1));
-        assert!(result
-            .rows
-            .iter()
-            .any(|o| o.reasons.iter().any(|s| s.contains("备份文件已被修改"))));
-        assert_eq!(fs::read(&backup).unwrap(), b"modified backup");
-        assert_eq!(
-            fs::read(root.path().join("a.pdf")).unwrap(),
-            b"original-content"
-        );
-        assert!(!root.path().join("docs/new_a.pdf").exists());
-    }
-    #[test]
-    fn paused_batch_survives_database_reopen_and_keeps_the_original_selection() {
-        let (root, db, mut c, _) = fixture("copy");
-        for name in ["b.pdf", "c.pdf"] {
-            fs::write(root.path().join(name), name.as_bytes()).unwrap();
-        }
-        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let ids = p
-            .rows
-            .iter()
-            .filter(|o| o.source != "c.pdf")
-            .map(|o| o.id.clone())
-            .collect::<Vec<_>>();
-        let pause = AtomicBool::new(false);
-        let paused = execute_controlled(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &ids,
-            &AtomicBool::new(false),
-            Some(&pause),
-            |_| pause.store(true, Ordering::Relaxed),
-        )
-        .unwrap();
-        assert_eq!(paused.batch.status, "paused");
-        assert_eq!(paused.counts.get("done"), Some(&1));
-        drop(c);
-        let mut c = Connection::open(db.path().join("test.db")).unwrap();
-        init(&c).unwrap();
-        assert_eq!(batch(&c, &p.batch.id).unwrap().status, "paused");
-        let remaining = resume_ids(&c, &p.batch.id).unwrap();
-        assert_eq!(remaining.len(), 1);
-        assert!(ids.contains(&remaining[0]));
-        assert!(!root.path().join("docs/new_c.pdf").exists());
-        let completed = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &remaining,
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(completed.counts.get("done"), Some(&2));
-        assert_eq!(
-            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
-            b"original-content"
-        );
-        assert_eq!(
-            fs::read(root.path().join("docs/new_b.pdf")).unwrap(),
-            b"b.pdf"
-        );
-        assert_eq!(fs::read(root.path().join("c.pdf")).unwrap(), b"c.pdf");
-        assert!(!root.path().join("docs/new_c.pdf").exists());
-    }
-    #[test]
-    fn paused_batch_refuses_changed_rules_without_executing_remaining_files() {
-        let (root, _db, mut c, _) = fixture("copy");
-        fs::write(root.path().join("b.pdf"), b"second").unwrap();
-        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let ids = p.rows.iter().map(|o| o.id.clone()).collect::<Vec<_>>();
-        let pause = AtomicBool::new(false);
-        execute_controlled(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &ids,
-            &AtomicBool::new(false),
-            Some(&pause),
-            |_| pause.store(true, Ordering::Relaxed),
-        )
-        .unwrap();
-        let remaining = resume_ids(&c, &p.batch.id).unwrap();
-        c.execute(
-            "UPDATE rules SET payload=json_set(payload,'$.renameTemplate','changed_{name}')",
-            [],
-        )
-        .unwrap();
-        let error = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &remaining,
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .err()
-        .expect("expected validation error");
-        assert!(error.contains("规则或方案已修改"));
-        assert_eq!(counts(&c, &p.batch.id).unwrap().get("done"), Some(&1));
-        assert_eq!(batch(&c, &p.batch.id).unwrap().status, "paused");
-        assert!(!root.path().join("docs/new_b.pdf").exists());
-        assert!(!root.path().join("docs/changed_b.pdf").exists());
-        assert_eq!(fs::read(root.path().join("b.pdf")).unwrap(), b"second");
-    }
-    #[test]
-    fn retry_replaces_paused_resume_and_refuses_journaled_uncertainty() {
-        let (root, _db, mut c, _) = fixture("copy");
-        fs::write(root.path().join("b.pdf"), b"b").unwrap();
-        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let ids = p.rows.iter().map(|o| o.id.clone()).collect::<Vec<_>>();
-        let pause = AtomicBool::new(true);
-        let paused = execute_controlled(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &ids,
-            &AtomicBool::new(false),
-            Some(&pause),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(paused.batch.status, "paused");
-        // Simulate an uncertain operation with a durable but unverifiable receipt.
-        let bad_receipt = Receipt {
-            source: "a.pdf".into(),
-            target: "missing.pdf".into(),
-            source_root: root.path().to_string_lossy().into(),
-            target_root: root.path().to_string_lossy().into(),
-            source_root_identity: "invalid".into(),
-            target_root_identity: "invalid".into(),
-            hash: "invalid".into(),
-            target_fingerprint: p.rows[0].fingerprint.clone().unwrap(),
-            stage: "publishing".into(),
-            temporary: None,
-        };
-        c.execute(
-            "UPDATE operations SET state='failed',receipt=?1 WHERE id=?2",
-            params![json(&bad_receipt).unwrap(), ids[0]],
-        )
-        .unwrap();
-        assert!(retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).is_err());
-        // Resolve the synthetic receipt, leaving only the unexecuted selection.
-        c.execute(
-            "UPDATE operations SET state='ready',receipt=NULL WHERE id=?1",
-            [&ids[0]],
-        )
-        .unwrap();
-        let retry = retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).unwrap();
-        assert_eq!(retry.batch.status, "preview");
-        assert_eq!(retry.rows.len(), 2);
-        assert_eq!(batch(&c, &p.batch.id).unwrap().status, "cancelled");
-        assert!(resume_ids(&c, &p.batch.id).is_err());
-        assert!(retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).is_err());
-    }
-    #[test]
-    fn cancellation_retry_only_previews_unfinished_selected_files() {
-        let (root, _db, mut c, _) = fixture("copy");
-        for name in ["b.pdf", "c.pdf"] {
-            fs::write(root.path().join(name), name.as_bytes()).unwrap();
-        }
-        let scan = core::scan(root.path(), "root".into(), &AtomicBool::new(false)).unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let ids = p
-            .rows
-            .iter()
-            .filter(|o| o.source != "c.pdf")
-            .map(|o| o.id.clone())
-            .collect::<Vec<_>>();
-        let cancel = AtomicBool::new(false);
-        let cancelled = execute(&mut c, &p.batch.id, &p.batch.token, &ids, &cancel, |_| {
-            cancel.store(true, Ordering::Relaxed)
-        })
-        .unwrap();
-        assert_eq!(cancelled.batch.status, "cancelled");
-        assert_eq!(cancelled.counts.get("done"), Some(&1));
-        let retry = retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).unwrap();
-        assert_eq!(retry.batch.status, "preview");
-        assert_eq!(retry.rows.len(), 1);
-        assert_eq!(retry.rows[0].source, "b.pdf");
-        assert!(retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).is_err());
-        let rebuilt = rebuild_preview(&mut c, &retry.batch.id, Some(&retry.batch.token)).unwrap();
-        assert_eq!(batch(&c, &retry.batch.id).unwrap().status, "superseded");
-        assert_eq!(rebuilt.rows.len(), 1);
-        assert_eq!(rebuilt.rows[0].source, "b.pdf");
-        assert!(retry_preview(&mut c, &p.batch.id, &AtomicBool::new(false)).is_err());
-        assert!(!root.path().join("docs/new_b.pdf").exists());
-        assert!(!root.path().join("docs/new_c.pdf").exists());
-        assert_eq!(
-            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
-            b"original-content"
-        );
-        assert_eq!(fs::read(root.path().join("b.pdf")).unwrap(), b"b.pdf");
-        assert_eq!(fs::read(root.path().join("c.pdf")).unwrap(), b"c.pdf");
-    }
-    #[test]
-    fn moves_copies_and_renames_can_be_undone() {
-        for action in ["move", "copy", "rename", "recycle"] {
-            let (root, _db, mut c, scan) = fixture(action);
-            let p = create_preview(&mut c, &scan, "default").unwrap();
-            assert_eq!(p.counts["ready"], 1);
-            let ids = p.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
-            let target = root
-                .path()
-                .join(secure::normalize_relative(&p.rows[0].target).unwrap());
-            let result = execute(
-                &mut c,
-                &p.batch.id,
-                &p.batch.token,
-                &ids,
-                &AtomicBool::new(false),
-                |_| {},
-            )
-            .unwrap();
-            assert_eq!(
-                result.counts.get("done"),
-                Some(&1),
-                "{action}: {:?}",
-                result.rows
-            );
-            assert_eq!(
-                fs::read(&target).unwrap_or_else(|e| panic!(
-                    "{action}: {target:?}: {e}; root={:?}",
-                    fs::read_dir(root.path())
-                        .unwrap()
-                        .map(|e| e.unwrap().path())
-                        .collect::<Vec<_>>()
-                )),
-                b"original-content"
-            );
-            assert_eq!(root.path().join("a.pdf").exists(), action == "copy");
-            let undo = undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
-            assert_eq!(
-                undo.counts.get("undone"),
-                Some(&1),
-                "{action}: {:?}",
-                undo.rows
-            );
-            assert_eq!(
-                fs::read(root.path().join("a.pdf")).unwrap(),
-                b"original-content"
-            );
-            assert!(!target.exists());
-        }
-    }
-    #[test]
-    fn pending_preview_survives_restart_expires_regenerates_and_discards() {
-        let (_root, db, mut c, scan) = fixture("move");
-        c.execute(
-            "INSERT INTO scans VALUES(?1,?2,?3,?4)",
-            params![scan.id, scan.root_id, json(&scan).unwrap(), scan.timestamp],
-        )
-        .unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        drop(c);
-        let mut c = Connection::open(db.path().join("test.db")).unwrap();
-        init(&c).unwrap();
-        assert_eq!(pending_previews(&c).unwrap()[0].batch.id, p.batch.id);
-        assert_eq!(resume_preview(&mut c, &p.batch.id).unwrap().rows.len(), 1);
-        let mut expired = p.batch.clone();
-        expired.expires_at = 0;
-        c.execute(
-            "UPDATE batches SET payload=?1 WHERE id=?2",
-            params![json(&expired).unwrap(), p.batch.id],
-        )
-        .unwrap();
-        assert!(resume_preview(&mut c, &p.batch.id).is_err());
-        let next = regenerate_preview(&mut c, &p.batch.id).unwrap();
-        assert_ne!(next.batch.id, p.batch.id);
-        assert_eq!(batch(&c, &p.batch.id).unwrap().status, "superseded");
-        discard_preview(&c, &next.batch.id).unwrap();
-        assert!(pending_previews(&c).unwrap().is_empty());
-        assert!(history(&c).unwrap().is_empty());
-    }
-    #[test]
-    fn version_two_migration_preserves_data_and_rejects_future_schema() {
-        let (_root, _db, c, _scan) = fixture("move");
-        c.execute_batch("PRAGMA user_version=2;").unwrap();
-        init(&c).unwrap();
-        assert_eq!(roots(&c).unwrap()[0].access, "readWrite");
-        assert_eq!(load_rules(&c).unwrap().len(), 1);
-        assert_eq!(
-            c.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
-                .unwrap(),
-            10
-        );
-        c.execute_batch("PRAGMA user_version=99;").unwrap();
-        assert!(init(&c).is_err());
-        assert_eq!(
-            c.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
-                .unwrap(),
-            99
-        );
-    }
-    #[test]
-    fn confirmation_and_stale_sources_are_enforced() {
-        let (root, _db, mut c, scan) = fixture("move");
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let ids = vec![p.rows[0].id.clone()];
-        assert!(execute(
-            &mut c,
-            &p.batch.id,
-            "wrong",
-            &ids,
-            &AtomicBool::new(false),
-            |_| {}
-        )
-        .is_err());
-        fs::write(root.path().join("a.pdf"), b"changed-longer").unwrap();
-        let result = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &ids,
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(result.counts.get("failed"), Some(&1));
-        assert_eq!(
-            fs::read(root.path().join("a.pdf")).unwrap(),
-            b"changed-longer"
-        );
-    }
-    #[test]
-    fn targets_created_after_preview_are_never_overwritten() {
-        let (root, _db, mut c, scan) = fixture("move");
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        fs::create_dir(root.path().join("docs")).unwrap();
-        fs::write(root.path().join("docs/new_a.pdf"), b"keep-me").unwrap();
-        let result = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &[p.rows[0].id.clone()],
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(result.counts.get("failed"), Some(&1));
-        assert_eq!(
-            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
-            b"keep-me"
-        );
-        assert!(root.path().join("a.pdf").exists());
-    }
-    #[test]
-    fn undo_refuses_modified_or_occupied_files() {
-        for occupied in [false, true] {
-            let (root, _db, mut c, scan) = fixture("move");
-            let p = create_preview(&mut c, &scan, "default").unwrap();
-            execute(
-                &mut c,
-                &p.batch.id,
-                &p.batch.token,
-                &[p.rows[0].id.clone()],
-                &AtomicBool::new(false),
-                |_| {},
-            )
-            .unwrap();
-            if occupied {
-                fs::write(root.path().join("a.pdf"), b"other").unwrap();
-            } else {
-                fs::write(root.path().join("docs/new_a.pdf"), b"edited").unwrap();
-            }
-            let result = undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
-            assert_eq!(result.batch.status, "partialUndo");
-            assert!(root.path().join("docs/new_a.pdf").exists());
-        }
-    }
-    #[test]
-    fn rules_changed_and_read_only_roots_block_execution() {
-        let (_root, _db, mut c, scan) = fixture("copy");
-        set_access(&c, "root", "readOnly", true).unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        assert_eq!(p.counts.get("blocked"), Some(&1));
-        assert_eq!(blocked_write_roots(&c, &p.batch.id).unwrap(), vec!["root"]);
-        set_access(&c, "root", "readWrite", true).unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        c.execute(
-            "UPDATE rules SET payload=json_set(payload,'$.enabled',0)",
-            [],
-        )
-        .unwrap();
-        assert!(execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &[p.rows[0].id.clone()],
-            &AtomicBool::new(false),
-            |_| {}
-        )
-        .is_err());
-    }
-    #[test]
-    fn disabled_profile_blocks_preview_and_existing_execution() {
-        let (_root, _db, mut c, scan) = fixture("move");
-        let preview = create_preview(&mut c, &scan, "default").unwrap();
-        let mut profile = profiles(&c).unwrap().remove(0);
-        profile.enabled = false;
-        save_profile(&c, &profile).unwrap();
-        assert!(create_preview(&mut c, &scan, "default").is_err());
-        assert!(execute(
-            &mut c,
-            &preview.batch.id,
-            &preview.batch.token,
-            &[preview.rows[0].id.clone()],
-            &AtomicBool::new(false),
-            |_| {}
-        )
-        .is_err());
-    }
-    #[test]
-    fn interrupted_atomic_move_is_reconciled_from_identity_and_hash() {
-        let (root, _db, mut c, scan) = fixture("move");
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let op = &p.rows[0];
-        let (a, b) = current_roots(&c, op).unwrap();
-        let result = secure::transfer(
-            secure::Transfer {
-                source_root: &a,
-                target_root: &b,
-                source: &op.source,
-                target: &op.target,
-                expected: op.fingerprint.as_ref().unwrap(),
-                copy: false,
-            },
-            |receipt| {
-                if receipt.stage == "done" {
-                    return Err("simulated interruption".into());
-                }
-                write_receipt(&c, &op.id, receipt, false)
-            },
-        );
-        assert!(result.is_err());
-        drop(a);
-        drop(b);
-        c.execute(
-            "UPDATE batches SET status='interrupted' WHERE id=?1",
-            [&p.batch.id],
-        )
-        .unwrap();
-        let recovered = recover(&c, &p.batch.id).unwrap();
-        assert_eq!(recovered.counts.get("done"), Some(&1));
-        undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
-        assert!(root.path().join("a.pdf").exists());
-    }
-    #[test]
-    fn profiles_scopes_templates_and_auto_rename_are_explainable() {
-        let (root, _db, mut c, scan) = fixture("copy");
-        let mut r = load_rules(&c).unwrap().remove(0);
-        let profile = Profile {
-            id: "work".into(),
-            name: "工作".into(),
-            enabled: true,
-            root_ids: vec!["root".into()],
-            monitor_enabled: false,
-            interval_seconds: 30,
-        };
-        save_profile(&c, &profile).unwrap();
-        let mut competing = profile.clone();
-        competing.id = "competing".into();
-        assert!(save_profile(&c, &competing).is_err());
-        assert_eq!(
-            create_preview(&mut c, &scan, "work")
-                .unwrap()
-                .counts
-                .get("unmatched"),
-            Some(&1)
-        );
-        r.settings.profile_id = "work".into();
-        r.settings.source_root_ids = vec!["root".into()];
-        r.settings.conflict = Conflict::AutoRename;
-        r.target_folder = "{profile}/{category}".into();
-        r.rename_template = "{seq:3}_{name}".into();
-        c.execute("UPDATE rules SET payload=?1", [json(&r).unwrap()])
-            .unwrap();
-        fs::create_dir_all(root.path().join("工作/文档")).unwrap();
-        fs::write(root.path().join("工作/文档/001_a.pdf"), b"keep").unwrap();
-        let p = create_preview(&mut c, &scan, "work").unwrap();
-        assert_eq!(p.counts.get("ready"), Some(&1));
-        assert_eq!(p.rows[0].target, "工作\\文档\\001_a (2).pdf");
-        assert_eq!(p.rows[0].matched_rules, vec!["PDF"]);
-        assert_eq!(
-            fs::read(root.path().join("工作/文档/001_a.pdf")).unwrap(),
-            b"keep"
-        );
-    }
-    #[test]
-    fn expiration_cancellation_and_authorization_revocation_are_enforced() {
-        let (root, _db, mut c, scan) = fixture("move");
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let mut b = p.batch.clone();
-        b.expires_at = 0;
-        c.execute(
-            "UPDATE batches SET payload=?1 WHERE id=?2",
-            params![json(&b).unwrap(), b.id],
-        )
-        .unwrap();
-        assert!(execute(
-            &mut c,
-            &b.id,
-            &b.token,
-            &[p.rows[0].id.clone()],
-            &AtomicBool::new(false),
-            |_| {}
-        )
-        .is_err());
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let result = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &[p.rows[0].id.clone()],
-            &AtomicBool::new(true),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(result.batch.status, "cancelled");
-        assert!(root.path().join("a.pdf").exists());
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        set_access(&c, "root", "readOnly", true).unwrap();
-        let result = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &[p.rows[0].id.clone()],
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(result.counts.get("failed"), Some(&1));
-        assert!(root.path().join("a.pdf").exists());
-    }
-    #[test]
-    fn junction_inserted_after_preview_never_receives_files() {
-        let (root, _db, mut c, scan) = fixture("move");
-        let outside = tempfile::tempdir().unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let result = std::process::Command::new("cmd")
-            .args(["/c", "mklink", "/J"])
-            .arg(root.path().join("docs"))
-            .arg(outside.path())
-            .output()
-            .unwrap();
-        assert!(result.status.success());
-        let result = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &[p.rows[0].id.clone()],
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(result.counts.get("failed"), Some(&1));
-        assert!(root.path().join("a.pdf").exists());
-        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
-        fs::remove_dir(root.path().join("docs")).unwrap();
-    }
-    #[test]
-    fn copy_undo_preserves_source_and_rejects_modified_copy() {
-        let (root, _db, mut c, scan) = fixture("copy");
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &[p.rows[0].id.clone()],
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert!(undo(&mut c, &p.batch.id, &p.batch.token, false, |_| {}).is_err());
-        fs::write(root.path().join("docs/new_a.pdf"), b"edited copy").unwrap();
-        let result = undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
-        assert_eq!(result.batch.status, "partialUndo");
-        assert_eq!(
-            fs::read(root.path().join("a.pdf")).unwrap(),
-            b"original-content"
-        );
-        assert_eq!(
-            fs::read(root.path().join("docs/new_a.pdf")).unwrap(),
-            b"edited copy"
-        );
-    }
-    #[test]
-    #[ignore = "TEMP和项目work须位于不同卷；使用cross_volume过滤器单独运行"]
-    fn cross_volume_move_and_undo_preserve_content_and_modified_time() {
-        let (root, _db, mut c, scan) = fixture("move");
-        let work = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("work");
-        fs::create_dir_all(&work).unwrap();
-        let target = tempfile::tempdir_in(work).unwrap();
-        let source_guard = secure::pin_root(root.path()).unwrap();
-        let target_guard = secure::pin_root(target.path()).unwrap();
-        assert_ne!(
-            source_guard.fingerprint.id.split(':').next(),
-            target_guard.fingerprint.id.split(':').next(),
-            "跨卷测试前置不足：TEMP与项目work实际处于同一卷，不能记为跨卷通过"
-        );
-        eprintln!(
-            "跨卷验证：{} -> {}",
-            source_guard.fingerprint.id, target_guard.fingerprint.id
-        );
-        drop((source_guard, target_guard));
-        c.execute(
-            "INSERT INTO roots VALUES('target',?1,'target')",
-            [target.path().to_string_lossy().as_ref()],
-        )
-        .unwrap();
-        set_access(&c, "target", "readWrite", true).unwrap();
-        let mut r = load_rules(&c).unwrap().remove(0);
-        r.settings.target_root_id = Some("target".into());
-        c.execute("UPDATE rules SET payload=?1", [json(&r).unwrap()])
-            .unwrap();
-        let before = fs::metadata(root.path().join("a.pdf"))
-            .unwrap()
-            .modified()
-            .unwrap();
-        let p = create_preview(&mut c, &scan, "default").unwrap();
-        let result = execute(
-            &mut c,
-            &p.batch.id,
-            &p.batch.token,
-            &[p.rows[0].id.clone()],
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(result.counts.get("done"), Some(&1), "{:?}", result.rows);
-        assert!(!root.path().join("a.pdf").exists());
-        assert_eq!(
-            fs::read(target.path().join("docs/new_a.pdf")).unwrap(),
-            b"original-content"
-        );
-        let result = undo(&mut c, &p.batch.id, &p.batch.token, true, |_| {}).unwrap();
-        assert_eq!(result.counts.get("undone"), Some(&1), "{:?}", result.rows);
-        assert_eq!(
-            fs::metadata(root.path().join("a.pdf"))
-                .unwrap()
-                .modified()
-                .unwrap(),
-            before
-        );
-        assert_eq!(
-            fs::read(root.path().join("a.pdf")).unwrap(),
-            b"original-content"
-        );
-        assert!(!target.path().join("docs/new_a.pdf").exists());
-    }
 }
 
 pub fn resume_ids(c: &Connection, id: &str) -> Result<Vec<String>> {
@@ -2855,3 +1947,6 @@ fn space_available(c: &Connection, op: &Operation) -> Result<bool> {
         Ok(true)
     }
 }
+
+#[cfg(all(test, windows))]
+mod tests;

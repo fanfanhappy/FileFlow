@@ -22,7 +22,7 @@ pub struct Policy {
 impl Default for Policy {
     fn default() -> Self {
         Self {
-            automatic: false,
+            automatic: true,
             snapshot_keep: 1,
             snapshot_days: 14,
             preview_days: 1,
@@ -70,7 +70,8 @@ pub fn init(c: &Connection) -> Result<()> {
     let dup_meta = meta_json("payload");
     sql(tx.execute_batch(&format!(
         "UPDATE record_meta SET purpose='duplicates',scope='full' WHERE kind='scans' AND purpose='unknown' AND id IN(SELECT CASE WHEN json_valid({dup_meta}) THEN json_extract({dup_meta},'$.scanId') END FROM duplicate_reports);
-      DELETE FROM operations WHERE receipt IS NULL AND undo_receipt IS NULL AND state IN ('unmatched','ready','blocked','conflict') AND batch_id IN (SELECT id FROM batches WHERE status IN ('discarded','superseded'));
+      DELETE FROM operations WHERE receipt IS NULL AND undo_receipt IS NULL AND state IN ('unmatched','ready','blocked','conflict') AND batch_id IN (SELECT id FROM batches WHERE status='discarded');
+      DELETE FROM operations WHERE state='unmatched' AND batch_id IN (SELECT id FROM batches WHERE status='superseded');
       CREATE TABLE IF NOT EXISTS monitor_record_state(monitor_id TEXT PRIMARY KEY,signature TEXT NOT NULL);"
     )))?;
     sql(tx.commit())
@@ -112,7 +113,8 @@ fn validate_policy(p: &Policy) -> Result<()> {
 
 pub fn set_policy(c: &Connection, p: &Policy, confirmed: bool) -> Result<()> {
     validate_policy(p)?;
-    if p.automatic && !confirmed {
+    let current_auto = policy(c).map(|cur| cur.automatic).unwrap_or(false);
+    if p.automatic && !current_auto && !confirmed {
         return Err("启用自动记录维护前必须明确确认范围".into());
     }
     sql(c.execute("INSERT INTO settings VALUES('maintenance.retention',?1,?2,1) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,revision=revision+1",params![serde_json::to_string(p).map_err(|e|e.to_string())?,core::now()]))?;
@@ -171,6 +173,8 @@ pub struct Inventory {
     pub limited: bool,
     pub has_more: bool,
     pub checked_at: u64,
+    #[serde(default)]
+    pub last_auto_run: Option<Outcome>,
 }
 struct Row {
     kind: String,
@@ -317,6 +321,9 @@ fn rows(c: &Connection, table: &str, now: u64) -> Result<(Vec<Row>, bool)> {
     Ok((values, limited))
 }
 pub fn inventory(c: &Connection, now: u64) -> Result<Inventory> {
+    inventory_for_mode(c, now, false)
+}
+pub fn inventory_for_mode(c: &Connection, now: u64, automatic: bool) -> Result<Inventory> {
     let p = policy(c)?;
     let mut all = vec![];
     let mut limited = false;
@@ -487,10 +494,9 @@ pub fn inventory(c: &Connection, now: u64) -> Result<Inventory> {
                         [&row.id],
                         |r| r.get(0),
                     ))?;
-                    if scan
-                        .as_ref()
-                        .is_some_and(|id| active_scan_batch_refs.contains(id) || queue_refs.contains(id))
-                    {
+                    if scan.as_ref().is_some_and(|id| {
+                        active_scan_batch_refs.contains(id) || queue_refs.contains(id)
+                    }) {
                         reason = Some("查重结果仍被计划引用");
                     } else if row.status == "incomplete" && !old(p.preview_days) {
                         reason = Some("未完成检测结果诊断期");
@@ -614,12 +620,13 @@ pub fn inventory(c: &Connection, now: u64) -> Result<Inventory> {
     ))?;
     if has_search_index {
         let mut q = sql(c.prepare(
-            "SELECT m.root_id, m.scan_id, COUNT(e.rowid), COALESCE(SUM(length(CAST(e.path AS BLOB))+length(CAST(e.name_key AS BLOB))+length(CAST(e.category AS BLOB))+48),0), COALESCE(rm.revision,1) \
+            "SELECT m.root_id, m.scan_id, COUNT(e.rowid), COALESCE(SUM(length(CAST(e.path AS BLOB))+length(CAST(e.name_key AS BLOB))+length(CAST(e.category AS BLOB))+48),0), COALESCE(rm.revision,1), COALESCE(s.timestamp,0) \
              FROM scan_search_meta m \
              LEFT JOIN scan_search_entries e ON e.root_id=m.root_id \
              LEFT JOIN record_meta rm ON rm.kind='scans' AND rm.id=m.scan_id \
+             LEFT JOIN scans s ON s.id=m.scan_id \
              GROUP BY m.root_id, m.scan_id \
-             ORDER BY m.root_id",
+             ORDER BY COALESCE(s.timestamp,0) DESC, m.root_id ASC",
         ))?;
         let index_rows = sql(q.query_map([], |r| {
             Ok((
@@ -628,10 +635,12 @@ pub fn inventory(c: &Connection, now: u64) -> Result<Inventory> {
                 r.get::<_, u64>(2)?,
                 r.get::<_, u64>(3)?,
                 r.get::<_, u64>(4)?,
+                r.get::<_, u64>(5)?,
             ))
         }))?;
+        let mut active_auto_kept = 0u64;
         for row in index_rows {
-            let (root_id, scan_id, entry_count, est_bytes, scan_rev) = sql(row)?;
+            let (root_id, scan_id, entry_count, est_bytes, scan_rev, scan_ts) = sql(row)?;
             let g = groups
                 .entry("scan_search_meta".into())
                 .or_insert_with(|| Group {
@@ -641,12 +650,27 @@ pub fn inventory(c: &Connection, now: u64) -> Result<Inventory> {
                 });
             g.records += 1;
             g.bytes += est_bytes;
+            let recent_for_auto = automatic
+                && active_auto_kept < 2
+                && scan_ts > 0
+                && scan_ts.saturating_add(3 * 86400) >= now;
             if leases.contains(&format!("scans:{scan_id}")) {
                 g.protected_records += 1;
                 let pr = protect
                     .entry("当前页面正在使用目录搜索索引".into())
                     .or_insert_with(|| Protection {
                         reason: "当前页面正在使用目录搜索索引".into(),
+                        ..Protection::default()
+                    });
+                pr.records += 1;
+                pr.bytes += est_bytes;
+            } else if recent_for_auto {
+                active_auto_kept += 1;
+                g.protected_records += 1;
+                let pr = protect
+                    .entry("近期活跃目录搜索索引保留".into())
+                    .or_insert_with(|| Protection {
+                        reason: "近期活跃目录搜索索引保留".into(),
                         ..Protection::default()
                     });
                 pr.records += 1;
@@ -714,6 +738,16 @@ pub fn inventory(c: &Connection, now: u64) -> Result<Inventory> {
     let page_size: u64 = sql(c.query_row("PRAGMA page_size", [], |r| r.get(0)))?;
     let page_count: u64 = sql(c.query_row("PRAGMA page_count", [], |r| r.get(0)))?;
     let free: u64 = sql(c.query_row("PRAGMA freelist_count", [], |r| r.get(0)))?;
+    let last_auto_run: Option<Outcome> = c
+        .query_row(
+            "SELECT payload FROM maintenance_runs WHERE json_valid(payload) AND json_extract(payload,'$.automatic')=1 ORDER BY created DESC,id DESC LIMIT 1",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<Outcome>(&s).ok());
     Ok(Inventory {
         warning: logical_bytes > p.warning_mb * 1024 * 1024,
         policy: p,
@@ -734,6 +768,7 @@ pub fn inventory(c: &Connection, now: u64) -> Result<Inventory> {
         limited,
         has_more,
         checked_at: now,
+        last_auto_run,
     })
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -745,6 +780,10 @@ pub struct Outcome {
     pub estimated_bytes: u64,
     pub completed_at: u64,
     pub automatic: bool,
+    #[serde(default)]
+    pub compacted: bool,
+    #[serde(default)]
+    pub disk_freed_bytes: u64,
 }
 pub fn execute(
     c: &mut Connection,
@@ -769,7 +808,7 @@ pub fn execute(
         return serde_json::from_str(&text).map_err(|e| e.to_string());
     }
     let tx = sql(c.transaction_with_behavior(TransactionBehavior::Immediate))?;
-    let current = inventory(&tx, now)?;
+    let current = inventory_for_mode(&tx, now, automatic)?;
     if &current.policy != expected_policy {
         return Err("保留策略已变化，请重新生成清理预览".into());
     }
@@ -785,6 +824,8 @@ pub fn execute(
         estimated_bytes: 0,
         completed_at: now,
         automatic,
+        compacted: false,
+        disk_freed_bytes: 0,
     };
     for row in expected {
         if row.action == "archive" {
@@ -798,10 +839,7 @@ pub fn execute(
                 "DELETE FROM scan_search_entries WHERE root_id=?1",
                 [&row.id],
             ))?;
-            let n = sql(tx.execute(
-                "DELETE FROM scan_search_meta WHERE root_id=?1",
-                [&row.id],
-            ))?;
+            let n = sql(tx.execute("DELETE FROM scan_search_meta WHERE root_id=?1", [&row.id]))?;
             result.deleted += n as u64;
             result.estimated_bytes += row.bytes;
         } else if matches!(
@@ -909,6 +947,116 @@ pub fn shrink_legacy_payloads(c: &mut Connection) -> Result<u64> {
     Ok(updated)
 }
 
+#[cfg(windows)]
+pub fn available_disk_bytes(dir: &std::path::Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut available = 0u64;
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok != 0 {
+        Some(available)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+pub fn available_disk_bytes(_dir: &std::path::Path) -> Option<u64> {
+    None
+}
+
+/// Decides whether background auto-compaction is worthwhile (avoids unnecessary SSD wear).
+pub fn needs_compaction(c: &Connection, wal_bytes: u64, min_reusable_bytes: u64) -> Result<bool> {
+    let page_size: u64 = sql(c.query_row("PRAGMA page_size", [], |r| r.get(0)))?;
+    let page_count: u64 = sql(c.query_row("PRAGMA page_count", [], |r| r.get(0)))?;
+    let free: u64 = sql(c.query_row("PRAGMA freelist_count", [], |r| r.get(0)))?;
+    let db_bytes = page_count.saturating_mul(page_size);
+    let reusable = free.saturating_mul(page_size);
+    if reusable >= min_reusable_bytes {
+        return Ok(true);
+    }
+    if db_bytes >= 8 * 1024 * 1024 && reusable.saturating_mul(4) >= db_bytes {
+        return Ok(true);
+    }
+    if wal_bytes >= 16 * 1024 * 1024 {
+        return Ok(true);
+    }
+    for table in ["scans", "preview_snapshots", "duplicate_reports"] {
+        let has_legacy: bool = sql(c.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM {table} WHERE typeof(payload)='text' AND length(CAST(payload AS BLOB)) > 4096)"
+            ),
+            [],
+            |r| r.get(0),
+        ))?;
+        if has_legacy {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn db_and_wal_bytes(dir: &std::path::Path) -> u64 {
+    ["fileflow.db", "fileflow.db-wal"]
+        .iter()
+        .filter_map(|name| std::fs::metadata(dir.join(name)).ok().map(|m| m.len()))
+        .sum()
+}
+
+/// Safely upgrades legacy text snapshots, checks disk headroom, runs VACUUM,
+/// and truncates WAL. Returns `(compacted, bytes_freed)`.
+pub fn compact_database(c: &mut Connection, data_dir: &std::path::Path) -> Result<(bool, u64)> {
+    let before = db_and_wal_bytes(data_dir);
+    let db_only = std::fs::metadata(data_dir.join("fileflow.db"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    if let Some(avail) = available_disk_bytes(data_dir) {
+        let required = db_only.saturating_mul(2).saturating_add(100 * 1024 * 1024);
+        if avail < required {
+            return Err("应用数据所在磁盘剩余空间不足，已跳过数据库空间优化".into());
+        }
+    }
+    shrink_legacy_payloads(c)?;
+    let (busy, _log, _remaining): (i64, i64, i64) =
+        sql(c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        }))?;
+    if busy != 0 {
+        return Err("仍有数据库读写连接占用，请稍后重试".into());
+    }
+    c.execute_batch("VACUUM;PRAGMA optimize;")
+        .map_err(|e| format!("数据库未能完成收缩，请检查磁盘余量并稍后重试：{e}"))?;
+    let busy: i64 = sql(c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0)))?;
+    if busy != 0 {
+        return Err("数据库已重建，但日志文件仍被占用，请稍后重试收缩".into());
+    }
+    let after = db_and_wal_bytes(data_dir);
+    Ok((true, before.saturating_sub(after)))
+}
+
+pub fn record_outcome(c: &Connection, outcome: &Outcome) -> Result<()> {
+    sql(c.execute(
+        "INSERT OR REPLACE INTO maintenance_runs VALUES(?1,?2,?3)",
+        params![
+            outcome.id,
+            outcome.completed_at,
+            serde_json::to_string(outcome).map_err(|e| e.to_string())?
+        ],
+    ))?;
+    sql(c.execute(
+        "DELETE FROM maintenance_runs WHERE id NOT IN(SELECT id FROM maintenance_runs ORDER BY created DESC,id DESC LIMIT 100)",
+        [],
+    ))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -978,8 +1126,10 @@ mod tests {
     fn completed_history_does_not_pin_full_scans_and_duplicate_reports_keep_latest_one() {
         let c = db();
         let now = core::now();
-        let mut p = Policy::default();
-        p.snapshot_keep = 3;
+        let p = Policy {
+            snapshot_keep: 3,
+            ..Policy::default()
+        };
         set_policy(&c, &p, false).unwrap();
         // Completed history batch pointing at old full scan s_old must NOT pin s_old once s_new exists.
         scan(&c, "s_old", now - 2 * 86400);
@@ -1015,10 +1165,22 @@ mod tests {
         .unwrap();
 
         let inv = inventory(&c, now).unwrap();
-        assert!(inv.candidates.iter().any(|r| r.kind == "scans" && r.id == "s_old"));
-        assert!(inv.candidates.iter().any(|r| r.kind == "duplicate_reports" && r.id == "dr_old"));
-        assert!(inv.candidates.iter().any(|r| r.kind == "scans" && r.id == "d_scan_old"));
-        assert!(!inv.candidates.iter().any(|r| r.id == "dr_new" || r.id == "d_scan_new" || r.id == "done_hist"));
+        assert!(inv
+            .candidates
+            .iter()
+            .any(|r| r.kind == "scans" && r.id == "s_old"));
+        assert!(inv
+            .candidates
+            .iter()
+            .any(|r| r.kind == "duplicate_reports" && r.id == "dr_old"));
+        assert!(inv
+            .candidates
+            .iter()
+            .any(|r| r.kind == "scans" && r.id == "d_scan_old"));
+        assert!(!inv
+            .candidates
+            .iter()
+            .any(|r| r.id == "dr_new" || r.id == "d_scan_new" || r.id == "done_hist"));
     }
     #[test]
     fn search_index_is_reported_leased_and_cleanable_via_retention() {
@@ -1038,16 +1200,36 @@ mod tests {
         let owner = uuid::Uuid::new_v4().to_string();
         hold(&c, &owner, &[("scans".into(), "s1".into())], now).unwrap();
         let leased = inventory(&c, now).unwrap();
-        assert!(leased.groups.iter().any(|g| g.kind == "scan_search_meta" && g.protected_records == 1));
-        assert!(!leased.candidates.iter().any(|r| r.kind == "scan_search_meta"));
+        assert!(leased
+            .groups
+            .iter()
+            .any(|g| g.kind == "scan_search_meta" && g.protected_records == 1));
+        assert!(!leased
+            .candidates
+            .iter()
+            .any(|r| r.kind == "scan_search_meta"));
         // Once unleased, index becomes cleanable and execute cascades cleanly.
         hold(&c, &owner, &[], now).unwrap();
         let inv = inventory(&c, now).unwrap();
-        assert!(inv.candidates.iter().any(|r| r.kind == "scan_search_meta" && r.id == "r"));
-        let outcome = execute(&mut c, "clean-idx", &inv.candidates, &inv.policy, true, false, now).unwrap();
+        assert!(inv
+            .candidates
+            .iter()
+            .any(|r| r.kind == "scan_search_meta" && r.id == "r"));
+        let outcome = execute(
+            &mut c,
+            "clean-idx",
+            &inv.candidates,
+            &inv.policy,
+            true,
+            false,
+            now,
+        )
+        .unwrap();
         assert!(outcome.deleted >= 1);
         assert_eq!(
-            c.query_row("SELECT COUNT(*) FROM scan_search_entries", [], |r| r.get::<_, u64>(0)).unwrap(),
+            c.query_row("SELECT COUNT(*) FROM scan_search_entries", [], |r| r
+                .get::<_, u64>(0))
+                .unwrap(),
             0
         );
     }
@@ -1287,6 +1469,11 @@ mod tests {
     fn migration_is_repeatable_and_automatic_requires_consent() {
         let c = db();
         init(&c).unwrap();
+        let off = Policy {
+            automatic: false,
+            ..Policy::default()
+        };
+        set_policy(&c, &off, false).unwrap();
         let p = Policy {
             automatic: true,
             ..Policy::default()
@@ -1294,5 +1481,78 @@ mod tests {
         assert!(set_policy(&c, &p, false).is_err());
         set_policy(&c, &p, true).unwrap();
         assert_eq!(policy(&c).unwrap(), p);
+    }
+    #[test]
+    fn automatic_mode_protects_recent_active_indexes_and_checks_compaction_thresholds() {
+        let c = db();
+        c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        crate::scan_index::init(&c).unwrap();
+        let now = core::now();
+        for (rid, sid, ts) in [
+            ("r", "s_recent1", now - 60),
+            ("r2", "s_recent2", now - 3600),
+            ("r3", "s_recent3", now - 7200),
+            ("r4", "s_old", now - 5 * 86400),
+        ] {
+            c.execute(
+                "INSERT OR IGNORE INTO roots VALUES(?1,?2,?1)",
+                params![rid, format!("path_{rid}")],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO scans VALUES(?1,?2,?3,?4)",
+                params![
+                    sid,
+                    rid,
+                    json!({"id":sid,"rootId":rid,"entries":[],"warnings":[],"cancelled":false,"timestamp":ts}).to_string(),
+                    ts
+                ],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO scan_search_meta VALUES(?1,?2)",
+                params![rid, sid],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO scan_search_entries(root_id,path,name_key,directory,category,size,files,modified) VALUES(?1,'a.pdf','a.pdf',0,'document',100,0,?2)",
+                params![rid, ts],
+            )
+            .unwrap();
+        }
+        // In automatic mode, top 2 recent (<3d) roots are protected; 3rd recent and 5d-old are reclaimable.
+        let auto_inv = inventory_for_mode(&c, now, true).unwrap();
+        let auto_idx: HashSet<String> = auto_inv
+            .candidates
+            .iter()
+            .filter(|cand| cand.kind == "scan_search_meta")
+            .map(|cand| cand.id.clone())
+            .collect();
+        assert!(!auto_idx.contains("r"));
+        assert!(!auto_idx.contains("r2"));
+        assert!(auto_idx.contains("r3"));
+        assert!(auto_idx.contains("r4"));
+        // In manual mode, all 4 non-leased indexes are reclaimable on demand.
+        let manual_inv = inventory(&c, now).unwrap();
+        assert_eq!(
+            manual_inv
+                .candidates
+                .iter()
+                .filter(|cand| cand.kind == "scan_search_meta")
+                .count(),
+            4
+        );
+        // needs_compaction stays false on clean small DB, true when WAL >= 16MB or large text payload exists.
+        assert!(!needs_compaction(&c, 0, 4 * 1024 * 1024).unwrap());
+        assert!(needs_compaction(&c, 16 * 1024 * 1024, 4 * 1024 * 1024).unwrap());
+        c.execute(
+            "INSERT INTO scans VALUES('big_text','r',?1,?2)",
+            params![
+                json!({"id":"big_text","rootId":"r","entries":[],"warnings":["x".repeat(5000)],"cancelled":false,"timestamp":now}).to_string(),
+                now
+            ],
+        )
+        .unwrap();
+        assert!(needs_compaction(&c, 0, 4 * 1024 * 1024).unwrap());
     }
 }

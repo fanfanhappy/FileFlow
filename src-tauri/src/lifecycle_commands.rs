@@ -130,6 +130,7 @@ pub fn retention_discard(ticket: String, app: tauri::AppHandle) -> Result<(), St
 pub async fn retention_execute(
     ticket: String,
     confirmed: bool,
+    compact_after: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<r::Outcome, String> {
     if !confirmed {
@@ -151,8 +152,23 @@ pub async fn retention_execute(
             (p.rows.clone(), p.policy.clone())
         };
         let mut conn = commands::open_db(&app)?;
-        let result = r::execute(&mut conn, &ticket, &rows, &policy, true, false, core::now())?;
+        let mut result = r::execute(&mut conn, &ticket, &rows, &policy, true, false, core::now())?;
         let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        drop(conn);
+        if compact_after.unwrap_or(false) {
+            if let Ok(dir) = super::data_directory(&app) {
+                let (wal, _, _) = disk_footprint(&app);
+                if let Ok(mut main_conn) = s.db.lock() {
+                    if r::needs_compaction(&main_conn, wal, 1024 * 1024).unwrap_or(false) {
+                        if let Ok((true, freed)) = r::compact_database(&mut main_conn, &dir) {
+                            result.compacted = true;
+                            result.disk_freed_bytes = freed;
+                            let _ = r::record_outcome(&main_conn, &result);
+                        }
+                    }
+                }
+            }
+        }
         if let Ok(mut plans) = state.plans.lock() {
             plans.remove(&ticket);
         }
@@ -208,25 +224,9 @@ pub async fn maintenance_compact(confirmed: bool, app: tauri::AppHandle) -> Resu
             return Err("当前有任务进行中，暂不能收缩数据库".into());
         }
         let _guard = BusyGuard(&s.busy);
+        let dir = super::data_directory(&app)?;
         let mut c = s.db.lock().map_err(|e| e.to_string())?;
-        r::shrink_legacy_payloads(&mut c)?;
-        let (busy, _log, _remaining): (i64, i64, i64) = c
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
-            .map_err(|e| e.to_string())?;
-        if busy != 0 {
-            return Err("仍有数据库读写连接占用，请稍后重试".into());
-        }
-        c.execute_batch("VACUUM;PRAGMA optimize;")
-            .map_err(|e| format!("数据库未能完成收缩，请检查磁盘余量并稍后重试：{e}"))?;
-        // In WAL mode, VACUUM writes all rebuilt pages into the WAL file; truncate it immediately.
-        let busy: i64 = c
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
-            .map_err(|e| e.to_string())?;
-        if busy != 0 {
-            return Err("数据库已重建，但日志文件仍被占用，请稍后重试收缩".into());
-        }
+        r::compact_database(&mut c, &dir)?;
         Ok(())
     })
     .await
@@ -270,49 +270,91 @@ pub fn maintenance_clean_backups(
 pub fn start(app: &tauri::AppHandle) {
     app.manage(Maintenance::default());
     let app = app.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(60));
-        if app
-            .state::<super::desktop::Desktop>()
-            .quitting
-            .load(Ordering::SeqCst)
-        {
-            break;
-        }
-        let check = || -> Result<(), String> {
-            let mut c = commands::open_db(&app)?;
-            let p = r::policy(&c)?;
-            if !p.automatic {
-                return Ok(());
+    std::thread::spawn(move || {
+        let mut first_cycle = true;
+        loop {
+            std::thread::sleep(Duration::from_secs(if first_cycle { 30 } else { 60 }));
+            first_cycle = false;
+            if app
+                .state::<super::desktop::Desktop>()
+                .quitting
+                .load(Ordering::SeqCst)
+            {
+                break;
             }
-            let now = core::now();
-            let last:u64=c.query_row("SELECT CAST(value AS INTEGER) FROM settings WHERE key='maintenance.last-evaluation'",[],|r|r.get(0)).unwrap_or(0);
-            if last.saturating_add(86400) > now {
-                return Ok(());
+            let check = || -> Result<(), String> {
+                let mut c = commands::open_db(&app)?;
+                let p = r::policy(&c)?;
+                if !p.automatic {
+                    return Ok(());
+                }
+                let now = core::now();
+                let last: u64 = c
+                    .query_row(
+                        "SELECT CAST(value AS INTEGER) FROM settings WHERE key='maintenance.last-evaluation'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                if last.saturating_add(86400) > now {
+                    return Ok(());
+                }
+                let s = app.state::<State>();
+                if s.busy.swap(true, Ordering::SeqCst) {
+                    return Ok(());
+                }
+                let _guard = BusyGuard(&s.busy);
+                let inventory = r::inventory_for_mode(&c, now, true)?;
+                let mut outcome: Option<r::Outcome> = None;
+                let mut maintained = false;
+                if !inventory.limited && !inventory.candidates.is_empty() {
+                    let run_id = uuid::Uuid::new_v4().to_string();
+                    let res =
+                        r::execute(&mut c, &run_id, &inventory.candidates, &p, true, true, now)?;
+                    let _ = c.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()));
+                    outcome = Some(res);
+                    maintained = true;
+                }
+                c.execute(
+                    "INSERT INTO settings VALUES('maintenance.last-evaluation',?1,?2,1) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+                    rusqlite::params![now.to_string(), now],
+                )
+                .map_err(|e| e.to_string())?;
+                drop(c);
+
+                // Auto-compact only when freelist >= 4 MB (or >= 25% of DB), WAL >= 16 MB,
+                // or legacy text snapshots remain, and disk headroom is safely verified.
+                if let Ok(dir) = super::data_directory(&app) {
+                    let (wal, _, _) = disk_footprint(&app);
+                    if let Ok(mut main_conn) = s.db.lock() {
+                        if r::needs_compaction(&main_conn, wal, 4 * 1024 * 1024).unwrap_or(false) {
+                            if let Ok((true, freed)) = r::compact_database(&mut main_conn, &dir) {
+                                maintained = true;
+                                let mut final_outcome = outcome.unwrap_or(r::Outcome {
+                                    id: uuid::Uuid::new_v4().to_string(),
+                                    deleted: 0,
+                                    archived: 0,
+                                    estimated_bytes: 0,
+                                    completed_at: now,
+                                    automatic: true,
+                                    compacted: true,
+                                    disk_freed_bytes: freed,
+                                });
+                                final_outcome.compacted = true;
+                                final_outcome.disk_freed_bytes = freed;
+                                let _ = r::record_outcome(&main_conn, &final_outcome);
+                            }
+                        }
+                    }
+                }
+                if maintained {
+                    let _ = app.emit("fileflow:records-maintained", ());
+                }
+                Ok(())
+            };
+            if let Err(e) = check() {
+                let _ = app.emit("fileflow:input-error", format!("记录维护已跳过：{e}"));
             }
-            let s = app.state::<State>();
-            if s.busy.swap(true, Ordering::SeqCst) {
-                return Ok(());
-            }
-            let _guard = BusyGuard(&s.busy);
-            let inventory = r::inventory(&c, now)?;
-            if !inventory.limited && !inventory.candidates.is_empty() {
-                r::execute(
-                    &mut c,
-                    &uuid::Uuid::new_v4().to_string(),
-                    &inventory.candidates,
-                    &p,
-                    true,
-                    true,
-                    now,
-                )?;
-                let _ = app.emit("fileflow:records-maintained", ());
-            }
-            c.execute("INSERT INTO settings VALUES('maintenance.last-evaluation',?1,?2,1) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",rusqlite::params![now.to_string(),now]).map_err(|e|e.to_string())?;
-            Ok(())
-        };
-        if let Err(e) = check() {
-            let _ = app.emit("fileflow:input-error", format!("记录维护已跳过：{e}"));
         }
     });
 }

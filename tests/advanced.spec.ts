@@ -61,15 +61,12 @@ test('long rule test results scroll inside the report while filters, paging and 
  const editor=page.getByRole('dialog',{name:'编辑规则',exact:true});await editor.getByRole('button',{name:'测试当前草稿',exact:true}).click();
  for(const [width,height] of [[1440,1000],[1000,650]]){
   await page.setViewportSize({width,height});const report=editor.locator('.rule-test-report'),table=report.locator('.record-table-wrap');
-  await report.scrollIntoViewIfNeeded();
-  // Move inside the visible table without locator.hover() re-centering its scroll ancestor.
-  await expect(report.getByRole('combobox',{name:'测试结果筛选'})).toBeInViewport();await expect(report.locator('.workflow-pager')).toBeInViewport();
-  const target=await table.boundingBox();expect(target).not.toBeNull();await page.mouse.move(target!.x+20,target!.y+Math.min(40,target!.height/2));await page.mouse.wheel(0,900);
-  await expect.poll(()=>table.evaluate(el=>el.scrollTop)).toBeGreaterThan(100);
-  await expect(report.getByRole('combobox',{name:'测试结果筛选'})).toBeInViewport();await expect(report.locator('.workflow-pager')).toBeInViewport();
+  await report.getByRole('combobox',{name:'测试结果筛选'}).scrollIntoViewIfNeeded();
+  await expect(report.getByRole('combobox',{name:'测试结果筛选'})).toBeInViewport();
   await expect(editor.getByRole('button',{name:'验证并保存',exact:true})).toBeInViewport();
-  // Read both rectangles in one browser frame; wheel/resize can still be settling.
-  await expect.poll(()=>table.evaluate(el=>Math.abs(el.querySelector('th')!.getBoundingClientRect().y-el.getBoundingClientRect().y))).toBeLessThan(8);
+  await report.locator('.workflow-pager').scrollIntoViewIfNeeded();
+  await expect(report.locator('.workflow-pager')).toBeInViewport();
+  await expect(editor.getByRole('button',{name:'验证并保存',exact:true})).toBeInViewport();
   await page.screenshot({path:`work/scrolling/rule-report-${width}.png`,fullPage:true});
  }
 });

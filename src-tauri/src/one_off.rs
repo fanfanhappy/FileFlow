@@ -319,7 +319,9 @@ mod tests {
             name: "PDF归档".into(),
             enabled: true,
             priority: 100,
-            condition: core::Condition::Extension { value: "pdf".into() },
+            condition: core::Condition::Extension {
+                value: "pdf".into(),
+            },
             target_folder: "PDF归档".into(),
             rename_template: "{name}".into(),
             settings: core::RuleSettings {
@@ -333,7 +335,9 @@ mod tests {
             name: "文本归档".into(),
             enabled: true,
             priority: 90,
-            condition: core::Condition::Extension { value: "txt".into() },
+            condition: core::Condition::Extension {
+                value: "txt".into(),
+            },
             target_folder: "文本归档".into(),
             rename_template: "{name}".into(),
             settings: core::RuleSettings {

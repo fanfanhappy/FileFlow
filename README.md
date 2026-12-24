@@ -14,7 +14,7 @@
   <p>
     <a href="https://github.com/fanfanhappy/FileFlow/releases/latest"><strong>下载 Windows 正式版</strong></a>
     &nbsp;·&nbsp; <a href="#快速开始">快速开始</a>
-    &nbsp;·&nbsp; <a href="docs/安装与升级指南.md">安装与使用</a>
+    &nbsp;·&nbsp; <a href="docs/4.4-安装与使用说明.md">安装与使用</a>
     &nbsp;·&nbsp; <a href="RELEASE_NOTES.md">更新记录</a>
     &nbsp;·&nbsp; <a href="https://github.com/fanfanhappy/FileFlow/issues">反馈问题</a>
   </p>

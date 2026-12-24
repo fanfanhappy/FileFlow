@@ -1134,7 +1134,6 @@ footer {
 .settings-savebar span,
 .maintenance-metrics span,
 .configuration-backup-list small,
-.bookmark-config-head small,
 .auth-path-disclosure,
 .auth-root-summary {
   font-size: var(--ff-text-xs);
@@ -1230,11 +1229,6 @@ footer {
   border-radius: var(--ff-radius-control);
 }
 
-/* 9. Dropzone Readability Polish */
-.bookmark-status {
-  font-size: 11px;
-  opacity: 0.94;
-}
 
 /* 10. Empty States */
 .empty,
@@ -2574,7 +2568,7 @@ aside.app-sidebar .side-bottom button:focus-visible {
 }
 
 /* ==========================================================================
-   16. Redesigned Execute Confirm Dialog & Bookmark Auto-Mode
+   16. Redesigned Execute Confirm Dialog
    ========================================================================== */
 .execute-confirm-dialog .workflow-dialog-content {
   display: flex;
@@ -2704,20 +2698,6 @@ aside.app-sidebar .side-bottom button:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-.bookmark-auto-mode {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-}
-.bookmark-auto-mode .settings-muted {
-  margin: 0;
-  padding-left: 22px;
-  line-height: 1.45;
 }
 
 /* ==========================================================================
@@ -4416,7 +4396,6 @@ dialog.cmdk-dialog::backdrop {
 [data-theme="dark"] .profile-template,
 [data-theme="dark"] .dialog-section,
 [data-theme="dark"] .auth-card,
-[data-theme="dark"] .bookmark-global-card,
 [data-theme="dark"] .task-card,
 [data-theme="dark"] .execution-result,
 [data-theme="dark"] .preview-origin,

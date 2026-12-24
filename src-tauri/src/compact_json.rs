@@ -3,6 +3,7 @@
 //! Version 2 (`FFZ2`) records store a compact binary BLOB:
 //! `b"FFZ2\n"` + tiny UTF-8 metadata JSON (`rootId`, `scanId`, `cancelled`, `warnings`)
 //! + `b"\0"` + raw DEFLATE stream (no Base64 overhead, level 6 compression).
+//!
 //! SQLite extracts the metadata header natively via `substr`/`instr` so `retention.rs`
 //! queries work with zero custom SQL functions. Legacy plain-JSON and v1 Base64
 //! (`{"_ffz":1,...}`) text records decode seamlessly without migration.

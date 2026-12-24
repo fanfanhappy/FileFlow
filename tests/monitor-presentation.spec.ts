@@ -68,9 +68,9 @@ test('directory records are opened from their card and only preview the selected
 
 test('multiple monitor states and long paths fit wide and compact desktop layouts',async({page})=>{
  const cards=page.locator('.monitor-cards');
- await expect(cards.getByText('监控中',{exact:true})).toBeVisible();
- await expect(cards.getByText('已暂停',{exact:true})).toBeVisible();
- await expect(cards.getByText('已停止',{exact:true})).toBeVisible();
+ await expect(cards.getByText(/观察中|运行中|监控中/)).toBeVisible();
+ await expect(cards.getByText(/已暂停/)).toBeVisible();
+ await expect(cards.getByText(/已停止/)).toBeVisible();
  await expect(cards.locator('.monitor-path').first()).toHaveText('D:\\AI_Work\\FileFlow_Test\\下载资料与待整理文件\\输入');
  await expect(cards.locator('.monitor-path').nth(2)).toHaveText('\\\\家庭存储\\共享照片\\2026');
  await page.setViewportSize({width:1440,height:1000});

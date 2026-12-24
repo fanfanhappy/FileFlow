@@ -4545,10 +4545,6 @@ dialog.workflow-dialog.setup-dialog .workflow-dialog-content {
   background: var(--ff-accent-soft) !important;
   color: var(--ff-accent-ink) !important;
 }
-[data-theme="dark"] .bookmark-auto-mode {
-  background: var(--ff-surface-subtle) !important;
-  border-color: var(--ff-line) !important;
-}
 [data-theme="dark"] .settings-autosaved-pill {
   background: var(--ff-green-soft) !important;
   color: var(--ff-green) !important;
@@ -6029,4 +6025,32 @@ dialog.workflow-dialog.setup-dialog .workflow-dialog-content {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+.execute-progress-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ff-surface-muted, rgba(94, 106, 210, 0.08));
+  border: 1px solid var(--ff-border-subtle, rgba(94, 106, 210, 0.2));
+}
+.execute-progress-text {
+  font-size: 12.5px;
+  color: var(--ff-ink);
+  word-break: break-all;
+}
+.execute-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--ff-border-subtle, rgba(148, 163, 184, 0.25));
+  overflow: hidden;
+}
+.execute-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ff-accent, #5e6ad2);
+  transition: width 160ms ease-out;
 }

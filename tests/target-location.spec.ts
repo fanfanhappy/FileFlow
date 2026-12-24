@@ -65,7 +65,7 @@ test('permission repair rebuilds original scoped preview and execution still req
 });
 test('editing a rule from a preview returns to that original task after saving',async({page})=>{
  const dialog=await editor(page);await dialog.getByLabel('规则名称',{exact:true}).fill('PDF归档');await dialog.getByRole('button',{name:'验证并保存',exact:true}).click();
- await page.getByRole('tab',{name:/^整理预览/}).click();await page.getByRole('button',{name:'生成预览',exact:true}).click();await page.getByRole('button',{name:'改规则',exact:true}).click();
+ await page.getByRole('tab',{name:/^整理预览/}).click();await page.getByRole('button',{name:/^(重新)?生成预览$/}).click();await page.locator('.organizer-table tbody tr').first().hover();await page.getByRole('button',{name:'改规则',exact:true}).click();
  // Legacy/unknown rule IDs deliberately filter the list instead of guessing a card.
  await page.getByRole('button',{name:'编辑规则：PDF归档',exact:true}).click();const edit=page.getByRole('dialog',{name:'编辑规则',exact:true});await edit.getByLabel('目标文件夹',{exact:true}).fill('新的归档');await edit.getByRole('button',{name:'验证并保存',exact:true}).click();
  await page.getByRole('button',{name:'返回原任务重新预览',exact:true}).click();await expect(page.locator('.organizer-table')).toContainText('仅投递.pdf');

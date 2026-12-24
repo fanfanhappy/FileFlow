@@ -160,11 +160,7 @@ pub fn start(
             if op.state == "unmatched" {
                 if explanation.matched {
                     let excluded_by_rule = !rule.settings.source_root_ids.is_empty()
-                        && !rule
-                            .settings
-                            .source_root_ids
-                            .iter()
-                            .any(|id| id == root_id);
+                        && !rule.settings.source_root_ids.iter().any(|id| id == root_id);
                     let excluded_by_profile = !profile.root_ids.is_empty()
                         && !profile.root_ids.iter().any(|id| id == root_id);
                     op.reasons.push(if excluded_by_rule {
@@ -204,7 +200,9 @@ pub fn sample_files(c: &Connection, root_id: &str, limit: usize) -> Result<Vec<S
         .find(|r| r.id == root_id)
         .ok_or("目录未授权或已撤销授权")?;
     let latest_scan: Option<core::Scan> = c
-        .prepare("SELECT payload FROM scans WHERE root_id=?1 ORDER BY timestamp DESC,rowid DESC LIMIT 1")
+        .prepare(
+            "SELECT payload FROM scans WHERE root_id=?1 ORDER BY timestamp DESC,rowid DESC LIMIT 1",
+        )
         .ok()
         .and_then(|mut stmt| {
             let mut rows = stmt.query([root_id]).ok()?;

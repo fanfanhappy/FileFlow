@@ -82,10 +82,10 @@ test('Route A: large-file view with virtual scroll, nested condition group + liv
  await page.getByRole('button',{name:/编辑规则：财务归档/}).click();
  await page.getByRole('button',{name:'+ 条件组',exact:true}).click();
  await expect(page.locator('.lh-cond-node.is-group[data-depth="1"]')).toBeVisible();
- await page.getByLabel('单样本实时调试文件').selectOption('归档/4K_演示视频.mp4');
+ await page.getByLabel('单文件命中检查',{exact:true}).selectOption('归档/4K_演示视频.mp4');
  await expect(page.locator('.lh-re-sample-chip')).toContainText('4K_演示视频.mp4');
  await expect(page.locator('.lh-cond-live-badge.is-unmatched').first()).toContainText('不命中');
- await page.getByLabel('单样本实时调试文件').selectOption('归档/doc_0.pdf');
+ await page.getByLabel('单文件命中检查',{exact:true}).selectOption('归档/doc_0.pdf');
  await expect(page.locator('.lh-cond-live-badge.is-matched').first()).toContainText('命中');
  await page.getByRole('button',{name:'关闭编辑'}).click();
 
@@ -97,7 +97,7 @@ test('Route A: large-file view with virtual scroll, nested condition group + liv
  await dirSelect.selectOption('归档');
  const firstDupRow=page.locator('.duplicate-file-table tbody tr').first();
  await expect(firstDupRow).toContainText('归档/合同.pdf');
- await expect(firstDupRow).toContainText('建议保留原件');
+ await expect(firstDupRow).toContainText(/建议保留/);
 
  // 4. Settings: verify desktopNotifications checkbox exists and toggles cleanly
  await page.locator('aside').getByRole('button',{name:/设置与授权/}).click();

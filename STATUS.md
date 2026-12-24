@@ -5,6 +5,7 @@
 - 新增并验收多项核心整理与保护能力：新增 `one_off.rs`（一次性整理临时预览与按需转规则草稿）、`duplicate_policy.rs`（查重原件保护及重叠授权传播）、`file_explain.rs`（单文件实时规则解释树）、`scan_index.rs`（基于扫描快照派生的 SQLite 搜索索引）与 `task_control.rs`（单任务取消控制）；全部严守 Rust 授权根目录边界与先预览后确认原则。
 - 完成 Windows WebView2 指针规则拖拽排序（`useRuleSort.ts` + 后端事务型 `rules_reorder`），支持已保存规则与未保存草稿协同调序、边缘滚屏与键盘 `Alt + ↑/↓`，不干扰 Tauri 原生文件拖放；完成全模块操作上下文、草稿恢复、设置单项保存、隐藏到托盘保留草稿与空文件夹不可逆二次确认。
 - 完成 Linear × Hazel 6 视觉与字体深度统一：修复 44px 单行顶栏、1000–1150px 子工具栏布局、表格操作列单行按钮、全站 36 处 `<Select>` 垂直居中与等高、Linear Indigo 单选/复选框对齐、新增弹窗样式规范化、顶栏 `<summary>` 居中与设置页即时保存无抖动体验；补齐托盘隐藏/恢复的 `set_skip_taskbar` 配对逻辑。
+- 完成数据库空间深度瘦身、全自动空闲维护与大文件传输中途取消：快照升级 `FFZ2` 纯二进制 DEFLATE（去 Base64）、派生搜索索引单路径轻量化并接入保留清理与 3 天活跃保护期、已结束历史不再锁死全盘快照、废弃预览即时清理明细；默认开启空闲时每日自动清理与按阈值安全自动 `VACUUM` 缩容；大文件哈希与跨盘复制支持分块级中途安全取消／暂停（原子清理 `.part` 且保持 `ready`）与实时字节进度条。
 - 主程序、原生 Shell 扩展、前端锁文件、安装注册、更新清单、隐私说明、安装指南与许可清单全部同步至 **4.4.0**，核心数据库 schema 保持 10；已全绿通过 `cargo fmt -- --check`、`cargo clippy --all-targets --features custom-protocol -- -D warnings`、**168 项 Rust 常规测试**（144 lib + 13 bin + 7 freshness + 4 target_location，4 项既有环境/性能用例忽略）、**2 项原生 Shell 扩展测试**、`npm run build`、`npm run licenses:check`（296 条依赖）与 **130 项 Playwright 端到端测试**（含 100%/125%/150% 缩放、深色模式零白斑与新增控件对齐断言）；NSIS 中文安装包 `FileFlow-4.4.0-x64-setup.exe`、源码归档 `FileFlow-4.4.0-source.zip` 与 `SHA256SUMS.txt` 已核验一致。
 - **未专项复验项**：真实多显示器 DPI 热切换、触屏、跨应用 OLE 拖放与干净 Windows 机器首次安装运行未在本轮专项实机复测；主程序与现代 Win11 一级菜单仍未作商业数字签名。
 

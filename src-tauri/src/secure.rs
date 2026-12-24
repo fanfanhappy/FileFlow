@@ -6,8 +6,18 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
+
+pub const TRANSFER_INTERRUPTED: &str = "任务已安全中止，源文件保持原位";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransferProgress {
+    pub phase: &'static str,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+}
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -332,16 +342,55 @@ pub fn lock_file(
 const FAST_SAMPLE_BYTES: usize = 64 * 1024;
 
 pub fn hash_file(file: &mut File) -> Result<String, String> {
+    let total = file.metadata().map(|m| m.len()).unwrap_or(0);
+    hash_file_controlled(file, total, "hashing", &|| false, &mut |_| {})
+}
+
+fn hash_file_controlled(
+    file: &mut File,
+    total_bytes: u64,
+    phase: &'static str,
+    stopped: &dyn Fn() -> bool,
+    on_progress: &mut dyn FnMut(TransferProgress),
+) -> Result<String, String> {
     file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
     let mut h = Sha256::new();
-    let mut buffer = [0u8; 128 * 1024];
+    let mut buffer = vec![0u8; 256 * 1024];
+    let mut done = 0u64;
+    let mut last_emit = Instant::now();
+    let mut last_bytes = 0u64;
+    on_progress(TransferProgress {
+        phase,
+        bytes_done: 0,
+        bytes_total: total_bytes,
+    });
     loop {
+        if done > 0 && done < total_bytes && stopped() {
+            return Err(TRANSFER_INTERRUPTED.into());
+        }
         let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
         if count == 0 {
             break;
         }
         h.update(&buffer[..count]);
+        done = done.saturating_add(count as u64);
+        if done.saturating_sub(last_bytes) >= 2 * 1024 * 1024
+            || last_emit.elapsed() >= Duration::from_millis(80)
+        {
+            on_progress(TransferProgress {
+                phase,
+                bytes_done: done,
+                bytes_total: total_bytes,
+            });
+            last_emit = Instant::now();
+            last_bytes = done;
+        }
     }
+    on_progress(TransferProgress {
+        phase,
+        bytes_done: done,
+        bytes_total: total_bytes,
+    });
     file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
     Ok(format!("{:x}", h.finalize()))
 }
@@ -472,31 +521,72 @@ pub struct Transfer<'a> {
     pub expected: &'a Fingerprint,
     pub copy: bool,
 }
-fn copy_and_hash(source: &mut File, output: &mut File) -> Result<String, String> {
+fn copy_and_hash_controlled(
+    source: &mut File,
+    output: &mut File,
+    total_bytes: u64,
+    stopped: &dyn Fn() -> bool,
+    on_progress: &mut dyn FnMut(TransferProgress),
+) -> Result<String, String> {
     source.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
+    let mut done = 0u64;
+    let mut last_emit = Instant::now();
+    let mut last_bytes = 0u64;
+    on_progress(TransferProgress {
+        phase: "copying",
+        bytes_done: 0,
+        bytes_total: total_bytes,
+    });
     loop {
+        if done > 0 && done < total_bytes && stopped() {
+            return Err(TRANSFER_INTERRUPTED.into());
+        }
         let n = source.read(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
         output.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        done = done.saturating_add(n as u64);
+        if done.saturating_sub(last_bytes) >= 2 * 1024 * 1024
+            || last_emit.elapsed() >= Duration::from_millis(80)
+        {
+            on_progress(TransferProgress {
+                phase: "copying",
+                bytes_done: done,
+                bytes_total: total_bytes,
+            });
+            last_emit = Instant::now();
+            last_bytes = done;
+        }
     }
+    on_progress(TransferProgress {
+        phase: "copying",
+        bytes_done: done,
+        bytes_total: total_bytes,
+    });
     Ok(format!("{:x}", hasher.finalize()))
 }
 pub fn transfer(
     request: Transfer<'_>,
     journal: impl FnMut(&Receipt) -> Result<(), String>,
 ) -> Result<Receipt, String> {
-    transfer_verified(request, None, journal)
+    transfer_controlled(request, None, None, None, |_| {}, journal)
 }
-pub(crate) fn transfer_verified(
+pub(crate) fn transfer_controlled(
     request: Transfer<'_>,
     expected_hash: Option<&str>,
+    cancel: Option<&AtomicBool>,
+    pause: Option<&AtomicBool>,
+    mut on_progress: impl FnMut(TransferProgress),
     mut journal: impl FnMut(&Receipt) -> Result<(), String>,
 ) -> Result<Receipt, String> {
+    let stopped = || {
+        cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+            || pause.is_some_and(|p| p.load(Ordering::Relaxed))
+    };
     let Transfer {
         source_root,
         target_root,
@@ -509,6 +599,8 @@ pub(crate) fn transfer_verified(
     if &source_file.fingerprint != expected {
         return Err("预览后源文件已变化，请重新生成预览".into());
     }
+    let total_size = source_file.fingerprint.size;
+    let multi_chunk = total_size > 256 * 1024;
     let same_volume = source_file.fingerprint.id.split(':').next()
         == target_root.fingerprint.id.split(':').next();
     if copy || !same_volume || expected_hash.is_some() {
@@ -539,10 +631,24 @@ pub(crate) fn transfer_verified(
         temporary: None,
     };
     if !copy && same_volume {
-        receipt.hash = hash_file(&mut source_file.file)?;
+        receipt.hash = hash_file_controlled(
+            &mut source_file.file,
+            total_size,
+            "hashing",
+            &stopped,
+            &mut on_progress,
+        )?;
         if expected_hash.is_some_and(|hash| hash != receipt.hash) {
             return Err("副本内容已变化，请重新检测，未隔离".into());
         }
+        if multi_chunk && stopped() {
+            return Err(TRANSFER_INTERRUPTED.into());
+        }
+        on_progress(TransferProgress {
+            phase: "committing",
+            bytes_done: total_size,
+            bytes_total: total_size,
+        });
         journal(&receipt)?;
         rename_handle(&source_file.file, &target_path)?;
         receipt.stage = "done".into();
@@ -574,14 +680,33 @@ pub(crate) fn transfer_verified(
         .map_err(|e| e.to_string())?;
     let preparation = (|| {
         // Single-pass streaming copy + SHA-256 hash avoids reading large files twice.
-        receipt.hash = copy_and_hash(&mut source_file.file, &mut output)?;
+        receipt.hash = copy_and_hash_controlled(
+            &mut source_file.file,
+            &mut output,
+            total_size,
+            &stopped,
+            &mut on_progress,
+        )?;
         if expected_hash.is_some_and(|hash| hash != receipt.hash) {
             return Err("副本内容已变化，请重新检测，未隔离".into());
         }
+        if multi_chunk && stopped() {
+            return Err(TRANSFER_INTERRUPTED.into());
+        }
         output.flush().map_err(|e| e.to_string())?;
         output.sync_all().map_err(|e| e.to_string())?;
-        if hash_file(&mut output)? != receipt.hash {
+        if hash_file_controlled(
+            &mut output,
+            total_size,
+            "verifying",
+            &stopped,
+            &mut on_progress,
+        )? != receipt.hash
+        {
             return Err("复制后的 SHA-256 校验失败，源文件保留".into());
+        }
+        if multi_chunk && stopped() {
+            return Err(TRANSFER_INTERRUPTED.into());
         }
         let modified = source_file
             .file
@@ -593,9 +718,17 @@ pub(crate) fn transfer_verified(
             .set_times(std::fs::FileTimes::new().set_modified(modified))
             .map_err(|e| e.to_string())?;
         output.sync_all().map_err(|e| e.to_string())?;
+        if multi_chunk && stopped() {
+            return Err(TRANSFER_INTERRUPTED.into());
+        }
         receipt.target_fingerprint = fingerprint(&output)?;
         receipt.temporary = Some(temporary.to_string_lossy().into());
         receipt.stage = "publishing".into();
+        on_progress(TransferProgress {
+            phase: "committing",
+            bytes_done: total_size,
+            bytes_total: total_size,
+        });
         journal(&receipt)?;
         rename_handle(&output, &target_path)?;
         Ok::<(), String>(())
@@ -876,5 +1009,55 @@ mod tests {
         fs::write(&path, &data).unwrap();
         let mut f2 = File::open(&path).unwrap();
         assert!(!verify_receipt_hash(&mut f2, &full).unwrap());
+    }
+
+    #[test]
+    fn transfer_controlled_aborts_mid_stream_and_cleans_temporary_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let src_path = dir.path().join("big.bin");
+        let data = vec![0x5Au8; 5 * 1024 * 1024]; // 5 MiB (spans >20 chunks)
+        fs::write(&src_path, &data).unwrap();
+        let root = pin_root(dir.path()).unwrap();
+        let fp = {
+            let (_p, f) = lock_file(&root, "big.bin", false).unwrap();
+            f.fingerprint
+        };
+        let cancel = AtomicBool::new(false);
+        let mut phases = Vec::new();
+        let mut saw_partial_bytes = false;
+        let err = transfer_controlled(
+            Transfer {
+                source_root: &root,
+                target_root: &root,
+                source: "big.bin",
+                target: "out/big_copy.bin",
+                expected: &fp,
+                copy: true,
+            },
+            None,
+            Some(&cancel),
+            None,
+            |tp| {
+                phases.push(tp.phase);
+                if tp.phase == "copying" && tp.bytes_done > 0 {
+                    saw_partial_bytes = true;
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            },
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(err, TRANSFER_INTERRUPTED);
+        assert!(saw_partial_bytes);
+        assert!(phases.contains(&"copying"));
+        // Source remains intact, target does not exist, and no .part temporary file lingers.
+        assert!(src_path.exists());
+        assert!(!dir.path().join("out/big_copy.bin").exists());
+        let leftover_parts: Vec<_> = fs::read_dir(dir.path().join("out"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
+            .collect();
+        assert!(leftover_parts.is_empty());
     }
 }
