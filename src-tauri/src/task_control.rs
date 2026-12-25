@@ -57,6 +57,13 @@ impl TaskSlot {
             }
         }
     }
+    pub fn cancel_all(&self) {
+        if let Ok(current) = self.0.lock() {
+            if let Some(task) = current.as_ref() {
+                task.cancel.store(true, Ordering::SeqCst);
+            }
+        }
+    }
     pub fn read_if_active<T>(
         &self,
         kind: Kind,
@@ -101,6 +108,8 @@ mod tests {
         slot.signal(Kind::Execute, "b", true);
         assert!(b.signals.pause.load(Ordering::SeqCst));
         assert!(busy.load(Ordering::SeqCst));
+        slot.cancel_all();
+        assert!(b.signals.cancel.load(Ordering::SeqCst));
         drop(b);
         assert!(!busy.load(Ordering::SeqCst));
     }

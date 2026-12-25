@@ -158,6 +158,14 @@ pub async fn retention_execute(
         if compact_after.unwrap_or(false) {
             if let Ok(dir) = super::data_directory(&app) {
                 let (wal, _, _) = disk_footprint(&app);
+                struct CompactGuard<'a>(&'a std::sync::atomic::AtomicBool);
+                impl Drop for CompactGuard<'_> {
+                    fn drop(&mut self) {
+                        self.0.store(false, Ordering::SeqCst);
+                    }
+                }
+                s.compacting.store(true, Ordering::SeqCst);
+                let _cg = CompactGuard(&s.compacting);
                 if let Ok(mut main_conn) = s.db.lock() {
                     if r::needs_compaction(&main_conn, wal, 1024 * 1024).unwrap_or(false) {
                         if let Ok((true, freed)) = r::compact_database(&mut main_conn, &dir) {
@@ -224,6 +232,14 @@ pub async fn maintenance_compact(confirmed: bool, app: tauri::AppHandle) -> Resu
             return Err("当前有任务进行中，暂不能收缩数据库".into());
         }
         let _guard = BusyGuard(&s.busy);
+        struct CompactGuard<'a>(&'a std::sync::atomic::AtomicBool);
+        impl Drop for CompactGuard<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        s.compacting.store(true, Ordering::SeqCst);
+        let _cg = CompactGuard(&s.compacting);
         let dir = super::data_directory(&app)?;
         let mut c = s.db.lock().map_err(|e| e.to_string())?;
         r::compact_database(&mut c, &dir)?;
@@ -326,6 +342,14 @@ pub fn start(app: &tauri::AppHandle) {
                 // or legacy text snapshots remain, and disk headroom is safely verified.
                 if let Ok(dir) = super::data_directory(&app) {
                     let (wal, _, _) = disk_footprint(&app);
+                    struct CompactGuard<'a>(&'a std::sync::atomic::AtomicBool);
+                    impl Drop for CompactGuard<'_> {
+                        fn drop(&mut self) {
+                            self.0.store(false, Ordering::SeqCst);
+                        }
+                    }
+                    s.compacting.store(true, Ordering::SeqCst);
+                    let _cg = CompactGuard(&s.compacting);
                     if let Ok(mut main_conn) = s.db.lock() {
                         if r::needs_compaction(&main_conn, wal, 4 * 1024 * 1024).unwrap_or(false) {
                             if let Ok((true, freed)) = r::compact_database(&mut main_conn, &dir) {

@@ -786,7 +786,9 @@ input.lh-flat-search::placeholder {
   align-items: flex-start !important;
   gap: 1px;
   width: 100%;
+  height: auto !important;
   min-height: 0 !important;
+  white-space: normal !important;
   padding: 6px 8px !important;
   border: 0 !important;
   border-radius: 6px !important;
@@ -1843,8 +1845,8 @@ input.lh-flat-search::placeholder {
   font-weight: 600 !important;
   color: var(--ff-ink) !important;
 }
-.tasks-page .panel-head .lh-sub-bar-right button:not(.primary),
-.folder-monitor-page .panel-head button:not(.primary),
+.tasks-page .panel-head .lh-sub-bar-right button:not(.primary):not(.button-accent):not(.rule-danger-button):not(.panel-more-popover *),
+.folder-monitor-page .panel-head button:not(.primary):not(.button-accent):not(.rule-danger-button):not(.panel-more-popover *),
 .folder-monitor-page .panel-head summary,
 .settings-page .panel-head summary {
   min-height: 27px !important;
@@ -1856,8 +1858,8 @@ input.lh-flat-search::placeholder {
   color: var(--ff-ink-secondary) !important;
   box-shadow: none !important;
 }
-.tasks-page .panel-head .lh-sub-bar-right button:not(.primary):hover,
-.folder-monitor-page .panel-head button:not(.primary):hover,
+.tasks-page .panel-head .lh-sub-bar-right button:not(.primary):not(.button-accent):not(.rule-danger-button):not(.panel-more-popover *):hover,
+.folder-monitor-page .panel-head button:not(.primary):not(.button-accent):not(.rule-danger-button):not(.panel-more-popover *):hover,
 .folder-monitor-page .panel-head summary:hover,
 .settings-page .panel-head summary:hover {
   background: var(--ff-surface-hover) !important;
@@ -5248,7 +5250,7 @@ dialog.workflow-dialog.setup-dialog .workflow-dialog-content {
 }
 .undo-rescue-hint {
   margin: 6px 0 0;
-  color: var(--ff-danger-ink, #b91c1c);
+  color: var(--ff-red);
   font-weight: 500;
 }
 .lh-history-page .batch-history-table {
@@ -5779,7 +5781,7 @@ dialog.workflow-dialog.setup-dialog .workflow-dialog-content {
   color: var(--ff-ink-secondary);
 }
 .help-before-after > svg {
-  color: var(--ff-ink-tertiary);
+  color: var(--ff-ink-muted);
   transform: rotate(90deg);
   align-self: flex-start;
   margin-left: 2px;
@@ -5837,7 +5839,7 @@ dialog.workflow-dialog.setup-dialog .workflow-dialog-content {
   border-radius: 7px;
   border: 1px solid var(--ff-line);
   background: var(--ff-surface-subtle);
-  color: var(--ff-ink-tertiary);
+  color: var(--ff-ink-muted);
 }
 .help-faq-search:focus-within {
   border-color: var(--ff-accent);
@@ -5915,7 +5917,7 @@ dialog.workflow-dialog.setup-dialog .workflow-dialog-content {
   font-size: 11.5px;
 }
 .help-token-copy > svg {
-  color: var(--ff-ink-tertiary);
+  color: var(--ff-ink-muted);
   flex-shrink: 0;
 }
 
@@ -6087,8 +6089,8 @@ dialog.workflow-dialog.setup-dialog .workflow-dialog-content {
   gap: 6px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: var(--ff-surface-muted, rgba(94, 106, 210, 0.08));
-  border: 1px solid var(--ff-border-subtle, rgba(94, 106, 210, 0.2));
+  background: var(--ff-surface-subtle);
+  border: 1px solid var(--ff-line);
 }
 .execute-progress-text {
   font-size: 12.5px;
@@ -6099,7 +6101,7 @@ dialog.workflow-dialog.setup-dialog .workflow-dialog-content {
   width: 100%;
   height: 5px;
   border-radius: 999px;
-  background: var(--ff-border-subtle, rgba(148, 163, 184, 0.25));
+  background: var(--ff-line-strong);
   overflow: hidden;
 }
 .execute-progress-fill {

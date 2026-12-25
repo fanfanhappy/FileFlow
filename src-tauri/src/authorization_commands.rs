@@ -10,14 +10,41 @@ use std::{
 };
 use tauri::Manager;
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelocatePick {
+    pub ticket: String,
+    pub path: String,
+}
 #[tauri::command]
-pub async fn authorization_relocate_pick() -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        rfd::FileDialog::new()
+pub async fn authorization_relocate_pick(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<Option<RelocatePick>, String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可重新定位授权目录".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = rfd::FileDialog::new()
             .set_title("选择重新定位的目录（新授权默认只读）")
             .pick_folder()
-            .map(|path| core::authorized(&path).map(|p| p.to_string_lossy().into_owned()))
-            .transpose()
+        else {
+            return Ok(None);
+        };
+        let canonical = core::authorized(&path)?;
+        let ticket = uuid::Uuid::new_v4().to_string();
+        let now = core::now();
+        let s = app.state::<State>();
+        let mut picks = s.relocate_picks.lock().map_err(|e| e.to_string())?;
+        picks.retain(|_, (_, exp)| *exp > now);
+        if picks.len() >= 64 {
+            picks.clear();
+        }
+        picks.insert(ticket.clone(), (canonical.clone(), now + 600));
+        Ok(Some(RelocatePick {
+            ticket,
+            path: canonical.to_string_lossy().into_owned(),
+        }))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -25,19 +52,35 @@ pub async fn authorization_relocate_pick() -> Result<Option<String>, String> {
 #[tauri::command]
 pub fn authorization_relocate(
     selection: Selection,
-    path: String,
+    ticket: String,
     confirmed: bool,
+    window: tauri::WebviewWindow,
     s: tauri::State<State>,
     app: tauri::AppHandle,
 ) -> Result<Vec<organizer::Root>, String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可执行目录重新定位".into());
+    }
     if s.busy.swap(true, Ordering::SeqCst) {
         return Err("请先结束当前任务".into());
     }
     let _guard = BusyGuard(&s.busy);
+    let now = core::now();
+    let target_path = {
+        let mut picks = s.relocate_picks.lock().map_err(|e| e.to_string())?;
+        picks.retain(|_, (_, exp)| *exp > now);
+        let Some((path, exp)) = picks.remove(&ticket) else {
+            return Err("重新定位凭据无效或已过期，请重新选择目录".into());
+        };
+        if exp <= now {
+            return Err("重新定位凭据已过期，请重新选择目录".into());
+        }
+        path
+    };
     let roots = authorization::relocate(
         &mut *s.db.lock().map_err(|e| e.to_string())?,
         &selection,
-        std::path::Path::new(&path),
+        &target_path,
         confirmed,
     )?;
     commands::configuration_changed(&app);
@@ -171,18 +214,7 @@ fn resolve_safe_reveal_target(
         current.push(part);
         let meta = std::fs::symlink_metadata(&current)
             .map_err(|_| "文件或目录已不存在，无法在资源管理器中定位")?;
-        let is_reparse = {
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                (meta.file_attributes() & 0x0400) != 0
-            }
-            #[cfg(not(windows))]
-            {
-                false
-            }
-        };
-        if meta.file_type().is_symlink() || is_reparse {
+        if core::special_path(&current, &meta) {
             return Err("路径包含符号链接或重解析点，出于安全策略拒绝定位".into());
         }
     }

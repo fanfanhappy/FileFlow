@@ -20,7 +20,7 @@ pub fn file_type(ext: &str) -> String {
 }
 pub fn created_period(time: Option<u64>, period: &str) -> bool {
     let Some(time) = time else { return false };
-    let Some(date) = chrono::Local.timestamp_opt(time as i64, 0).single() else {
+    let Some(date) = chrono::Local.timestamp_opt(time as i64, 0).earliest() else {
         return false;
     };
     let now = chrono::Local::now();
@@ -119,7 +119,7 @@ fn leaf_hint(c: &Condition, e: &Entry, outcome: crate::core::MatchOutcome) -> St
     }
 }
 fn date_label(time: Option<u64>) -> String {
-    time.and_then(|t| chrono::Local.timestamp_opt(t as i64, 0).single())
+    time.and_then(|t| chrono::Local.timestamp_opt(t as i64, 0).earliest())
         .map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string())
         .unwrap_or("未记录，请重新扫描".into())
 }

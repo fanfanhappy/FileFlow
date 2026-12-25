@@ -97,8 +97,9 @@ fn group_matches_category(group: &Group, category: &str) -> bool {
         let ext = Path::new(&f.path)
             .extension()
             .and_then(|e| e.to_str())
-            .unwrap_or("");
-        core::category(ext) == category
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        core::category(&ext) == category
     })
 }
 
@@ -923,5 +924,28 @@ mod tests {
         );
         assert_eq!(filtered_img.total, 1);
         assert_eq!(filtered_img.groups[0].size, 32 * 1024);
+
+        // Uppercase extensions must still match category filters
+        let upper_dir = tempfile::tempdir().unwrap();
+        fs::write(upper_dir.path().join("A.JPG"), b"same-img-bytes").unwrap();
+        fs::write(upper_dir.path().join("B.JPG"), b"same-img-bytes").unwrap();
+        let upper_scan = core::scan(upper_dir.path(), "u".into(), &AtomicBool::new(false)).unwrap();
+        let upper_report = detect(
+            upper_dir.path(),
+            &upper_scan,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        let upper_img = page_filtered(
+            &upper_report,
+            0,
+            &PageFilter {
+                min_size: None,
+                category: Some("图片".into()),
+                sort: None,
+            },
+        );
+        assert_eq!(upper_img.total, 1);
     }
 }

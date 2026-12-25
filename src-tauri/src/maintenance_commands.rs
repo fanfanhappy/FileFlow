@@ -1,4 +1,4 @@
-use super::{commands, BusyGuard, State};
+use super::{commands, BusyGuard, OwnedBusyGuard, State};
 use fileflow::{core, maintenance as m, organizer};
 use serde::Serialize;
 use std::{path::Path, sync::atomic::Ordering};
@@ -20,9 +20,11 @@ pub struct RestorePreview {
 pub async fn maintenance_overview(app: tauri::AppHandle) -> Result<m::Overview, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let data = super::data_directory(&app)?;
+        // Perform disk directory scanning for backups outside the global DB mutex.
+        let backups = m::backup_page(&data, 0)?;
         let s = app.state::<State>();
         let c = s.db.lock().map_err(|e| e.to_string())?;
-        m::overview(&c, &data)
+        m::overview_with_backups(&c, &data, backups)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -70,19 +72,20 @@ pub async fn maintenance_trash_area(
     if s.busy.swap(true, Ordering::SeqCst) {
         return Err("请等待当前任务结束后再清理暂存区".into());
     }
+    let guard = OwnedBusyGuard(s.busy.clone());
     let root = {
-        let _guard = BusyGuard(&s.busy);
         let c = s.db.lock().map_err(|e| e.to_string())?;
-        let found = organizer::roots(&c)?
+        organizer::roots(&c)?
             .into_iter()
             .find(|r| r.id == root_id)
-            .ok_or("目录未授权")?;
-        drop(_guard);
-        found
+            .ok_or("目录未授权")?
     };
-    tauri::async_runtime::spawn_blocking(move || m::trash_staging_area(&root, &kind, confirmed))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        m::trash_staging_area(&root, &kind, confirmed)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn maintenance_backup(app: tauri::AppHandle) -> Result<String, String> {

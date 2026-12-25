@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::Ordering,
     time::Duration,
 };
 use tauri::{Emitter, Manager};
@@ -232,10 +232,10 @@ pub async fn drop_preview(
     if s.busy.swap(true, Ordering::SeqCst) {
         return Err("已有任务进行中，请稍后重试".into());
     }
+    let guard = super::OwnedBusyGuard(s.busy.clone());
     s.cancel.store(false, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
-        let s = app.state::<State>();
-        let _guard = BusyGuard(&s.busy);
+        let _guard = guard;
         prepare_request(&app, &id, &profile_id, known_only.unwrap_or(false))
     })
     .await
@@ -375,6 +375,7 @@ pub async fn queue_preview(id: String, app: tauri::AppHandle) -> Result<organize
             return Err("已有任务进行中，请稍后生成预览".into());
         }
         let _guard = BusyGuard(&s.busy);
+        s.cancel.store(false, Ordering::SeqCst);
         let mut c = commands::open_db(&app)?;
         let (scan_id, profile_id): (String, String) = c
             .query_row(
@@ -394,7 +395,7 @@ pub async fn queue_preview(id: String, app: tauri::AppHandle) -> Result<organize
                 .ok_or("扫描记录已失效，请重新扫描")?;
             fileflow::compact_json::decode_col(row, 0)?
         };
-        let (scan, full) = fileflow::freshness::refresh(&c, &old, &AtomicBool::new(false))?;
+        let (scan, full) = fileflow::freshness::refresh(&c, &old, &s.cancel)?;
         fileflow::freshness::complete(&scan)?;
         fileflow::freshness::store(&c, &scan, full)?;
         let page = organizer::create_preview(&mut c, &scan, &profile_id)?;
@@ -435,7 +436,9 @@ pub fn start_monitor(app: tauri::AppHandle) {
         let mut last = HashMap::new();
         loop {
             std::thread::sleep(Duration::from_secs(5));
-            if super::desktop::blocked(&app) {
+            if super::desktop::blocked(&app)
+                || app.state::<State>().compacting.load(Ordering::SeqCst)
+            {
                 continue;
             }
             let Ok(mut c) = commands::open_db(&app) else {

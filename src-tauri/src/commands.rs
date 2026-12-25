@@ -664,7 +664,8 @@ pub fn app_info(app: tauri::AppHandle) -> Result<AppInfo, String> {
             .to_string_lossy()
             .into(),
         data_directory: super::data_directory(&app)?.to_string_lossy().into(),
-        upgrade_mode: "关闭软件后替换发布包中的 FileFlow.exe；配置和历史保存在独立数据目录".into(),
+        upgrade_mode: "从系统托盘完全退出后运行新版安装程序覆盖升级；配置与历史保存在独立数据目录"
+            .into(),
     })
 }
 

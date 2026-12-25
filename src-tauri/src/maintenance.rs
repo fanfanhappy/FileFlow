@@ -382,9 +382,15 @@ pub struct Overview {
 pub fn overview(c: &Connection, data: &Path) -> Result<Overview> {
     let data = core::authorized(data)?;
     let _guard = secure::pin_root(&data)?;
+    let backups = backup_page(&data, 0)?;
+    overview_with_backups(c, &data, backups)
+}
+pub fn overview_with_backups(c: &Connection, data: &Path, backups: BackupPage) -> Result<Overview> {
+    let data = core::authorized(data)?;
+    let _guard = secure::pin_root(&data)?;
     fn size(path: PathBuf) -> Result<u64> {
-        match fs::symlink_metadata(path) {
-            Ok(m) if !core::special(&m) && m.is_file() => Ok(m.len()),
+        match fs::symlink_metadata(&path) {
+            Ok(m) if !core::special_path(&path, &m) && m.is_file() => Ok(m.len()),
             Ok(_) => Err("数据文件不是普通文件，已停止统计".into()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
             Err(e) => Err(e.to_string()),
@@ -394,7 +400,6 @@ pub fn overview(c: &Connection, data: &Path) -> Result<Overview> {
         c.query_row(query, [], |r| r.get(0))
             .map_err(|e| e.to_string())
     }
-    let backups = backup_page(&data, 0)?;
     Ok(Overview {
         database_bytes: size(data.join("fileflow.db"))?,
         database_wal_bytes: size(data.join("fileflow.db-wal"))?,
@@ -459,7 +464,7 @@ pub fn areas(root: &organizer::Root) -> Result<Vec<Area>> {
                 area.message = "尚未创建".into();
             }
             Err(_) => area.message = "无法访问，请检查目录连接与权限".into(),
-            Ok(m) if core::special(&m) || !m.is_dir() => {
+            Ok(m) if core::special_path(&path, &m) || !m.is_dir() => {
                 area.message = "不是普通目录，已跳过链接或重解析点".into()
             }
             Ok(_) => {
@@ -515,46 +520,82 @@ fn strip_win_extended_prefix(path: &Path) -> String {
     }
 }
 
-/// Sends validated filesystem paths to the real Windows Recycle Bin via `SHFileOperationW`
-/// (`FO_DELETE | FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI`).
+/// Sends validated filesystem paths to the real Windows Recycle Bin via `IFileOperation`
+/// (`FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE | FOF_NO_UI`). Unlike `SHFileOperationW`,
+/// `FOFX_RECYCLEONDELETE` refuses silent permanent deletion when the Recycle Bin is unavailable
+/// (e.g., removable/network volumes or quota exceeded) and supports long paths cleanly.
 #[cfg(windows)]
 pub fn send_to_windows_recycle_bin(paths: &[std::path::PathBuf]) -> Result<usize> {
     use std::os::windows::ffi::OsStrExt;
     use windows::{
         core::PCWSTR,
         Win32::{
-            Foundation::HWND,
+            System::Com::{
+                CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL,
+                COINIT_APARTMENTTHREADED,
+            },
             UI::Shell::{
-                SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
-                FO_DELETE, SHFILEOPSTRUCTW,
+                FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
+                FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FOF_ALLOWUNDO, FOF_NO_UI,
             },
         },
     };
     if paths.is_empty() {
         return Ok(0);
     }
-    let mut wide: Vec<u16> = Vec::new();
-    for p in paths {
-        let s = strip_win_extended_prefix(p);
-        wide.extend(std::ffi::OsStr::new(&s).encode_wide());
-        wide.push(0);
+    unsafe {
+        let hr_com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let result = (|| -> Result<usize> {
+            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)
+                .map_err(|e| format!("无法初始化系统回收站接口：{e}"))?;
+            let flags = FOF_ALLOWUNDO | FOF_NO_UI | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE;
+            op.SetOperationFlags(flags)
+                .map_err(|e| format!("配置系统回收站参数失败：{e}"))?;
+            for p in paths {
+                let s = strip_win_extended_prefix(p);
+                let wide: Vec<u16> = std::ffi::OsStr::new(&s)
+                    .encode_wide()
+                    .chain(std::iter::once(0))
+                    .collect();
+                let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None)
+                    .map_err(|e| format!("无法解析待回收路径（可能超出系统路径限制）：{e}"))?;
+                op.DeleteItem(&item, None)
+                    .map_err(|e| format!("无法加入系统回收站队列：{e}"))?;
+            }
+            op.PerformOperations().map_err(|e| {
+                format!("移入 Windows 系统回收站失败（可能该磁盘不支持回收站或空间超限，未执行永久删除）：{e}")
+            })?;
+            if op
+                .GetAnyOperationsAborted()
+                .map(|b| b.as_bool())
+                .unwrap_or(false)
+            {
+                return Err("移入系统回收站已中止，部分项目未移动".into());
+            }
+            Ok(paths.len())
+        })();
+        if hr_com.is_ok() {
+            CoUninitialize();
+        }
+        result
     }
-    wide.push(0);
-    let mut op = SHFILEOPSTRUCTW {
-        hwnd: HWND::default(),
-        wFunc: FO_DELETE,
-        pFrom: PCWSTR(wide.as_ptr()),
-        pTo: PCWSTR::null(),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
-        fAnyOperationsAborted: false.into(),
-        hNameMappings: std::ptr::null_mut(),
-        lpszProgressTitle: PCWSTR::null(),
-    };
-    let rc = unsafe { SHFileOperationW(&mut op) };
-    if rc != 0 || op.fAnyOperationsAborted.as_bool() {
-        return Err(format!("移入 Windows 系统回收站失败（错误码 {rc}）"));
+}
+
+fn verify_tree_no_unsafe_reparse(path: &Path, depth: usize) -> Result<()> {
+    if depth > 128 {
+        return Err("暂存区目录层级过深，已安全中止".into());
     }
-    Ok(paths.len())
+    let meta = fs::symlink_metadata(path).map_err(|e| format!("读取暂存项属性失败：{e}"))?;
+    if core::special_path(path, &meta) {
+        return Err("暂存区内包含链接或重解析点，已安全中止，请手动核查".into());
+    }
+    if meta.is_dir() {
+        for item in fs::read_dir(path).map_err(|e| format!("读取暂存子目录失败：{e}"))? {
+            let entry = item.map_err(|e| format!("读取暂存项失败：{e}"))?;
+            verify_tree_no_unsafe_reparse(&entry.path(), depth + 1)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(not(windows))]
@@ -588,17 +629,14 @@ pub fn trash_staging_area(
         Err(e) => return Err(format!("无法访问暂存目录：{e}")),
         Ok(m) => m,
     };
-    if core::special(&meta) || !meta.is_dir() {
+    if core::special_path(&dir, &meta) || !meta.is_dir() {
         return Err("暂存区不是普通目录，已拒绝操作".into());
     }
     let mut targets = Vec::new();
     for item in fs::read_dir(&dir).map_err(|e| format!("读取暂存目录失败：{e}"))? {
         let entry = item.map_err(|e| format!("读取暂存项失败：{e}"))?;
         let p = entry.path();
-        let em = fs::symlink_metadata(&p).map_err(|e| format!("读取暂存项属性失败：{e}"))?;
-        if core::special(&em) {
-            return Err("暂存区内包含链接或重解析点，已安全中止，请手动核查".into());
-        }
+        verify_tree_no_unsafe_reparse(&p, 0)?;
         targets.push(p);
     }
     let moved_entries = send_to_windows_recycle_bin(&targets)?;

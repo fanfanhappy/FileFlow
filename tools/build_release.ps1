@@ -32,13 +32,12 @@ try {
     if (Test-Path -LiteralPath $readmeImages -PathType Container) {
         Copy-Item -LiteralPath $readmeImages -Destination $guideDirectory -Recurse -Force
     }
-    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\滚动布局与固定工具区.md') -Destination $guideDirectory -Force
-    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.0.0-正式版使用说明.md') -Destination $guideDirectory -Force
-    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\07-冲突与异常处理中心.md') -Destination $guideDirectory -Force
-    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\08-重复文件检测.md') -Destination $guideDirectory -Force
-    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.12.0-界面减负与记录维护.md') -Destination $guideDirectory -Force
-    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.11.0-侧边投递书签.md') -Destination $guideDirectory -Force
-    Copy-Item -LiteralPath (Join-Path $projectPath 'docs\1.10.0-快速投递与系统入口.md') -Destination $guideDirectory -Force
+    foreach ($doc in @('4.4-安装与使用说明.md','源码构建与分发.md','目标位置与权限闭环.md','交互链路与上下文恢复.md','07-冲突与异常处理中心.md','08-重复文件检测.md','1.12.0-界面减负与记录维护.md')) {
+        $docPath = Join-Path $projectPath "docs\$doc"
+        if (Test-Path -LiteralPath $docPath -PathType Leaf) {
+            Copy-Item -LiteralPath $docPath -Destination $guideDirectory -Force
+        }
+    }
     & (Join-Path $PSScriptRoot 'build_modern_menu.ps1') -OutputDirectory $releasePath -SkipBuild:$SkipBuild -CertificateThumbprint $CertificateThumbprint
     if ($LASTEXITCODE -ne 0) { throw 'Modern entry build failed.' }
     $hash = (Get-FileHash -LiteralPath $releaseExe -Algorithm SHA256).Hash

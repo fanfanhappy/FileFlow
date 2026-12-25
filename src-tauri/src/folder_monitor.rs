@@ -62,7 +62,7 @@ pub fn record_executed_output(c: &Connection, target_root: &Path, target_rel: &s
         .modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.subsec_nanos());
+        .map(|d| d.as_nanos());
     let sig = json(&(meta.len(), modified_ns))?;
     let key = path_key(&full);
     sql(c.execute(
@@ -934,16 +934,37 @@ fn finish_eligible(
     let done = result.counts.get("done").copied().unwrap_or(0);
     let mut cleaned_empty = 0usize;
     if m.clean_empty_folders && done > 0 && m.recursive {
-        if let Ok(Some(root)) =
-            organizer::roots(c).map(|rs| rs.into_iter().find(|r| r.id == m.root_id))
-        {
-            let moved_sources: Vec<String> = rows
-                .iter()
-                .filter(|op| matches!(op.action, core::Action::Move | core::Action::Recycle))
-                .map(|op| op.source.clone())
-                .collect();
-            cleaned_empty =
-                crate::smart_meta::clean_emptied_ancestors(Path::new(&root.path), &moved_sources);
+        if let Ok(all_roots) = organizer::roots(c) {
+            if let Some(root) = all_roots.iter().find(|r| r.id == m.root_id) {
+                let mut done_ids = HashSet::new();
+                if let Ok(mut stmt) =
+                    c.prepare("SELECT id FROM operations WHERE batch_id=?1 AND state='done'")
+                {
+                    if let Ok(iter) = stmt.query_map([&batch_id], |r| r.get::<_, String>(0)) {
+                        for id in iter.flatten() {
+                            done_ids.insert(id);
+                        }
+                    }
+                }
+                let moved_sources: Vec<String> = rows
+                    .iter()
+                    .filter(|op| {
+                        op.source_root_id == m.root_id
+                            && done_ids.contains(&op.id)
+                            && matches!(op.action, core::Action::Move | core::Action::Recycle)
+                    })
+                    .map(|op| op.source.clone())
+                    .collect();
+                let auth_paths: Vec<std::path::PathBuf> = all_roots
+                    .iter()
+                    .map(|r| std::path::PathBuf::from(&r.path))
+                    .collect();
+                cleaned_empty = crate::smart_meta::clean_emptied_ancestors(
+                    Path::new(&root.path),
+                    &moved_sources,
+                    &auth_paths,
+                );
+            }
         }
     }
     let failed = result.counts.get("failed").copied().unwrap_or(0)
@@ -1540,6 +1561,31 @@ mod tests {
             )
             .unwrap();
         assert!(since > 100);
+    }
+
+    #[test]
+    fn record_executed_output_matches_output_fingerprint_full_nanos() {
+        let (dir, c, _m) = fixture();
+        let file = dir.path().join("organized.pdf");
+        fs::write(&file, b"hello-monitor").unwrap();
+        let scan = core::scan(dir.path(), "r".into(), &AtomicBool::new(false)).unwrap();
+        let entry = scan
+            .entries
+            .iter()
+            .find(|e| e.path == "organized.pdf")
+            .expect("entry");
+        let fp = output_fingerprint(entry).expect("output_fingerprint should succeed");
+        record_executed_output(&c, dir.path(), "organized.pdf")
+            .expect("record_executed_output should succeed");
+        let auth_file = core::authorized(dir.path()).unwrap().join("organized.pdf");
+        let saved: String = c
+            .query_row(
+                "SELECT signature FROM folder_outputs WHERE path=?1",
+                [path_key(&auth_file)],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(saved, fp);
     }
 }
 

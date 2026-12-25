@@ -136,11 +136,31 @@ export function SpotlightTour({
  const [rect,setRect]=useState<Rect|null>(null);
  const [cardSize,setCardSize]=useState<{w:number;h:number}>({w:330,h:210});
  const cardRef=useRef<HTMLDivElement|null>(null);
+ const previousFocusRef=useRef<HTMLElement|null>(null);
  const step=tourSteps[index]||tourSteps[0];
 
  useEffect(()=>{
-  if(open)setIndex(0);
+  if(open){
+   previousFocusRef.current=document.activeElement instanceof HTMLElement?document.activeElement:null;
+   setIndex(0);
+   const id=requestAnimationFrame(()=>{
+    const target=cardRef.current?.querySelector<HTMLElement>('.tour-btn-next, button:not([disabled])');
+    target?.focus();
+   });
+   return()=>cancelAnimationFrame(id);
+  }
+  const prev=previousFocusRef.current;
+  previousFocusRef.current=null;
+  if(prev&&document.contains(prev))prev.focus();
  },[open]);
+
+ useEffect(()=>{
+  if(!open)return;
+  if(cardRef.current&&!cardRef.current.contains(document.activeElement)){
+   const target=cardRef.current.querySelector<HTMLElement>('.tour-btn-next, button:not([disabled])');
+   target?.focus();
+  }
+ },[open,index]);
 
  useEffect(()=>{
   if(!open)return;
@@ -169,14 +189,17 @@ export function SpotlightTour({
  useEffect(()=>{
   if(!open)return;
   const onKey=(e:KeyboardEvent)=>{
+   const inCard=!!(cardRef.current&&cardRef.current.contains(document.activeElement));
    if(e.key==='Escape'){e.preventDefault();onClose();}
    else if(e.key==='Tab'&&cardRef.current){
     const focusables=Array.from(cardRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex]:not([tabindex="-1"])'));
     if(!focusables.length)return;
     const first=focusables[0],last=focusables[focusables.length-1];
-    if(e.shiftKey&&(!cardRef.current.contains(document.activeElement)||document.activeElement===first)){e.preventDefault();last.focus();}
-    else if(!e.shiftKey&&(!cardRef.current.contains(document.activeElement)||document.activeElement===last)){e.preventDefault();first.focus();}
-   }else if(e.key==='ArrowRight'||(e.key==='Enter'&&!(document.activeElement instanceof HTMLButtonElement))){
+    if(e.shiftKey&&(!inCard||document.activeElement===first)){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&(!inCard||document.activeElement===last)){e.preventDefault();first.focus();}
+   }else if(e.key===' '&&!inCard){
+    e.preventDefault();
+   }else if(e.key==='ArrowRight'||(e.key==='Enter'&&!(inCard&&document.activeElement instanceof HTMLButtonElement))){
     e.preventDefault();
     if(index>=tourSteps.length-1)onClose();
     else setIndex(i=>i+1);

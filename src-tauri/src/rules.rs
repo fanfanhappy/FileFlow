@@ -602,10 +602,12 @@ pub fn render_context(
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy();
-    let date = chrono::Local
-        .timestamp_opt(e.modified.unwrap_or(0) as i64, 0)
-        .single()
-        .ok_or("修改日期无效")?;
+    let modified_date = || -> Result<chrono::DateTime<chrono::Local>, String> {
+        chrono::Local
+            .timestamp_opt(e.modified.unwrap_or(0) as i64, 0)
+            .earliest()
+            .ok_or_else(|| "修改日期无效".into())
+    };
     tokens(template, |token| {
         Ok(match token {
             "name" => e.name.clone(),
@@ -619,7 +621,7 @@ pub fn render_context(
             "ext" => e.extension.clone(),
             "created" => chrono::Local
                 .timestamp_opt(e.created.ok_or("文件缺少创建时间，请重新扫描")? as i64, 0)
-                .single()
+                .earliest()
                 .ok_or("创建时间无效")?
                 .format("%Y-%m-%d_%H-%M-%S")
                 .to_string(),
@@ -627,7 +629,7 @@ pub fn render_context(
                 if e.modified.is_none() {
                     return Err("文件缺少修改时间，请重新扫描".into());
                 }
-                date.format("%Y-%m-%d_%H-%M-%S").to_string()
+                modified_date()?.format("%Y-%m-%d_%H-%M-%S").to_string()
             }
             "counter" => format!("{sequence:03}"),
             _ if token.starts_with("counter:") => {
@@ -652,10 +654,10 @@ pub fn render_context(
             "category" => e.category.clone(),
             "rule" => rule.into(),
             "profile" => profile.into(),
-            "year" => format!("{:04}", date.year()),
-            "month" => format!("{:02}", date.month()),
-            "day" => format!("{:02}", date.day()),
-            "date" => date.format("%Y-%m-%d").to_string(),
+            "year" => format!("{:04}", modified_date()?.year()),
+            "month" => format!("{:02}", modified_date()?.month()),
+            "day" => format!("{:02}", modified_date()?.day()),
+            "date" => modified_date()?.format("%Y-%m-%d").to_string(),
             "exif_year" => e
                 .exif_date
                 .as_deref()
@@ -676,28 +678,22 @@ pub fn render_context(
                 .unwrap_or_else(|| "未知日期".into()),
             "exif_date" => e.exif_date.clone().unwrap_or_else(|| "未知日期".into()),
             "exif_camera" => e.exif_camera.clone().unwrap_or_else(|| "未知相机".into()),
-            "photo_year" => e
-                .exif_date
-                .as_deref()
-                .and_then(|d| d.get(0..4))
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("{:04}", date.year())),
-            "photo_month" => e
-                .exif_date
-                .as_deref()
-                .and_then(|d| d.get(5..7))
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("{:02}", date.month())),
-            "photo_day" => e
-                .exif_date
-                .as_deref()
-                .and_then(|d| d.get(8..10))
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("{:02}", date.day())),
-            "photo_date" => e
-                .exif_date
-                .clone()
-                .unwrap_or_else(|| date.format("%Y-%m-%d").to_string()),
+            "photo_year" => match e.exif_date.as_deref().and_then(|d| d.get(0..4)) {
+                Some(v) => v.to_string(),
+                None => format!("{:04}", modified_date()?.year()),
+            },
+            "photo_month" => match e.exif_date.as_deref().and_then(|d| d.get(5..7)) {
+                Some(v) => v.to_string(),
+                None => format!("{:02}", modified_date()?.month()),
+            },
+            "photo_day" => match e.exif_date.as_deref().and_then(|d| d.get(8..10)) {
+                Some(v) => v.to_string(),
+                None => format!("{:02}", modified_date()?.day()),
+            },
+            "photo_date" => match e.exif_date.clone() {
+                Some(v) => v,
+                None => modified_date()?.format("%Y-%m-%d").to_string(),
+            },
             "seq" => sequence.to_string(),
             _ if token.starts_with("seq:") => {
                 let width = token[4..].parse::<usize>().map_err(|_| "序号位数无效")?;

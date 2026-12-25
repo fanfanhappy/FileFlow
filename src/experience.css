@@ -23,7 +23,7 @@ body,
   white-space: nowrap;
   flex-shrink: 0;
 }
-:root .app .panel-head :is(button, summary):not(.window-control):not(.lh-icon-btn):not(.ff-select-button) {
+:root .app .panel-head :is(button, summary):not(.window-control):not(.lh-icon-btn):not(.ff-select-button):not(.panel-more-popover *):not(.lh-split-menu *):not(.monitor-card-more-menu *) {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -86,7 +86,7 @@ body,
 }
 
 /* 4. Linear desktop control sizing (30px toolbar / 26px inline table actions, never wrap text) */
-:root .app :is(.lh-sub-bar, .workflow-dialog-actions, .rule-card-actions, .settings-inline-actions, .monitor-row-controls, .workflow-toolbar, .workflow-pager, .lh-scan-foot-actions, .lh-list-footer, .settings-savebar, .profile-template-actions) :is(button, summary):not(.lh-icon-btn):not(.lh-re-close):not(.window-control):not(.compact-rule-open):not(.lh-sort-handle):not(.lh-split-dropdown > summary):not(.ff-select-button) {
+:root .app :is(.lh-sub-bar, .workflow-dialog-actions, .rule-card-actions, .settings-inline-actions, .monitor-row-controls, .workflow-toolbar, .workflow-pager, .lh-scan-foot-actions, .lh-list-footer, .settings-savebar, .profile-template-actions) :is(button, summary):not(.lh-icon-btn):not(.lh-re-close):not(.window-control):not(.compact-rule-open):not(.lh-sort-handle):not(.lh-split-dropdown > summary):not(.ff-select-button):not(.panel-more-popover *):not(.lh-split-menu *):not(.monitor-card-more-menu *) {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -159,6 +159,9 @@ body,
   min-width: 0;
   align-items: center;
 }
+:root .app .panel-head .workflow-toolbar {
+  flex-wrap: nowrap;
+}
 :root .app :is(button, summary) > svg {
   flex-shrink: 0;
 }
@@ -185,7 +188,7 @@ body,
   flex: 0 0 auto;
 }
 :root .app .lh-split-dropdown > summary,
-:root .app .lh-sub-bar :is(.panel-more-menu > summary, .lh-split-dropdown > summary) {
+:root .app .lh-sub-bar :is(.panel-more-menu > summary.lh-icon-btn, .lh-split-dropdown > summary) {
   width: 28px;
   min-width: 28px;
   height: var(--ff-control-height) !important;

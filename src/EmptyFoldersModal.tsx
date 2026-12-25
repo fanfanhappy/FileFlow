@@ -75,6 +75,7 @@ export function EmptyFoldersModal({open,root,call,onClose,onCleaned}:{open:boole
   {notice&&<div className="notice" role="status">{notice}</div>}
   {error&&<div className="error" role="alert">{error}</div>}
   {expired&&<div className="notice" role="status">检查结果已过期，请重新检查后再移除。</div>}
+  {scanned&&!loading&&!ticket&&folders.length>0&&<div className="notice" role="status">当前检查凭据已使用或失效，如需继续移除剩余空文件夹，请先点击「重新检查」。</div>}
   {result&&<div className="notice lh-ef-notice" role="status">已移除 {result.removed.length} 个空文件夹{result.skipped.length?`，跳过 ${result.skipped.length} 项`:''}。</div>}
   {result&&result.removed.length>0&&<details className="empty-folder-skipped"><summary>查看已移除目录</summary><ul>{result.removed.map(item=><li key={item}>{item}</li>)}</ul></details>}
   {result&&result.skipped.length>0&&<details className="empty-folder-skipped" open><summary>查看跳过原因</summary><ul>{result.skipped.map((item,i)=><li key={i}>{item}</li>)}</ul></details>}

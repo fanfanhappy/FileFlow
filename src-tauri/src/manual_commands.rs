@@ -13,11 +13,8 @@ pub async fn one_off_preview(
             return Err("请先完成当前文件任务".into());
         }
         let _guard = BusyGuard(&s.busy);
-        one_off::create(
-            &mut commands::open_db(&app)?,
-            &request,
-            &std::sync::atomic::AtomicBool::new(false),
-        )
+        s.cancel.store(false, Ordering::SeqCst);
+        one_off::create(&mut commands::open_db(&app)?, &request, &s.cancel)
     })
     .await
     .map_err(|e| e.to_string())?

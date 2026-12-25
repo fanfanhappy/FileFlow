@@ -8,6 +8,7 @@ $dll=Join-Path $outputPath 'FileFlow.Shell.dll'
 Copy-Item -LiteralPath (Join-Path $projectPath 'native\fileflow-shell\target\release\fileflow_shell.dll') -Destination $dll -Force
 $version=(Get-Content -LiteralPath (Join-Path $projectPath 'package.json') -Raw | ConvertFrom-Json).version
 $layout=Join-Path $projectPath ('work\modern-layout-'+[guid]::NewGuid().ToString('N'))
+try {
 $assets=Join-Path $layout 'Assets'; New-Item -ItemType Directory -Path $assets -Force | Out-Null
 $manifest=(Get-Content -LiteralPath (Join-Path $projectPath 'native\fileflow-shell\package\AppxManifest.xml.in') -Raw -Encoding UTF8).Replace('@VERSION@',"$version.0")
 [IO.File]::WriteAllText((Join-Path $layout 'AppxManifest.xml'),$manifest,[Text.UTF8Encoding]::new($false))
@@ -42,3 +43,6 @@ if ($CertificateThumbprint) {
  & $signTool sign /sha1 $CertificateThumbprint /fd SHA256 $signed; if ($LASTEXITCODE -ne 0) { throw 'Identity package signing failed.' }
  Write-Output 'Signed identity created; Windows still validates publisher trust at installation.'
 } else { Write-Output 'Unsigned identity created. Modern menu installation remains unavailable until a trusted signed identity is provided.' }
+} finally {
+ if ($layout -and (Test-Path -LiteralPath $layout)) { Remove-Item -LiteralPath $layout -Recurse -Force -ErrorAction SilentlyContinue }
+}

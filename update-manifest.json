@@ -1,10 +1,10 @@
 {
-  "version": "4.4.0",
-  "publishedAt": "2026-12-24",
-  "notes": "新增一次性整理、查重原件保护、单文件规则匹配解释、安全演练预置规则、多格式照片 EXIF（HEIC/TIFF/PNG）与 PDF/DOCX/XLSX/PPTX/OFD 正文检索、暂存区移入 Windows 回收站、整理后空目录清理与原目录已删/重建时的显式救援撤销；强化 7×24h 后台监控稳定性（同因错误合并与退避、断盘自动暂停、被占文件不牵连整批、休眠检测与国内下载器临时过滤）；全链路执行性能优化（WAL NORMAL、同盘快速指纹、预览目录缓存、单次查库与批量默认跨页全选）及界面精修",
-  "sha256": "FBA23BF0C9E2179494EF39A1A0CC707DA295B55A23D60DD89FE39E7F7FDD218E",
+  "version": "4.4.1",
+  "publishedAt": "2026-12-25",
+  "notes": "全栈三批次深度审计加固稳定版：修复监控防循环时间戳精度、长任务休眠误判与数据库收缩并发锁；暂存区升级为 IFileOperation 回收站迁移，支持同盘 NTFS 仅大小写改名、只读文件清理、undoing 中断自愈、动作链单文件错误隔离、空目录清理保护独立授权根与目录重定位一次性服务端凭据；加固前端撤销预检门禁、各模块代际防竞态、更新启动二次确认、键盘无障碍与暗黑样式；强化生产 CSP 与 NSIS 卸载前现代菜单注销及注册表归属校验。",
+  "sha256": "C42642C8A4E22C48411A97CF2D11819C844F6130CBFED190026DC6D9C871E918",
   "downloads": {
-    "gitee": "https://gitee.com/iwhat-does-jiaran-eat-today/file-flow/releases/tag/v4.4.0",
-    "github": "https://github.com/fanfanhappy/FileFlow/releases/tag/v4.4.0"
+    "gitee": "https://gitee.com/iwhat-does-jiaran-eat-today/file-flow/releases/tag/v4.4.1",
+    "github": "https://github.com/fanfanhappy/FileFlow/releases/tag/v4.4.1"
   }
 }

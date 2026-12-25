@@ -1127,7 +1127,11 @@ fn open_safe_directory(path: &Path) -> Result<(File, fs::Metadata, String), Stri
     let meta = handle
         .metadata()
         .map_err(|e| format!("无法读取目录属性：{e}"))?;
-    if core::special(&meta) || !meta.is_dir() {
+    #[cfg(windows)]
+    let unsafe_reparse = core::handle_is_unsafe_reparse(&handle, &meta);
+    #[cfg(not(windows))]
+    let unsafe_reparse = core::special(&meta);
+    if unsafe_reparse || !meta.is_dir() {
         return Err("非普通目录或为符号链接/重解析点".into());
     }
     let fp = secure::fingerprint(&handle)?.id;
@@ -1213,7 +1217,8 @@ fn collect_empty_recursive(
             is_empty_tree = false;
             continue;
         };
-        if core::special(&meta) {
+        let child_path = child.path();
+        if core::special_path(&child_path, &meta) {
             is_empty_tree = false;
             continue;
         }
@@ -1226,7 +1231,6 @@ fn collect_empty_recursive(
             is_empty_tree = false;
             continue;
         }
-        let child_path = child.path();
         let child_rel = if rel.is_empty() {
             name.clone()
         } else {
@@ -1296,14 +1300,15 @@ pub fn scan_empty_folders_report(
             incomplete.fetch_add(1, Ordering::Relaxed);
             continue;
         };
-        if core::special(&meta) || !meta.is_dir() {
+        let child_path = child.path();
+        if core::special_path(&child_path, &meta) || !meta.is_dir() {
             continue;
         }
         let name = child.file_name().to_string_lossy().into_owned();
         if is_hidden_or_protected_dir(&name, &meta) {
             continue;
         }
-        top_dirs.push((child.path(), name));
+        top_dirs.push((child_path, name));
     }
 
     let mut out = Vec::new();
@@ -1497,10 +1502,24 @@ pub fn clean_empty_folders(
 /// Safely removes empty ancestor subdirectories that were emptied by moving/recycling
 /// the given relative file paths inside `root_path`. Never removes `root_path` itself,
 /// nor hidden/system/protected directories or symlinks/junctions.
-pub fn clean_emptied_ancestors(root_path: &Path, moved_rel_paths: &[String]) -> usize {
+pub fn clean_emptied_ancestors(
+    root_path: &Path,
+    moved_rel_paths: &[String],
+    authorized_roots: &[PathBuf],
+) -> usize {
     let Ok(root_guard) = secure::pin_root(root_path) else {
         return 0;
     };
+    let protected_norms: Vec<String> = authorized_roots
+        .iter()
+        .filter_map(|p| core::authorized(p).ok())
+        .map(|p| {
+            p.to_string_lossy()
+                .to_lowercase()
+                .trim_end_matches(['\\', '/'])
+                .to_string()
+        })
+        .collect();
     let mut dirs: BTreeSet<String> = BTreeSet::new();
     for rel in moved_rel_paths {
         let Ok(norm) = secure::normalize_relative(rel) else {
@@ -1537,7 +1556,26 @@ pub fn clean_emptied_ancestors(root_path: &Path, moved_rel_paths: &[String]) -> 
             continue;
         }
         let full = root_guard.path.join(&norm);
-        let Ok((handle, meta, _fp)) = open_safe_directory(&full) else {
+        let full_norm = full
+            .to_string_lossy()
+            .to_lowercase()
+            .trim_end_matches(['\\', '/'])
+            .to_string();
+        if protected_norms.iter().any(|p| {
+            p == &full_norm
+                || p.strip_prefix(&full_norm)
+                    .is_some_and(|rest| rest.starts_with('\\') || rest.starts_with('/'))
+        }) {
+            continue;
+        }
+        let parent_rel = norm.parent().unwrap_or(Path::new(""));
+        let Ok(_parent_guard) = secure::pin_parent(&root_guard, parent_rel, false) else {
+            continue;
+        };
+        let Ok(del_handle) = secure::open_directory_for_delete(&full) else {
+            continue;
+        };
+        let Ok(meta) = del_handle.metadata() else {
             continue;
         };
         let name = norm
@@ -1547,9 +1585,9 @@ pub fn clean_emptied_ancestors(root_path: &Path, moved_rel_paths: &[String]) -> 
         if is_hidden_or_protected_dir(&name, &meta) {
             continue;
         }
-        let is_empty = fs::read_dir(&full).is_ok_and(|mut it| it.next().is_none());
-        drop(handle);
-        if is_empty && fs::remove_dir(&full).is_ok() {
+        if fs::read_dir(&full).is_ok_and(|mut it| it.next().is_none())
+            && secure::delete_handle(&del_handle).is_ok()
+        {
             removed += 1;
         }
     }
@@ -1889,9 +1927,22 @@ mod tests {
         let cleaned = clean_emptied_ancestors(
             dir.path(),
             &["2026-01/sub/moved.pdf".into(), "keep-dir/moved.pdf".into()],
+            &[],
         );
         assert_eq!(cleaned, 2);
         assert!(!dir.path().join("2026-01").exists());
         assert!(dir.path().join("keep-dir/stay.txt").exists());
+
+        // 5. Independently authorized nested root must NEVER be removed as an emptied ancestor
+        let nested_auth = dir.path().join("projects/subroot");
+        fs::create_dir_all(nested_auth.join("leaf")).unwrap();
+        let cleaned_nested = clean_emptied_ancestors(
+            dir.path(),
+            &["projects/subroot/leaf/moved.pdf".into()],
+            std::slice::from_ref(&nested_auth),
+        );
+        assert_eq!(cleaned_nested, 1); // only `leaf` is removed
+        assert!(nested_auth.exists());
+        assert!(!nested_auth.join("leaf").exists());
     }
 }

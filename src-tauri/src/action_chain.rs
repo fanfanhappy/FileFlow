@@ -21,6 +21,7 @@ pub fn plan(
     profile: &Profile,
     rule: &Rule,
     n: usize,
+    used: &mut std::collections::HashSet<String>,
 ) -> Result<Vec<Operation>, String> {
     let roots = organizer::roots(c)?;
     let source = roots
@@ -91,12 +92,13 @@ pub fn plan(
             metadata_ms: 0,
             storage_ms: 0,
         };
-        let mut op = organizer::build_leaf_operations(
+        let mut op = organizer::build_leaf_operations_with_used(
             c,
             &virtual_scan,
             &leaf_profile,
             Some(vec![leaf]),
             Some(&virtual_files),
+            used,
         )?
         .into_iter()
         .next()

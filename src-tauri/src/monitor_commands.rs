@@ -577,21 +577,19 @@ struct Runtime {
 pub fn start(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut states: HashMap<String, Runtime> = HashMap::new();
-        let mut last_tick_wall = std::time::SystemTime::now();
-        let mut last_tick_mono = std::time::Instant::now();
         let mut conn: Option<rusqlite::Connection> = None;
         loop {
+            let sleep_start_wall = std::time::SystemTime::now();
+            let sleep_start_mono = std::time::Instant::now();
             std::thread::sleep(Duration::from_secs(2));
             let now_wall = std::time::SystemTime::now();
             let now_mono = std::time::Instant::now();
-            let mono_secs = now_mono.duration_since(last_tick_mono).as_secs();
+            let mono_secs = now_mono.duration_since(sleep_start_mono).as_secs();
             let wall_secs = now_wall
-                .duration_since(last_tick_wall)
+                .duration_since(sleep_start_wall)
                 .map(|d| d.as_secs())
                 .unwrap_or(mono_secs);
-            last_tick_wall = now_wall;
-            last_tick_mono = now_mono;
-            // Detect OS sleep/hibernate resume or large clock jump (on Windows, QPC/Instant also advances during S0ix/S3 sleep).
+            // Measure only the sleep interval itself so long monitor runs (>13s) never falsely trigger sleep recovery.
             if mono_secs > 15 || wall_secs > mono_secs.saturating_add(15) {
                 states.clear();
             }
@@ -601,6 +599,10 @@ pub fn start(app: tauri::AppHandle) {
                 .load(Ordering::SeqCst)
             {
                 break;
+            }
+            if app.state::<State>().compacting.load(Ordering::SeqCst) {
+                conn = None;
+                continue;
             }
             if super::desktop::blocked(&app) {
                 continue;
@@ -740,10 +742,16 @@ pub fn start(app: tauri::AppHandle) {
                     continue;
                 }
                 let _guard = BusyGuard(&s.busy);
+                struct ActiveFlag<'a>(&'a std::sync::atomic::AtomicBool);
+                impl Drop for ActiveFlag<'_> {
+                    fn drop(&mut self) {
+                        self.0.store(false, Ordering::SeqCst);
+                    }
+                }
                 s.monitor_active.store(true, Ordering::SeqCst);
+                let _active_guard = ActiveFlag(&s.monitor_active);
                 s.cancel.store(false, Ordering::SeqCst);
                 if super::desktop::blocked(&app) {
-                    s.monitor_active.store(false, Ordering::SeqCst);
                     if app
                         .state::<super::desktop::Desktop>()
                         .quitting
@@ -787,7 +795,7 @@ pub fn start(app: tauri::AppHandle) {
                 } else {
                     Ok(())
                 };
-                s.monitor_active.store(false, Ordering::SeqCst);
+                drop(_active_guard);
                 match run_res {
                     Ok(()) => {
                         runtime.consecutive_errors = 0;
@@ -893,10 +901,19 @@ pub async fn folder_monitor_run_now(
     if s.busy.swap(true, Ordering::SeqCst) {
         return Err("当前有其他任务正在执行，请稍后再试".into());
     }
+    let guard = super::OwnedBusyGuard(s.busy.clone());
     s.cancel.store(false, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
         let s = app.state::<State>();
-        let _guard = BusyGuard(&s.busy);
+        struct ActiveFlag<'a>(&'a std::sync::atomic::AtomicBool);
+        impl Drop for ActiveFlag<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        s.monitor_active.store(true, Ordering::SeqCst);
+        let _active_guard = ActiveFlag(&s.monitor_active);
         let mut c = commands::open_db(&app)?;
         let monitor = fm::list(&c)?
             .into_iter()

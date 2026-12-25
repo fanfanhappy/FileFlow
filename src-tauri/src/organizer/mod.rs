@@ -393,7 +393,11 @@ fn target_check_cached(
                 Ok(rd) => {
                     for entry in rd.flatten() {
                         let lower = entry.file_name().to_string_lossy().to_lowercase();
-                        if entry.metadata().ok().is_some_and(|m| core::special(&m)) {
+                        if entry
+                            .metadata()
+                            .ok()
+                            .is_some_and(|m| core::special_path(&entry.path(), &m))
+                        {
                             specials.insert(lower.clone());
                         }
                         names.insert(lower);
@@ -441,7 +445,7 @@ fn target_check(root: &secure::RootGuard, relative: &Path) -> Result<bool> {
         }
         match std::fs::symlink_metadata(&current) {
             Ok(m) => {
-                if core::special(&m) {
+                if core::special_path(&current, &m) {
                     return Err("路径含重解析点".into());
                 }
                 if i + 1 < parts.len() && !m.is_dir() {
@@ -584,6 +588,17 @@ pub(crate) fn build_leaf_operations(
     override_rules: Option<Vec<Rule>>,
     virtual_files: Option<&HashMap<String, Fingerprint>>,
 ) -> Result<Vec<Operation>> {
+    let mut used = HashSet::new();
+    build_leaf_operations_with_used(c, scan, profile, override_rules, virtual_files, &mut used)
+}
+pub(crate) fn build_leaf_operations_with_used(
+    c: &Connection,
+    scan: &Scan,
+    profile: &Profile,
+    override_rules: Option<Vec<Rule>>,
+    virtual_files: Option<&HashMap<String, Fingerprint>>,
+    used: &mut HashSet<String>,
+) -> Result<Vec<Operation>> {
     if !profile.enabled {
         return Err("该配置方案已停用，请先启用方案".into());
     }
@@ -610,7 +625,6 @@ pub(crate) fn build_leaf_operations(
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     crate::smart_meta::enrich_entries_for_rules(&source_guard.path, &mut entries, &selected);
     let mut out = vec![];
-    let mut used = HashSet::new();
     let mut target_guards = HashMap::new();
     let mut source_parents: HashMap<PathBuf, secure::ParentGuard> = HashMap::new();
     let mut target_dir_cache: HashMap<(String, PathBuf), CachedTargetDir> = HashMap::new();
@@ -648,11 +662,25 @@ pub(crate) fn build_leaf_operations(
         if let Some(rule) = matching.first() {
             sequence += 1;
             if !rule.settings.actions.is_empty() || rule.settings.action == Action::Recycle {
-                let chain = crate::action_chain::plan(c, scan, e, profile, rule, sequence)?;
-                if out.len() + chain.len() > 100000 {
-                    return Err("预览动作超过100000步，请选择更小的目录".into());
+                match crate::action_chain::plan(c, scan, e, profile, rule, sequence, used) {
+                    Ok(chain) => {
+                        if out.len() + chain.len() > 100000 {
+                            return Err("预览动作超过100000步，请选择更小的目录".into());
+                        }
+                        out.extend(chain);
+                    }
+                    Err(err) => {
+                        op.rule = rule.name.clone();
+                        op.rule_id = rule.id.clone();
+                        op.action = rule.settings.action.clone();
+                        op.state = "blocked".into();
+                        op.reasons.push(err);
+                        if op.action != Action::Copy && source.access != "readWrite" {
+                            op.reasons.push("源目录只有读取权限".into());
+                        }
+                        out.push(op);
+                    }
                 }
-                out.extend(chain);
                 continue;
             }
             op.rule = rule.name.clone();
@@ -772,15 +800,23 @@ pub(crate) fn build_leaf_operations(
                     }
                     op.fingerprint = Some(source_file.fingerprint);
                 }
-                if path_key(&source_guard.fingerprint.id, &normalized_source)
-                    == path_key(&target_guard.fingerprint.id, &relative)
-                {
+                let same_exact_path = source_guard.fingerprint.id == target_guard.fingerprint.id
+                    && normalized_source == relative;
+                let same_case_insensitive_path =
+                    path_key(&source_guard.fingerprint.id, &normalized_source)
+                        == path_key(&target_guard.fingerprint.id, &relative);
+                if same_exact_path {
                     op.state = "skipped".into();
                     op.reasons.push("无需更改，源与目标相同".into());
                     op.target = relative.to_string_lossy().into();
                     return Ok(());
                 }
-                let exists = target_check_cached(target_guard, &relative, &mut target_dir_cache)?;
+                let is_case_only_rename = same_case_insensitive_path && op.action != Action::Copy;
+                let exists = if is_case_only_rename {
+                    false
+                } else {
+                    target_check_cached(target_guard, &relative, &mut target_dir_cache)?
+                };
                 let key = path_key(&target_guard.fingerprint.id, &relative);
                 if exists || used.contains(&key) {
                     if rule.settings.conflict == Conflict::AutoRename {
@@ -795,7 +831,24 @@ pub(crate) fn build_leaf_operations(
                         let parent = relative.parent().unwrap_or(Path::new("")).to_path_buf();
                         let mut found = false;
                         for n in 2..10002 {
-                            let candidate = parent.join(format!("{stem} ({n}){ext}"));
+                            let suffix = format!(" ({n}){ext}");
+                            let suffix_u16 = suffix.encode_utf16().count();
+                            let max_stem_u16 = 255usize.saturating_sub(suffix_u16);
+                            let mut truncated_stem = String::new();
+                            let mut u16_len = 0usize;
+                            for ch in stem.chars() {
+                                let w = ch.len_utf16();
+                                if u16_len + w > max_stem_u16 {
+                                    break;
+                                }
+                                truncated_stem.push(ch);
+                                u16_len += w;
+                            }
+                            let candidate_name = format!("{truncated_stem}{suffix}");
+                            if !core::safe_relative(&candidate_name) {
+                                continue;
+                            }
+                            let candidate = parent.join(&candidate_name);
                             if !used.contains(&path_key(&target_guard.fingerprint.id, &candidate))
                                 && !target_check_cached(
                                     target_guard,
@@ -1091,7 +1144,14 @@ pub fn search_page(
     if search.len() > 1000 {
         return Err("搜索词过长".into());
     }
-    const WHERE:&str=" FROM operations WHERE batch_id=?1 AND (?2='all' OR (?2='attention' AND state IN ('ready','conflict','blocked')) OR state=?2) AND (instr(lower(json_extract(payload,'$.source')),?3)>0 OR instr(lower(json_extract(payload,'$.target')),?3)>0 OR instr(lower(json_extract(payload,'$.rule')),?3)>0)";
+    const WHERE:&str=" FROM operations WHERE batch_id=?1 AND (\
+        ?2='all' OR \
+        (?2='attention' AND state IN ('ready','conflict','blocked')) OR \
+        (?2='history_attention' AND state IN ('failed','conflict','blocked','copied')) OR \
+        (?2='history_done' AND state IN ('done','undone')) OR \
+        (?2='history_unmatched' AND state IN ('unmatched','ignored','skipped')) OR \
+        state=?2\
+    ) AND (instr(lower(json_extract(payload,'$.source')),?3)>0 OR instr(lower(json_extract(payload,'$.target')),?3)>0 OR instr(lower(json_extract(payload,'$.rule')),?3)>0)";
     let total = sql(c.query_row(
         &format!("SELECT COUNT(*){WHERE}"),
         params![id, filter, search],
@@ -1944,7 +2004,34 @@ pub fn recover(c: &Connection, id: &str) -> Result<Page> {
                     ))?;
                 }
                 _ => {
-                    sql(c.execute("UPDATE operations SET error='撤销未完成，需人工核对，禁止自动重试' WHERE id=?1",[op]))?;
+                    // If the reverse move never landed at reverse.target and the original target file
+                    // is still intact with a valid original receipt, safely roll back the wedged
+                    // 'undoing' marker so the user can retry undo instead of getting permanently stuck.
+                    let reverse_absent = Path::new(&reverse.target_root)
+                        .join(&reverse.target)
+                        .try_exists()
+                        .map(|exists| !exists)
+                        .unwrap_or(false);
+                    let recovered_pre_undo =
+                        if matches!(reverse.stage.as_str(), "renaming" | "publishing")
+                            && reverse_absent
+                        {
+                            receipt
+                                .as_deref()
+                                .and_then(|r| decode::<Receipt>(r).ok())
+                                .and_then(|orig| receipt_state(&orig).ok())
+                                .filter(|st| matches!(*st, "done" | "copied"))
+                        } else {
+                            None
+                        };
+                    if let Some(orig_state) = recovered_pre_undo {
+                        sql(c.execute(
+                            "UPDATE operations SET state=?1,undo_receipt=NULL,error=NULL WHERE id=?2",
+                            params![orig_state, op],
+                        ))?;
+                    } else {
+                        sql(c.execute("UPDATE operations SET error='撤销未完成，需人工核对，禁止自动重试' WHERE id=?1",[op]))?;
+                    }
                 }
             }
         } else if let Some(receipt) = receipt {
@@ -2269,12 +2356,13 @@ pub fn undo_controlled(
                 secure::delete_handle(&file.file)?;
                 drop(file);
             } else {
+                let verified_fp = file.fingerprint.clone();
                 if has_monitors {
                     crate::folder_monitor::reserve_restored(
                         c,
                         &source.path,
                         &op.source,
-                        &receipt.target_fingerprint,
+                        &verified_fp,
                     )?;
                 }
                 drop(file);
@@ -2284,7 +2372,7 @@ pub fn undo_controlled(
                         target_root: source,
                         source: &op.target,
                         target: &op.source,
-                        expected: &receipt.target_fingerprint,
+                        expected: &verified_fp,
                         copy: false,
                     },
                     None,

@@ -1359,3 +1359,134 @@ fn undo_preflight_checks_target_root_and_undo_controlled_supports_cancel() {
     assert_eq!(fs::read_dir(&src_dir).unwrap().count(), 3);
     assert_eq!(fs::read_dir(&dst_dir).unwrap().count(), 0);
 }
+
+#[test]
+fn case_only_rename_history_filters_and_wedged_undoing_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("REPORT.PDF"), b"case-content").unwrap();
+    fs::write(dir.path().join("ignore.txt"), b"other").unwrap();
+
+    let mut c = Connection::open_in_memory().unwrap();
+    c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT REFERENCES roots(id),payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
+    init(&c).unwrap();
+    c.execute(
+        "INSERT INTO roots VALUES('r',?1,'测试')",
+        [dir.path().to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    set_access(&c, "r", "readWrite", true).unwrap();
+    let rule = serde_json::json!({
+        "id": "r-case",
+        "name": "小写改名",
+        "enabled": true,
+        "priority": 100,
+        "condition": {"type": "extension", "value": "pdf"},
+        "targetRootId": "r",
+        "targetFolder": ".",
+        "renameTemplate": "{filename|lower}.{extension|lower}",
+        "action": "rename",
+        "conflict": "skip"
+    });
+    c.execute("INSERT INTO rules VALUES('r-case',?1)", [rule.to_string()])
+        .unwrap();
+
+    let scan = core::scan(dir.path(), "r".into(), &AtomicBool::new(false)).unwrap();
+    let preview = create_preview(&mut c, &scan, "default").unwrap();
+    let pdf_op = preview
+        .rows
+        .iter()
+        .find(|row| row.source == "REPORT.PDF")
+        .expect("pdf op");
+    assert_eq!(pdf_op.state, "ready");
+    assert_eq!(pdf_op.target, "report.pdf");
+
+    let exec = execute(
+        &mut c,
+        &preview.batch.id,
+        &preview.batch.token,
+        std::slice::from_ref(&pdf_op.id),
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(exec.counts.get("done"), Some(&1));
+
+    // Verify new history_* filter modes return exact subsets
+    let done_page = search_page(&c, &preview.batch.id, 0, 50, "history_done", "").unwrap();
+    assert_eq!(done_page.total, 1);
+    assert_eq!(done_page.rows[0].state, "done");
+    let unmatched_page =
+        search_page(&c, &preview.batch.id, 0, 50, "history_unmatched", "").unwrap();
+    assert_eq!(unmatched_page.total, 1);
+    assert_eq!(unmatched_page.rows[0].state, "unmatched");
+    let attention_page =
+        search_page(&c, &preview.batch.id, 0, 50, "history_attention", "").unwrap();
+    assert_eq!(attention_page.total, 0);
+
+    // Simulate a wedged undo on a cross-subfolder move where reverse never landed and original receipt is intact
+    let sub_dir = tempfile::tempdir().unwrap();
+    let sub_root = sub_dir.path();
+    fs::write(sub_root.join("doc.pdf"), b"wedged-undo").unwrap();
+    c.execute(
+        "INSERT INTO roots VALUES('r2',?1,'恢复测试')",
+        [sub_root.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    set_access(&c, "r2", "readWrite", true).unwrap();
+    let move_rule = serde_json::json!({
+        "id": "r-move",
+        "name": "归档",
+        "enabled": true,
+        "priority": 10,
+        "condition": {"type": "extension", "value": "pdf"},
+        "targetRootId": "r2",
+        "targetFolder": "Archive",
+        "renameTemplate": "{name}",
+        "action": "move",
+        "conflict": "skip"
+    });
+    c.execute("DELETE FROM rules", []).unwrap();
+    c.execute(
+        "INSERT INTO rules VALUES('r-move',?1)",
+        [move_rule.to_string()],
+    )
+    .unwrap();
+    let scan2 = core::scan(sub_root, "r2".into(), &AtomicBool::new(false)).unwrap();
+    let p2 = create_preview(&mut c, &scan2, "default").unwrap();
+    let id2 = p2.rows[0].id.clone();
+    execute(
+        &mut c,
+        &p2.batch.id,
+        &p2.batch.token,
+        std::slice::from_ref(&id2),
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    let orig_receipt_json: String = c
+        .query_row("SELECT receipt FROM operations WHERE id=?1", [&id2], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let mut wedged_rev: Receipt = serde_json::from_str(&orig_receipt_json).unwrap();
+    std::mem::swap(&mut wedged_rev.source, &mut wedged_rev.target);
+    std::mem::swap(&mut wedged_rev.source_root, &mut wedged_rev.target_root);
+    wedged_rev.stage = "renaming".into();
+    c.execute(
+        "UPDATE operations SET state='undoing', undo_receipt=?1 WHERE id=?2",
+        params![serde_json::to_string(&wedged_rev).unwrap(), id2],
+    )
+    .unwrap();
+    c.execute(
+        "UPDATE batches SET status='undoing' WHERE id=?1",
+        [&p2.batch.id],
+    )
+    .unwrap();
+    recover(&c, &p2.batch.id).unwrap();
+    let recovered_state: String = c
+        .query_row("SELECT state FROM operations WHERE id=?1", [&id2], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(recovered_state, "done");
+}

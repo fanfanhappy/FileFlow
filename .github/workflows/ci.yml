@@ -5,6 +5,9 @@ on:
     branches: [master, main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: windows-latest
@@ -15,7 +18,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Setup Rust
@@ -26,25 +29,37 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: |
+            src-tauri -> target
+            native/fileflow-shell -> target
 
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Check third-party license inventory
-        run: npm run licenses:check
+      - name: Check third-party license inventory & open-source compliance
+        run: |
+          npm run licenses:check
+          node --test tools/check_open_source.mjs
 
-      - name: Build frontend
-        run: npm run build
+      - name: Type-check and build frontend
+        run: |
+          npx tsc --noEmit
+          npm run build
 
       - name: Check Rust formatting
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+        run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+          cargo fmt --manifest-path native/fileflow-shell/Cargo.toml -- --check
 
       - name: Run Clippy
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: |
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features custom-protocol -- -D warnings
+          cargo clippy --manifest-path native/fileflow-shell/Cargo.toml --all-targets -- -D warnings
 
-      - name: Run Rust tests (lib, bin & integration)
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Run Rust tests (main crate & shell extension)
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          cargo test --manifest-path native/fileflow-shell/Cargo.toml
 
       - name: Run Playwright UI tests
         run: npx playwright test

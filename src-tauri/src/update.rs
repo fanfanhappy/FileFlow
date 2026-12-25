@@ -157,6 +157,12 @@ fn winhttp_get_text(host: &str, path: &str) -> Result<String, String> {
             return Err("无法创建更新请求".into());
         }
         let _request = Handle(request);
+        let policy = windows::Win32::Networking::WinHttp::WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+        let _ = windows::Win32::Networking::WinHttp::WinHttpSetOption(
+            Some(request),
+            windows::Win32::Networking::WinHttp::WINHTTP_OPTION_REDIRECT_POLICY,
+            Some(&policy.to_ne_bytes()),
+        );
 
         WinHttpSendRequest(request, None, None, 0, 0, 0)
             .map_err(|_| "发送更新检查请求失败".to_string())?;
@@ -312,13 +318,7 @@ pub fn update_open_download(
     };
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("explorer.exe")
-            .arg(&target)
-            .creation_flags(0x08000000)
-            .spawn()
-            .map_err(|e| format!("无法打开浏览器：{e}"))?;
-        Ok(())
+        super::open_system_url(&target)
     }
     #[cfg(not(windows))]
     {
@@ -726,6 +726,7 @@ pub fn update_launch_installer(
     path: String,
     confirmed: bool,
     window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
 ) -> Result<(), String> {
     if window.label() != "main" {
         return Err("仅主窗口可启动安装程序".into());
@@ -775,11 +776,21 @@ pub fn update_launch_installer(
     if actual_hash != expected_hash {
         return Err("安装程序在启动前检测到内容变化，已拒绝执行".into());
     }
-    let spawned = std::process::Command::new(&canonical_target)
+    let launch_path = {
+        let raw = canonical_target.to_string_lossy();
+        if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+        }
+    };
+    let spawned = std::process::Command::new(&launch_path)
         .spawn()
         .map_err(|e| format!("无法启动安装程序：{e}"));
     drop(file);
     spawned?;
+    // Exit cooperatively so the NSIS installer's running-instance guard does not block upgrade.
+    let _ = super::desktop::begin_quit(&app);
     Ok(())
 }
 
@@ -815,5 +826,15 @@ mod tests {
         let f = create_exclusive_temp_file(&temp_file).unwrap();
         drop(f);
         assert!(create_exclusive_temp_file(&temp_file).is_err());
+
+        // Installer URL generation and SHA-256 format checks
+        let (host, path) = installer_url("github", "4.4.1").unwrap();
+        assert_eq!(host, "github.com");
+        assert!(path.ends_with("/v4.4.1/FileFlow-4.4.1-x64-setup.exe"));
+        assert!(installer_url("unknown", "4.4.1").is_err());
+        assert!(installer_url("gitee", "not-semver").is_err());
+        assert!(is_valid_sha256(&"a".repeat(64)));
+        assert!(!is_valid_sha256("short"));
+        assert!(!is_valid_sha256(&"z".repeat(64)));
     }
 }

@@ -85,7 +85,7 @@ export function EntryPointsPanel({
 
  async function copyCliHelp(){
   try{
-   await navigator.clipboard.writeText('FileFlow.exe --help');
+   await navigator.clipboard.writeText('FileFlow-CLI.cmd --help');
    setCopiedCli(true);
    setTimeout(()=>setCopiedCli(false),1800);
   }catch{/* ignore clipboard errors */}
@@ -130,7 +130,7 @@ export function EntryPointsPanel({
     <StatusTag state="enabled" label="开箱可用"/>
    </div>
    <div className="entry-cli-row">
-    <code>FileFlow.exe --help</code>
+    <code>FileFlow-CLI.cmd --help</code>
     <button type="button" onClick={()=>void copyCliHelp()}>{copiedCli?<Check size={12}/>:<Copy size={12}/>}{copiedCli?'已复制':'复制命令'}</button>
    </div>
   </section>

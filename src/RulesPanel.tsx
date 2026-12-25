@@ -251,12 +251,12 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
  },[expanded,testRootId,roots]);
  const conditionSignature=useMemo(()=>{try{return JSON.stringify(draft.condition);}catch{return '';}},[draft.condition]);
  useEffect(()=>{
-  if(!expanded||advanced||!samplePath||!testRootId||!roots.some(r=>r.id===testRootId)){setLiveExplain(null);return;}
+  if(!expanded||advanced||!samplePath||!testRootId||!roots.some(r=>r.id===testRootId)){sampleGeneration.current++;setLiveExplain(null);return;}
   const gen=++sampleGeneration.current;
   const timer=setTimeout(()=>{
    void call<ConditionExplanation>('rule_inspect_sample',{rootId:testRootId,relativePath:samplePath,rule:draft}).then(exp=>{if(gen===sampleGeneration.current)setLiveExplain(exp);}).catch(()=>{if(gen===sampleGeneration.current)setLiveExplain(null);});
   },180);
-  return()=>{clearTimeout(timer);};
+  return()=>{clearTimeout(timer);sampleGeneration.current++;};
  },[expanded,advanced,samplePath,testRootId,conditionSignature]);
  const change=(value:Rule)=>{testGeneration.current++;setTestResult(null);setDraft(value);setError('');setNotice('');};
  function switchMode(value:boolean){if(value===advanced)return;try{if(value){const synced=variableError?draft:{...draft,variables:parseVariables(variablesText)};setJson(JSON.stringify(synced,null,2));}else{const parsed=parseRule(json,rule.id);setDraft(parsed);setVariablesText(formatVariables(parsed.variables));setVariableError('');}setAdvanced(value);content.current?.scrollTo({top:0});setError('');}catch(e){setError(String(e));}}
@@ -500,13 +500,15 @@ export function RulesPanel({onFolderChange,profileManagerRequest,draftSeed,onDra
  async function runSimulation(){
   const target=simRootId||rootId||roots[0]?.id||'';
   if(!target||simBusy)return;
+  const gen=++simGeneration.current;
   setSimBusy(true);setPageError('');
   try{
    const res=await call<ProfileSimulation>('profile_simulate',{rootId:target,profileId});
+   if(gen!==simGeneration.current)return;
    setSim(res);
    setSimUnmatchedOpen(false);
-  }catch(e){setPageError(String(e));}
-  finally{setSimBusy(false);}
+  }catch(e){if(gen===simGeneration.current)setPageError(String(e));}
+  finally{if(gen===simGeneration.current)setSimBusy(false);}
  }
  const isVisible=(rule:Rule)=>{
   if(!savedIds.has(rule.id)&&(draftRoots.current.get(rule.id)!==rootId||(rule.profileId||'default')!==profileId))return false;
@@ -628,7 +630,7 @@ export function RulesPanel({onFolderChange,profileManagerRequest,draftSeed,onDra
   </div>}
   <div className="rules-grid-scroll lh-edge-scroll" aria-busy={sorting}>
    <div className="rules-grid lh-rule-list" aria-label="规则卡片网格">
-    {(()=>{const visibleIndexMap=new Map(visibleCards.map((r,idx)=>[r.id,idx]));const mountedCards=cards.filter(rule=>isVisible(rule)||dirtyRuleIds.has(rule.id)||openId===rule.id);return mountedCards.map(rule=>{const sIdx=visibleIndexMap.get(rule.id)??-1;const warn=dirtyRuleIds.has(rule.id)?undefined:warningMap.get(rule.id);return <RuleCard key={rule.id} rule={rule} orderRank={enabledOrderMap.get(rule.id)} warning={warn} hitInfo={dirtyRuleIds.has(rule.id)?undefined:simHitMap.get(rule.id)} onDraftState={reportDraft} onFixWarning={warn?()=>void fixWarning(rule,warn):undefined} color={colorMap.get(rule.id)!} visible={isVisible(rule)} saved={savedIds.has(rule.id)} expanded={active&&isVisible(rule)&&openId===rule.id} roots={roots} rootId={simRootId||rootId} profiles={profiles} call={call} onRootsChange={onRootsChange} onDuplicate={onDuplicate} selectionMode={selectionMode} selected={selectionMode&&selectedIds.has(rule.id)} onSelect={()=>setSelectedIds(current=>{const next=new Set(current);next.has(rule.id)?next.delete(rule.id):next.add(rule.id);return next;})} onMovePriority={delta=>void movePriority(rule,delta)} canMoveUp={sIdx>0} canMoveDown={sIdx>=0&&sIdx<visibleCards.length-1} onSortPointer={e=>pointerSort.begin(e,rule.id)} sortDisabled={sortDisabled} sorting={sorting} sortPosition={pointerSort.drag?.target===rule.id?pointerSort.drag.side:undefined} isSortingSource={pointerSort.drag?.source===rule.id} onOpen={()=>setOpenId(rule.id)} onRestoreOpen={()=>{const draftRoot=draftRoots.current.get(rule.id);const owner=profiles.find(p=>p.id===(rule.profileId||'default'));const destination=draftRoot??(owner?.rootIds.length===1?owner.rootIds[0]:rootId);if(destination!==rootId)onFolderChange?.(destination);else onProfileChange(rule.profileId||'default');setSearch('');setOpenId(rule.id);}} onClose={()=>setOpenId(current=>current===rule.id?null:current)} onSave={async r=>{if(!savedIds.has(r.id)&&draftRoots.current.get(r.id)!==rootId)throw Error('草稿属于其他目录，请返回原目录后保存');await onSave(r);draftRoots.current.delete(r.id);setSim(null);}} onToggle={async(id,en)=>{const u=await onToggle(id,en);setSim(null);return u;}} onDelete={()=>{if(!savedIds.has(rule.id)){setNewRules(current=>current.filter(r=>r.id!==rule.id));setOpenId(null);}else requestDelete([rule]);}}/>;});})()}
+    {(()=>{const visibleIndexMap=new Map(visibleCards.map((r,idx)=>[r.id,idx]));const mountedCards=cards.filter(rule=>isVisible(rule)||dirtyRuleIds.has(rule.id)||openId===rule.id);return mountedCards.map(rule=>{const sIdx=visibleIndexMap.get(rule.id)??-1;const warn=dirtyRuleIds.has(rule.id)?undefined:warningMap.get(rule.id);return <RuleCard key={rule.id} rule={rule} orderRank={enabledOrderMap.get(rule.id)} warning={warn} hitInfo={dirtyRuleIds.has(rule.id)?undefined:simHitMap.get(rule.id)} onDraftState={reportDraft} onFixWarning={warn?()=>void fixWarning(rule,warn):undefined} color={colorMap.get(rule.id)!} visible={isVisible(rule)} saved={savedIds.has(rule.id)} expanded={active&&isVisible(rule)&&openId===rule.id} roots={roots} rootId={simRootId||rootId} profiles={profiles} call={call} onRootsChange={onRootsChange} onDuplicate={onDuplicate} selectionMode={selectionMode} selected={selectionMode&&selectedIds.has(rule.id)} onSelect={()=>setSelectedIds(current=>{const next=new Set(current);next.has(rule.id)?next.delete(rule.id):next.add(rule.id);return next;})} onMovePriority={delta=>void movePriority(rule,delta)} canMoveUp={sIdx>0} canMoveDown={sIdx>=0&&sIdx<visibleCards.length-1} onSortPointer={e=>pointerSort.begin(e,rule.id)} sortDisabled={sortDisabled} sorting={sorting} sortPosition={pointerSort.drag?.target===rule.id?pointerSort.drag.side:undefined} isSortingSource={pointerSort.drag?.source===rule.id} onOpen={()=>setOpenId(rule.id)} onRestoreOpen={()=>{const draftRoot=draftRoots.current.get(rule.id);const owner=profiles.find(p=>p.id===(rule.profileId||'default'));const destination=draftRoot??(owner?.rootIds.length===1?owner.rootIds[0]:rootId);if(destination!==rootId)onFolderChange?.(destination);else onProfileChange(rule.profileId||'default');setSearch('');setOpenId(rule.id);}} onClose={()=>setOpenId(current=>current===rule.id?null:current)} onSave={async r=>{if(!savedIds.has(r.id)&&draftRoots.current.get(r.id)!==rootId)throw Error('草稿属于其他目录，请返回原目录后保存');const savedRule=await onSave(r);draftRoots.current.delete(r.id);setNewRules(current=>current.filter(x=>x.id!==r.id));setSim(null);return savedRule;}} onToggle={async(id,en)=>{const u=await onToggle(id,en);setSim(null);return u;}} onDelete={()=>{if(!savedIds.has(rule.id)){setNewRules(current=>current.filter(r=>r.id!==rule.id));setOpenId(null);}else requestDelete([rule]);}}/>;});})()}
     {visibleCards.length===0&&search.trim()&&<div className="lh-empty-rules"><strong>没有匹配「{search.trim()}」的规则</strong><p>可清空搜索词恢复全部规则列表。</p><div className="rules-starter-actions"><button type="button" className="lh-subtle-btn" onClick={()=>setSearch('')}>清空搜索</button></div></div>}
     {visibleCards.length===0&&!search.trim()&&<div className="lh-empty-rules">
      <strong>{rootId&&activeFolderName?`「${activeFolderName}」还没有整理规则`:'当前还没有整理规则'}</strong>

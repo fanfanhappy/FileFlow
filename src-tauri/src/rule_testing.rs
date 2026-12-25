@@ -226,19 +226,12 @@ pub fn sample_files(c: &Connection, root_id: &str, limit: usize) -> Result<Vec<S
     let mut out = Vec::new();
     let entries = std::fs::read_dir(&guard.path).map_err(|e| e.to_string())?;
     for item in entries.flatten() {
-        let Ok(meta) = std::fs::symlink_metadata(item.path()) else {
+        let item_path = item.path();
+        let Ok(meta) = std::fs::symlink_metadata(&item_path) else {
             continue;
         };
-        if !meta.is_file() || meta.file_type().is_symlink() {
+        if !meta.is_file() || core::special_path(&item_path, &meta) {
             continue;
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            let attrs = meta.file_attributes();
-            if (attrs & 0x400) != 0 || core::is_unhydrated_cloud_placeholder(attrs) {
-                continue;
-            }
         }
         let name = item.file_name().to_string_lossy().to_string();
         if name.starts_with('.') || name.starts_with("~$") {

@@ -33,7 +33,9 @@ mod update;
 struct State {
     db: Mutex<Connection>,
     target_picks: Mutex<fileflow::target_location::Picks>,
+    relocate_picks: Mutex<std::collections::HashMap<String, (PathBuf, u64)>>,
     cancel: AtomicBool,
+    compacting: AtomicBool,
     tasks: task_control::TaskSlot,
     busy: Arc<AtomicBool>,
     monitor_active: AtomicBool,
@@ -48,6 +50,27 @@ struct State {
         Mutex<std::collections::HashMap<String, maintenance_commands::PreparedRestore>>,
 }
 struct BusyGuard<'a>(&'a AtomicBool);
+pub(crate) struct OwnedBusyGuard(Arc<AtomicBool>);
+impl Drop for OwnedBusyGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+#[cfg(windows)]
+pub(crate) fn open_system_url(url: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let explorer = PathBuf::from(std::env::var_os("SystemRoot").ok_or("无法定位系统浏览器启动器")?)
+        .join("explorer.exe");
+    if !explorer.is_absolute() {
+        return Err("无法定位系统浏览器启动器".into());
+    }
+    std::process::Command::new(explorer)
+        .arg(url)
+        .creation_flags(0x08000000)
+        .spawn()
+        .map_err(|e| format!("无法打开浏览器：{e}"))?;
+    Ok(())
+}
 fn data_directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     #[cfg(debug_assertions)]
     if let Some(path) = std::env::var_os("FILEFLOW_DEV_DATA_DIR") {
@@ -353,7 +376,12 @@ async fn profile_simulate(
     if window.label() != "main" {
         return Err("仅主窗口可试跑规则方案".into());
     }
+    let s = app.state::<State>();
+    let guard = s
+        .tasks
+        .start(&s.busy, Kind::RuleTest, uuid::Uuid::new_v4().to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
         let c = commands::open_db(&app)?;
         let root = organizer::roots(&c)?
             .into_iter()
@@ -364,14 +392,13 @@ async fn profile_simulate(
             .filter(|r| r.settings.profile_id == profile_id)
             .collect();
         let include_special = fileflow::settings::get(&c)?.values.include_special;
-        let cancel = AtomicBool::new(false);
         fileflow::rules::simulate_profile(
             std::path::Path::new(&root.path),
             &root.id,
             &root.name,
             &rules,
             include_special,
-            &cancel,
+            &_guard.signals.cancel,
         )
     })
     .await
@@ -804,13 +831,7 @@ fn support_open_feedback(window: tauri::WebviewWindow) -> Result<(), String> {
     const FEEDBACK_URL: &str = "https://github.com/fanfanhappy/FileFlow/issues/new/choose";
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("explorer.exe")
-            .arg(FEEDBACK_URL)
-            .creation_flags(0x08000000)
-            .spawn()
-            .map_err(|e| format!("无法打开浏览器：{e}"))?;
-        Ok(())
+        open_system_url(FEEDBACK_URL)
     }
     #[cfg(not(windows))]
     Err("请手动访问 https://github.com/fanfanhappy/FileFlow/issues".into())
@@ -838,7 +859,9 @@ fn main() {
                 maintenance_imports: Mutex::new(std::collections::HashMap::new()),
                 db: Mutex::new(c),
                 target_picks: Mutex::new(fileflow::target_location::Picks::default()),
+                relocate_picks: Mutex::new(std::collections::HashMap::new()),
                 cancel: AtomicBool::new(false),
+                compacting: AtomicBool::new(false),
                 tasks: task_control::TaskSlot::default(),
                 busy: Arc::new(AtomicBool::new(false)),
                 monitor_active: AtomicBool::new(false),
@@ -1119,7 +1142,9 @@ mod tests {
             maintenance_imports: Mutex::new(std::collections::HashMap::new()),
             db: Mutex::new(Connection::open(&path).unwrap()),
             target_picks: Mutex::new(fileflow::target_location::Picks::default()),
+            relocate_picks: Mutex::new(std::collections::HashMap::new()),
             cancel: AtomicBool::new(false),
+            compacting: AtomicBool::new(false),
             tasks: task_control::TaskSlot::default(),
             busy: Arc::new(AtomicBool::new(false)),
             monitor_active: AtomicBool::new(false),

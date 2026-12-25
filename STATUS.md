@@ -1,5 +1,22 @@
 # 本次交付与验收记录
 
+## FileFlow 4.4.1 · 全栈深度审计加固与稳定性收敛版（2026-12-25）
+
+- 完成全仓三批次深度审查缺陷清零：
+  - **第一批（Rust 后端、安全与监控）**：修复手动执行防循环 `as_nanos()` 精度、休眠时钟跳变误判、暂存区异步回收忙碌守卫与 `IFileOperation` 回收站迁移、全局退出 `TaskSlot::cancel_all()`、NTFS 仅大小写改名、只读文件句柄删除、`undoing` 卡死安全恢复、动作链单文件错误隔离与 `AutoRename` 边界、空父目录清理授权根保护、目录重定位一次性服务端凭据、HTTPS 降级拦截、托盘每窗独立状态、数据库收缩协调暂停、查重大写扩展名筛选、DST 日期安全与历史后端筛选。
+  - **第二批（前端状态、无障碍与样式）**：加固撤销预检门禁、规则试算/查重/监控/待处理并发代际保护、更新启动二次确认、聚光灯焦点管理、空目录凭据失效提示、向导步骤键盘可达、帮助文案与 CLI 入口修正，收敛 CSS 覆盖、未定义变量与暗黑配色。
+  - **第三批（安装器、安全策略、CI 与文档）**：强化 CSP、清理废弃 `dropzone.json`、卸载前先注销现代菜单稀疏包并校验 `FileFlowOwner`、支持 `SOURCE_DATE_EPOCH`、补齐 CI 对 `native/fileflow-shell` 与 `check_open_source.mjs` 覆盖、修正安装测试与文档表述。
+- **已验证项（全部基于最终代码重新运行）**：
+  - `cargo fmt --check`（主程序 + `native/fileflow-shell`）通过；
+  - `cargo clippy --all-targets --features custom-protocol -- -D warnings`（主程序）与 `cargo clippy --all-targets -- -D warnings`（`native/fileflow-shell`）零警告通过；
+  - **183 项 Rust 常规测试**（159 lib + 13 bin + 7 freshness + 4 target_location）全部通过；
+  - **3 项真实跨卷测试（`cross_volume --ignored`，C: ↔ D:）**全部通过；
+  - **2 项原生 Shell 扩展测试**全部通过；
+  - `npx tsc --noEmit`、`npm run build`、**130 项 Playwright 端到端测试**全部通过；
+  - `node --test tools/check_open_source.mjs` 与 `npm run licenses:check`（296 条依赖）全部通过；
+  - NSIS 中文安装包 `FileFlow-4.4.1-x64-setup.exe` 构建并核验 `SHA256SUMS.txt` 与 `update-manifest.json` 一致。
+- **未专项复验项**：真实多显示器 DPI 热切换、触屏、跨应用 OLE 拖放与干净 Windows 机器首次安装运行未在本轮专项实机复测；主程序与现代 Win11 一级菜单仍未作商业数字签名。
+
 ## FileFlow 4.4.0 · 一次性整理、查重原件保护、规则拖拽排序、视觉精修与托盘体验完善（2026-12-22）
 
 - 新增并验收多项核心整理与保护能力：新增 `one_off.rs`（一次性整理临时预览与按需转规则草稿）、`duplicate_policy.rs`（查重原件保护及重叠授权传播）、`file_explain.rs`（单文件实时规则解释树）、`scan_index.rs`（基于扫描快照派生的 SQLite 搜索索引）与 `task_control.rs`（单任务取消控制）；全部严守 Rust 授权根目录边界与先预览后确认原则。

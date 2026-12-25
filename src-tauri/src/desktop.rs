@@ -41,7 +41,7 @@ pub fn autostart_status() -> Result<bool, String> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::Registry::{
-            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ,
         };
         let subkey = run_key_wide(r"Software\Microsoft\Windows\CurrentVersion\Run");
         let name = run_key_wide("FileFlow");
@@ -51,21 +51,50 @@ pub fn autostart_status() -> Result<bool, String> {
         if status != 0 {
             return Ok(false);
         }
+        let mut val_type: u32 = 0;
         let mut size: u32 = 0;
         let query = unsafe {
             RegQueryValueExW(
                 hkey,
                 name.as_ptr(),
                 std::ptr::null_mut(),
-                std::ptr::null_mut(),
+                &mut val_type,
                 std::ptr::null_mut(),
                 &mut size,
             )
         };
+        let enabled = if query == 0 && val_type == REG_SZ && (2..=8192).contains(&size) {
+            let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+            let mut read_size = size;
+            let q2 = unsafe {
+                RegQueryValueExW(
+                    hkey,
+                    name.as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut val_type,
+                    buf.as_mut_ptr().cast::<u8>(),
+                    &mut read_size,
+                )
+            };
+            if q2 == 0 {
+                let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                let stored = String::from_utf16_lossy(&buf[..len]);
+                std::env::current_exe()
+                    .map(|exe| {
+                        let expected = format!("\"{}\" --background", exe.display());
+                        stored.trim().eq_ignore_ascii_case(&expected)
+                    })
+                    .unwrap_or(false)
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         unsafe {
             RegCloseKey(hkey);
         }
-        Ok(query == 0 && size > 0)
+        Ok(enabled)
     }
     #[cfg(not(windows))]
     Ok(false)
@@ -217,6 +246,44 @@ async fn action_internal(action: String, app: tauri::AppHandle) -> Result<(), St
     }
     Ok(())
 }
+pub(crate) fn begin_quit(app: &tauri::AppHandle) -> Result<String, String> {
+    let d = app.state::<Desktop>();
+    if d.quitting.swap(true, Ordering::SeqCst) {
+        return Ok("quitting".into());
+    }
+    {
+        let mut status = d.status.lock().map_err(|e| e.to_string())?;
+        status.quitting = true;
+    }
+    {
+        let state = app.state::<State>();
+        state.cancel.store(true, Ordering::SeqCst);
+        state.tasks.cancel_all();
+    }
+    let _ = app.emit("fileflow:background-changed", ());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            let state = app.state::<State>();
+            state.cancel.store(true, Ordering::SeqCst);
+            state.tasks.cancel_all();
+            // Reserve the task gate before terminating. Existing journaled operations finish first.
+            if state
+                .busy
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                if let Ok(c) = state.db.lock() {
+                    let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+                }
+                app.exit(0);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    });
+    Ok("quitting".into())
+}
 #[tauri::command]
 pub fn desktop_close(exit: bool, confirmed: bool, app: tauri::AppHandle) -> Result<String, String> {
     let d = app.state::<Desktop>();
@@ -237,35 +304,7 @@ pub fn desktop_close(exit: bool, confirmed: bool, app: tauri::AppHandle) -> Resu
     if !confirmed {
         return Ok("confirmExit".into());
     }
-    if d.quitting.swap(true, Ordering::SeqCst) {
-        return Ok("quitting".into());
-    }
-    {
-        let mut status = d.status.lock().map_err(|e| e.to_string())?;
-        status.quitting = true;
-    }
-    app.state::<State>().cancel.store(true, Ordering::SeqCst);
-    let _ = app.emit("fileflow:background-changed", ());
-    std::thread::spawn(move || {
-        loop {
-            let state = app.state::<State>();
-            state.cancel.store(true, Ordering::SeqCst);
-            // Reserve the task gate before terminating. Existing journaled operations finish first.
-            if state
-                .busy
-                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
-            {
-                if let Ok(c) = state.db.lock() {
-                    let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
-                }
-                app.exit(0);
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-    });
-    Ok("quitting".into())
+    begin_quit(&app)
 }
 pub fn start(app: &tauri::AppHandle) {
     let (paused, error) = match commands::open_db(app).and_then(|c| background::paused(&c)) {
@@ -370,6 +409,11 @@ pub fn start(app: &tauri::AppHandle) {
         loop {
             if app.state::<Desktop>().quitting.load(Ordering::SeqCst) {
                 break;
+            }
+            if app.state::<State>().compacting.load(Ordering::SeqCst) {
+                conn = None;
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                continue;
             }
             if conn.is_none() {
                 conn = commands::open_db(&app).ok();
@@ -536,9 +580,10 @@ fn show_windows_toast(app: tauri::AppHandle, title: &str, body: &str, click_targ
                     NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
                 },
                 WindowsAndMessaging::{
-                    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, LoadIconW,
-                    PeekMessageW, RegisterClassW, TranslateMessage, HWND_MESSAGE, IDI_APPLICATION,
-                    MSG, PM_REMOVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_USER, WNDCLASSW,
+                    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+                    GetWindowLongPtrW, LoadIconW, PeekMessageW, RegisterClassW, SetWindowLongPtrW,
+                    TranslateMessage, GWLP_USERDATA, HWND_MESSAGE, IDI_APPLICATION, MSG, PM_REMOVE,
+                    WINDOW_EX_STYLE, WINDOW_STYLE, WM_USER, WNDCLASSW,
                 },
             },
         },
@@ -546,8 +591,10 @@ fn show_windows_toast(app: tauri::AppHandle, title: &str, body: &str, click_targ
 
     const WM_NOTIFY_CB: u32 = WM_USER + 108;
     static NEXT_UID: AtomicU32 = AtomicU32::new(0x4600);
-    static CLICKED: AtomicBool = AtomicBool::new(false);
-    static CLOSED: AtomicBool = AtomicBool::new(false);
+    struct ToastState {
+        clicked: AtomicBool,
+        closed: AtomicBool,
+    }
 
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
@@ -556,20 +603,22 @@ fn show_windows_toast(app: tauri::AppHandle, title: &str, body: &str, click_targ
         lparam: LPARAM,
     ) -> LRESULT {
         if msg == WM_NOTIFY_CB {
-            let event = (lparam.0 as u32) & 0xFFFF;
-            if event == NIN_BALLOONUSERCLICK {
-                CLICKED.store(true, Ordering::SeqCst);
-                CLOSED.store(true, Ordering::SeqCst);
-            } else if event == NIN_BALLOONTIMEOUT || event == NIN_BALLOONHIDE {
-                CLOSED.store(true, Ordering::SeqCst);
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const ToastState;
+            if !ptr.is_null() {
+                let st = &*ptr;
+                let event = (lparam.0 as u32) & 0xFFFF;
+                if event == NIN_BALLOONUSERCLICK {
+                    st.clicked.store(true, Ordering::SeqCst);
+                    st.closed.store(true, Ordering::SeqCst);
+                } else if event == NIN_BALLOONTIMEOUT || event == NIN_BALLOONHIDE {
+                    st.closed.store(true, Ordering::SeqCst);
+                }
             }
             return LRESULT(0);
         }
         DefWindowProcW(hwnd, msg, wparam, lparam)
     }
 
-    CLICKED.store(false, Ordering::SeqCst);
-    CLOSED.store(false, Ordering::SeqCst);
     let class_name: Vec<u16> = "FileFlowToastSink\0".encode_utf16().collect();
     unsafe {
         let wc = WNDCLASSW {
@@ -595,6 +644,12 @@ fn show_windows_toast(app: tauri::AppHandle, title: &str, body: &str, click_targ
         ) else {
             return;
         };
+        let toast_state = Box::new(ToastState {
+            clicked: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+        });
+        let state_ptr = Box::into_raw(toast_state);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
         let uid = NEXT_UID.fetch_add(1, Ordering::Relaxed);
         let mut nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -617,7 +672,7 @@ fn show_windows_toast(app: tauri::AppHandle, title: &str, body: &str, click_targ
             let started = std::time::Instant::now();
             let mut msg = MSG::default();
             while started.elapsed() < std::time::Duration::from_secs(12)
-                && !CLOSED.load(Ordering::SeqCst)
+                && !(*state_ptr).closed.load(Ordering::SeqCst)
                 && !app.state::<Desktop>().quitting.load(Ordering::SeqCst)
             {
                 while PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE).as_bool() {
@@ -626,7 +681,7 @@ fn show_windows_toast(app: tauri::AppHandle, title: &str, body: &str, click_targ
                 }
                 std::thread::sleep(std::time::Duration::from_millis(80));
             }
-            if CLICKED.swap(false, Ordering::SeqCst) {
+            if (*state_ptr).clicked.swap(false, Ordering::SeqCst) {
                 show(&app);
                 if click_target == "monitor" {
                     let _ = app.emit("fileflow:open-monitor", ());
@@ -636,6 +691,8 @@ fn show_windows_toast(app: tauri::AppHandle, title: &str, body: &str, click_targ
             }
             let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
         }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         let _ = DestroyWindow(hwnd);
+        drop(Box::from_raw(state_ptr));
     }
 }

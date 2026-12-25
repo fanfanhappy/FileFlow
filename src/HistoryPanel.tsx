@@ -46,13 +46,18 @@ export function HistoryPanel({pageSize,active,refreshKey,call,onBusy,onChanged,e
  useRecordLease(call,'batches',details?.batch.id,active);
  async function refresh(){const id=++request.current;try{const result=await call<HistoryItem[]|{items:HistoryItem[];total:number}>(exceptions?'exception_list':'history_list',{query:{search,status:stateFilter,profileId:'',archive:archiveFilter,after:from?Math.floor(new Date(from+'T00:00:00').getTime()/1000):null,before:until?Math.floor(new Date(until+'T23:59:59').getTime()/1000):null,offset,limit:50}});if(id!==request.current)return;setItems(Array.isArray(result)?result:result.items);setTotal(Array.isArray(result)?result.length:result.total);setError('');if(!Array.isArray(result)&&offset>=result.total&&offset>0)setOffset(Math.max(0,Math.floor((result.total-1)/50)*50));}catch(e){if(id===request.current)setError(String(e));}}
  useEffect(()=>{if(!active)return;const timer=setTimeout(()=>void refresh(),180);return()=>{clearTimeout(timer);request.current++;};},[active,refreshKey,exceptions,search,stateFilter,archiveFilter,from,until,offset]);
+ const preflightReq=useRef(0);
+ const [preflightLoading,setPreflightLoading]=useState(false),[preflightError,setPreflightError]=useState('');
  async function openUndoDialog(batchId:string){
-  setChecked(false);setRescueChecked(false);setUndoPreflight(null);setError('');setConfirmation(true);
+  const req=++preflightReq.current;
+  setChecked(false);setRescueChecked(false);setUndoPreflight(null);setPreflightError('');setPreflightLoading(true);setError('');setConfirmation(true);
   try{
    const pre=await call<UndoPreflight>('batch_undo_preflight',{id:batchId});
-   setUndoPreflight(pre);
-  }catch{
-   setUndoPreflight({ready:true,totalItems:0,issues:[]});
+   if(req===preflightReq.current)setUndoPreflight(pre);
+  }catch(e){
+   if(req===preflightReq.current){setUndoPreflight(null);setPreflightError(`撤销前检查失败，请返回重试：${String(e)}`);}
+  }finally{
+   if(req===preflightReq.current)setPreflightLoading(false);
   }
  }
  async function view(id:string,offset=0,filter:'all'|'attention'|'done'|'unmatched'=detailFilter,autoUndo=false){
@@ -70,7 +75,7 @@ export function HistoryPanel({pageSize,active,refreshKey,call,onBusy,onChanged,e
  const undoCanRescue=undoNeedsRescue&&undoIssues.every(i=>i.canRecreate||i.canAcceptReplaced);
  const undoHasMissing=undoIssues.some(i=>i.kind==='missing');
  const undoHasTargetLost=undoIssues.some(i=>(i.role==='target'||i.role==='both')&&(i.kind==='missing'||i.kind==='replaced'));
- const undoCanSubmit=!busy&&!detailLoading&&checked&&(!undoNeedsRescue||(undoCanRescue&&rescueChecked));
+ const undoCanSubmit=!busy&&!detailLoading&&!preflightLoading&&!preflightError&&!!undoPreflight&&checked&&(!undoNeedsRescue||(undoCanRescue&&rescueChecked));
  async function undo(){
   if(!details||!undoCanSubmit||undoJob.current)return;
   const jobId=crypto.randomUUID();
@@ -121,6 +126,8 @@ export function HistoryPanel({pageSize,active,refreshKey,call,onBusy,onChanged,e
   </Modal>
   <Modal open={active&&confirmation} title="确认撤销本批次" tone="warning" busy={busy} onClose={()=>setConfirmation(false)} actions={<><button disabled={busy} onClick={()=>setConfirmation(false)}>返回详情</button>{busy&&<button disabled={undoCancelling} onClick={()=>{setUndoCancelling(true);void call('operation_cancel',{jobId:undoJob.current}).catch(e=>{setUndoCancelling(false);setError(String(e));});}}>{undoCancelling?'正在安全中止…':'请求取消'}</button>}<button className="primary" disabled={!undoCanSubmit} onClick={()=>void undo()}>{busy?'正在撤销…':undoNeedsRescue&&undoCanRescue?(undoHasMissing?'重建并还原':'确认还原至此目录'):'确认撤销'}</button></>}>
    <p>将逆序恢复本批次移动、暂存或重命名的文件，并移除创建的副本；若原位被占或内容已变动则自动跳过。新建空目录保留。</p>
+   {preflightLoading&&<p role="status">正在核对源目录与目标目录状态…</p>}
+   {preflightError&&<div className="workflow-dialog-error" role="alert">{preflightError}</div>}
    {busy&&undoProgress&&<div className="execute-progress-box" role="status"><div className="execute-progress-text">{undoProgressSummary(undoProgress)}</div>{(undoProgress.total>0||(undoProgress.fileBytesTotal||0)>=1024*1024)&&<div className="execute-progress-track"><div className="execute-progress-fill" style={{width:`${Math.min(100,Math.round(undoProgress.fileBytesTotal&&undoProgress.fileBytesTotal>=1024*1024?((undoProgress.fileBytesDone||0)/undoProgress.fileBytesTotal)*100:(undoProgress.done/Math.max(undoProgress.total,1))*100))}%`}}/></div>}</div>}
    {undoNeedsRescue&&<div className="undo-rescue-box" role="note">
     <strong>{undoCanRescue?(undoHasMissing?'原目录已不存在，文件目前仍完好保留在目标目录':'原目录已被重建或身份变化，文件目前仍完好保留在目标目录'):undoHasTargetLost?'目标目录已不存在或已变化，无法安全找回原已移动文件':'相关目录权限不足或授权已变更，暂不能撤销'}</strong>

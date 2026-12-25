@@ -23,6 +23,7 @@ test('execution and undo each require a separate checked confirmation; queued ta
    if(cmd==='preview_ready_ids')return['op'];
    if(cmd==='plan_execute'){if(!args.confirmed||args.token!=='secret'||args.selected.join()!=='op')throw Error('bad confirmation');preview={...preview,batch:{...preview.batch,status:'completed'},rows:preview.rows.map(r=>({...r,state:'done'})),counts:{done:1}};return structuredClone(preview);}
    if(cmd==='history_list')return preview.batch.status==='preview'?[]:[{batch:preview.batch,counts:preview.counts}];
+   if(cmd==='batch_undo_preflight')return{ready:true,issues:[]};
    if(cmd==='batch_undo'){if(!args.confirmed||args.token!=='secret')throw Error('bad undo confirmation');preview={...preview,batch:{...preview.batch,status:'undone'},rows:preview.rows.map(r=>({...r,state:'undone'})),counts:{undone:1}};return structuredClone(preview);}
    if(cmd==='operation_progress')return null;
    throw Error('unexpected command '+cmd);

@@ -175,7 +175,7 @@ pub fn open_directory_for_delete(path: &Path) -> Result<File, String> {
         .open(path)
         .map_err(|e| format!("无法锁定待删除目录：{e}"))?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
-    if crate::core::special(&meta) || !meta.is_dir() {
+    if crate::core::handle_is_unsafe_reparse(&file, &meta) || !meta.is_dir() {
         return Err("拒绝非普通目录或重解析点".into());
     }
     Ok(file)
@@ -486,10 +486,53 @@ pub fn rename_handle(_file: &File, _target: &Path) -> Result<(), String> {
 pub fn delete_handle(file: &File) -> Result<(), String> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::*;
+    let handle = file.as_raw_handle();
+    let info_ex = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    };
+    if unsafe {
+        SetFileInformationByHandle(
+            handle,
+            FileDispositionInfoEx,
+            (&info_ex as *const FILE_DISPOSITION_INFO_EX).cast(),
+            std::mem::size_of_val(&info_ex) as u32,
+        )
+    } != 0
+    {
+        return Ok(());
+    }
+    // Fallback for filesystems/OS builds without FileDispositionInfoEx: clear READONLY attribute
+    // on the already-locked handle if present, then retry classic FileDispositionInfo.
+    if let Ok(meta) = file.metadata() {
+        use std::os::windows::fs::MetadataExt;
+        let attrs = meta.file_attributes();
+        if (attrs & FILE_ATTRIBUTE_READONLY) != 0 {
+            let cleared = attrs & !FILE_ATTRIBUTE_READONLY;
+            let basic = FILE_BASIC_INFO {
+                CreationTime: 0,
+                LastAccessTime: 0,
+                LastWriteTime: 0,
+                ChangeTime: 0,
+                FileAttributes: if cleared == 0 {
+                    FILE_ATTRIBUTE_NORMAL
+                } else {
+                    cleared
+                },
+            };
+            let _ = unsafe {
+                SetFileInformationByHandle(
+                    handle,
+                    FileBasicInfo,
+                    (&basic as *const FILE_BASIC_INFO).cast(),
+                    std::mem::size_of_val(&basic) as u32,
+                )
+            };
+        }
+    }
     let info = FILE_DISPOSITION_INFO { DeleteFile: true };
     if unsafe {
         SetFileInformationByHandle(
-            file.as_raw_handle(),
+            handle,
             FileDispositionInfo,
             (&info as *const FILE_DISPOSITION_INFO).cast(),
             std::mem::size_of_val(&info) as u32,
@@ -612,7 +655,21 @@ pub(crate) fn transfer_controlled(
     if copy || !same_volume || expected_hash.is_some() {
         ensure_primary_stream_only(&source_file.file)?;
     }
+    let source_rel = normalize_relative(source)?;
     let target_rel = normalize_relative(target)?;
+    let is_case_only_rename = !copy
+        && same_volume
+        && source_root.fingerprint.id == target_root.fingerprint.id
+        && source_rel != target_rel
+        && source_rel
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&target_rel.to_string_lossy())
+        || (!copy
+            && same_volume
+            && source_root.fingerprint.id == target_root.fingerprint.id
+            && source_rel != target_rel
+            && source_rel.to_string_lossy().to_lowercase()
+                == target_rel.to_string_lossy().to_lowercase());
     let target_parent = pin_parent(
         target_root,
         target_rel.parent().unwrap_or(Path::new("")),
@@ -622,7 +679,14 @@ pub(crate) fn transfer_controlled(
         .path
         .join(target_rel.file_name().ok_or("目标文件名为空")?);
     if target_path.try_exists().map_err(|e| e.to_string())? {
-        return Err("目标已存在，禁止覆盖".into());
+        let same_inode = is_case_only_rename
+            && File::open(&target_path)
+                .ok()
+                .and_then(|f| fingerprint(&f).ok())
+                .is_some_and(|fp| fp.id == source_file.fingerprint.id);
+        if !same_inode {
+            return Err("目标已存在，禁止覆盖".into());
+        }
     }
     let mut receipt = Receipt {
         source: source.into(),
@@ -1080,5 +1144,50 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
             .collect();
         assert!(leftover_parts.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn delete_handle_removes_readonly_file_and_case_only_rename_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = pin_root(dir.path()).unwrap();
+
+        // 1. Read-only file can be deleted cleanly via delete_handle
+        let ro_path = dir.path().join("readonly.txt");
+        fs::write(&ro_path, b"ro-data").unwrap();
+        let mut perms = fs::metadata(&ro_path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&ro_path, perms).unwrap();
+        {
+            let (_parent, locked) = lock_file(&root, "readonly.txt", true).unwrap();
+            delete_handle(&locked.file).unwrap();
+        }
+        assert!(!ro_path.exists());
+
+        // 2. Same-root NTFS case-only rename succeeds cleanly
+        let upper = dir.path().join("REPORT.PDF");
+        fs::write(&upper, b"case-test").unwrap();
+        let fp = {
+            let (_p, f) = lock_file(&root, "REPORT.PDF", false).unwrap();
+            f.fingerprint
+        };
+        transfer(
+            Transfer {
+                source_root: &root,
+                target_root: &root,
+                source: "REPORT.PDF",
+                target: "report.pdf",
+                expected: &fp,
+                copy: false,
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        let entries: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(entries, vec!["report.pdf".to_string()]);
     }
 }

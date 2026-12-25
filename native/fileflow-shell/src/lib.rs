@@ -43,12 +43,9 @@ fn application() -> Result<PathBuf> {
         return Err(Error::from_hresult(E_FAIL));
     }
     let mut buf = vec![0u16; 32768];
-    let len = unsafe {
-        GetModuleFileNameW(
-            Some(windows::Win32::Foundation::HMODULE(module)),
-            &mut buf,
-        )
-    } as usize;
+    let len =
+        unsafe { GetModuleFileNameW(Some(windows::Win32::Foundation::HMODULE(module)), &mut buf) }
+            as usize;
     if len == 0 || len >= buf.len() {
         return Err(Error::from_thread());
     }

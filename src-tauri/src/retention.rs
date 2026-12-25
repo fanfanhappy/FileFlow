@@ -1051,17 +1051,36 @@ pub fn compact_database(c: &mut Connection, data_dir: &std::path::Path) -> Resul
         }
     }
     shrink_legacy_payloads(c)?;
-    let (busy, _log, _remaining): (i64, i64, i64) =
-        sql(c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        }))?;
+    let mut busy = 1i64;
+    for attempt in 0..8 {
+        let (b, _log, _remaining): (i64, i64, i64) =
+            sql(c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            }))?;
+        busy = b;
+        if busy == 0 {
+            break;
+        }
+        if attempt < 7 {
+            std::thread::sleep(std::time::Duration::from_millis(120 * (attempt + 1)));
+        }
+    }
     if busy != 0 {
         return Err("仍有数据库读写连接占用，请稍后重试".into());
     }
     c.execute_batch("VACUUM;PRAGMA optimize;")
         .map_err(|e| format!("数据库未能完成收缩，请检查磁盘余量并稍后重试：{e}"))?;
-    let busy: i64 = sql(c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0)))?;
-    if busy != 0 {
+    let mut busy2 = 1i64;
+    for attempt in 0..6 {
+        busy2 = sql(c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0)))?;
+        if busy2 == 0 {
+            break;
+        }
+        if attempt < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(100 * (attempt + 1)));
+        }
+    }
+    if busy2 != 0 {
         return Err("数据库已重建，但日志文件仍被占用，请稍后重试收缩".into());
     }
     let after = db_and_wal_bytes(data_dir);

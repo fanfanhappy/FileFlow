@@ -25,6 +25,9 @@ Var FileFlowGuardSession
     SetErrorLevel 1602
     Abort "无法检查 FileFlow 运行状态，请关闭程序后重试。"
   ${EndIf}
+  IfFileExists "$INSTDIR\FileFlow.Shell.dll" 0 fileflow_no_shell_${FileFlowGuardID}
+  !insertmacro RestartManager_RegisterFile $FileFlowGuardSession "$INSTDIR\FileFlow.Shell.dll"
+  fileflow_no_shell_${FileFlowGuardID}:
   System::Call 'RSTRTMGR::RmGetList(p $FileFlowGuardSession, *i .r1, *i .r2, p 0, *i .r3) i .r0'
   !insertmacro RestartManager_EndSession $FileFlowGuardSession
   ${If} $0 != 0
@@ -38,22 +41,30 @@ Var FileFlowGuardSession
   !undef FileFlowGuardID
 !macroend
 
+!macro FileFlowDeleteOwnedRegKey keyPath
+  ReadRegStr $0 HKCU "${keyPath}" "FileFlowOwner"
+  ${If} $0 == "app.fileflow.desktop"
+    DeleteRegKey HKCU "${keyPath}"
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro FileFlowRequireClosed
 !macroend
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro FileFlowRequireClosed
-!macroend
-!macro NSIS_HOOK_POSTUNINSTALL
-  ; Clean up optional per-user Windows integrations created by FileFlow so uninstall leaves no dead entries.
-  DeleteRegKey HKCU "Software\Classes\*\shell\FileFlow.Organize"
-  DeleteRegKey HKCU "Software\Classes\Directory\shell\FileFlow.Organize"
-  DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\FileFlow.Organize"
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "FileFlow"
-  Delete "$APPDATA\Microsoft\Windows\SendTo\使用 FileFlow 整理.lnk"
+  ; Unregister modern Win11 context-menu sparse identity BEFORE deleting DLLs/manifest from $INSTDIR.
   nsExec::ExecToStack 'powershell.exe -NoProfile -WindowStyle Hidden -Command "Get-AppxPackage -Name FileFlow.ContextMenu -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue"'
   Pop $0
   Pop $1
+!macroend
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; Clean up optional per-user Windows integrations created by FileFlow (verified by FileFlowOwner) so uninstall leaves no dead entries.
+  !insertmacro FileFlowDeleteOwnedRegKey "Software\Classes\*\shell\FileFlow.Organize"
+  !insertmacro FileFlowDeleteOwnedRegKey "Software\Classes\Directory\shell\FileFlow.Organize"
+  !insertmacro FileFlowDeleteOwnedRegKey "Software\Classes\Directory\Background\shell\FileFlow.Organize"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "FileFlow"
+  Delete "$APPDATA\Microsoft\Windows\SendTo\使用 FileFlow 整理.lnk"
 !macroend
 !macro NSIS_HOOK_PREFINISHPAGE
   !define MUI_FINISHPAGE_TITLE "安装完成，准备开始"

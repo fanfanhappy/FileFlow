@@ -13,6 +13,7 @@ const rootParentHint=(r:Root)=>{
 };
 
 export function Sidebar({
+ busy=false,
  page,
  onNavigate,
  onHelp,
@@ -32,6 +33,7 @@ export function Sidebar({
  resolvedTheme='light',
  onToggleTheme,
 }:{
+ busy?:boolean;
  page:string;
  onNavigate:(page:string)=>void;
  onHelp?:()=>void;
@@ -74,8 +76,8 @@ export function Sidebar({
     <div className="lh-side-heading">
      <span>文件夹</span>
      <span className="lh-side-heading-actions">
-      {onManageDirectories&&roots.length>0&&<button type="button" className="lh-side-heading-action" title="管理授权目录与权限" aria-label="管理授权目录与权限" onClick={onManageDirectories}><Settings2 size={12}/></button>}
-      {onPickFolder&&<button type="button" className="lh-side-heading-action" data-tour="folder-pick" title="添加文件夹" aria-label="添加文件夹" onClick={onPickFolder}><Plus size={13}/></button>}
+      {onManageDirectories&&roots.length>0&&<button type="button" className="lh-side-heading-action" disabled={busy} title="管理授权目录与权限" aria-label="管理授权目录与权限" onClick={onManageDirectories}><Settings2 size={12}/></button>}
+      {onPickFolder&&<button type="button" className="lh-side-heading-action" data-tour="folder-pick" disabled={busy} title="添加文件夹" aria-label="添加文件夹" onClick={onPickFolder}><Plus size={13}/></button>}
      </span>
     </div>
     <div className="lh-folder-scroll">
@@ -89,7 +91,7 @@ export function Sidebar({
        <span className="lh-side-item-label">{label}{dupParent&&<em className="lh-side-parent"> · {dupParent}</em>}</span>
        {r.access!=='readWrite'&&<span className="lh-side-meta">只读</span>}{monitored&&<span className="lh-side-dot is-green" title="监控已启用；是否自动整理以监控设置为准"/>}
       </button>;
-     }):<button type="button" className="lh-side-empty-btn" onClick={onPickFolder}><Plus size={13}/><span>添加本地文件夹</span></button>}
+     }):<button type="button" className="lh-side-empty-btn" disabled={busy} onClick={onPickFolder}><Plus size={13}/><span>添加本地文件夹</span></button>}
     </div>
    </section>
 

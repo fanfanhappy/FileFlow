@@ -64,16 +64,30 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
  const [archiveOpen,setArchiveOpen]=useState(false),[archived,setArchived]=useState<Run[]>([]),[archiveLoading,setArchiveLoading]=useState(false),[archiveError,setArchiveError]=useState('');
  const [runFilter,setRunFilter]=useState<RunFilter>('all'),[runOffset,setRunOffset]=useState(0),[runTotal,setRunTotal]=useState(0),[runCounts,setRunCounts]=useState<Record<string,number>>({}),[includeArchived,setIncludeArchived]=useState(false);
  useRecordLease(call,'monitor',selectedHistory?.id,active);
- const aliveRef=useRef(true),pollingRef=useRef(false),historyGenRef=useRef(0),prevHistoryIdRef=useRef<string|null>(null);
+ const aliveRef=useRef(true),pollingRef=useRef(false),rerunRefreshRef=useRef(false),refreshGenRef=useRef(0),historyGenRef=useRef(0),prevHistoryIdRef=useRef<string|null>(null);
  useEffect(()=>{aliveRef.current=true;return()=>{aliveRef.current=false;};},[]);
- async function refresh(){if(pollingRef.current)return;pollingRef.current=true;try{const ids=await call<string[]>('folder_monitor_attention').catch(()=>null);const [m,r]=await Promise.all([call<Monitor[]>('folder_monitor_list'),call<Run[]>('folder_monitor_latest_runs')]);if(!aliveRef.current)return;if(ids)setAttentionIds(ids);setItems(m);setRuns(r);setRefreshError('');setChosen(current=>new Set([...current].filter(id=>m.some(item=>item.id===id))));}catch(e){if(aliveRef.current)setRefreshError(String(e));}finally{pollingRef.current=false;}}
+ async function refresh(force=false){
+  if(pollingRef.current){if(force)rerunRefreshRef.current=true;return;}
+  pollingRef.current=true;
+  const gen=++refreshGenRef.current;
+  try{
+   const ids=await call<string[]>('folder_monitor_attention').catch(()=>null);
+   const [m,r]=await Promise.all([call<Monitor[]>('folder_monitor_list'),call<Run[]>('folder_monitor_latest_runs')]);
+   if(!aliveRef.current||gen!==refreshGenRef.current)return;
+   if(ids)setAttentionIds(ids);setItems(m);setRuns(r);setRefreshError('');setChosen(current=>new Set([...current].filter(id=>m.some(item=>item.id===id))));
+  }catch(e){if(aliveRef.current&&gen===refreshGenRef.current)setRefreshError(String(e));}
+  finally{
+   pollingRef.current=false;
+   if(rerunRefreshRef.current&&aliveRef.current){rerunRefreshRef.current=false;void refresh(true);}
+  }
+ }
  useEffect(()=>{if(!active)return;void refresh();const timer=setInterval(()=>void refresh(),5000);return()=>clearInterval(timer);},[active]);
  function openHistory(selection:HistorySelection){setHistoryRows([]);setHistoryError('');setRunFilter('all');setRunOffset(0);setIncludeArchived(false);setSelectedHistory(selection);}
  useEffect(()=>{if(!active){setArchiveOpen(false);}},[active]);
  useEffect(()=>{
   if(!active||!selectedHistory)return;
   let live=true,pending=false;const id=selectedHistory.id;const gen=++historyGenRef.current;if(prevHistoryIdRef.current!==id){prevHistoryIdRef.current=id;setHistoryRows([]);setRunTotal(0);setRunCounts({});}setHistoryLoading(true);setHistoryError('');
-  async function load(){if(pending)return;pending=true;try{const value=await call<Run[]|{items:Run[];total:number;counts:Record<string,number>}>('folder_monitor_runs',{monitorId:id,query:{filter:runFilter,archive:includeArchived?'all':'',offset:runOffset,limit:50}});if(live&&gen===historyGenRef.current){const rows=Array.isArray(value)?value:value.items;const scoped=rows.filter(r=>r.monitorId===id);setHistoryRows(scoped);setRunTotal(Array.isArray(value)?scoped.length:value.total);setRunCounts(Array.isArray(value)?{}:value.counts);}}catch(e){if(live&&gen===historyGenRef.current)setHistoryError(String(e));}finally{pending=false;if(live&&gen===historyGenRef.current)setHistoryLoading(false);}}
+  async function load(){if(pending)return;pending=true;try{const value=await call<Run[]|{items:Run[];total:number;counts:Record<string,number>}>('folder_monitor_runs',{monitorId:id,query:{filter:runFilter,archive:includeArchived?'all':'',offset:runOffset,limit:50}});if(live&&gen===historyGenRef.current){const rows=Array.isArray(value)?value:value.items;const scoped=rows.filter(r=>r.monitorId===id);const nextTotal=Array.isArray(value)?scoped.length:value.total;setHistoryRows(scoped);setRunTotal(nextTotal);setRunCounts(Array.isArray(value)?{}:value.counts);if(runOffset>0&&runOffset>=nextTotal)setRunOffset(nextTotal?Math.floor((nextTotal-1)/50)*50:0);}}catch(e){if(live&&gen===historyGenRef.current)setHistoryError(String(e));}finally{pending=false;if(live&&gen===historyGenRef.current)setHistoryLoading(false);}}
   void load();const timer=setInterval(()=>void load(),5000);return()=>{live=false;clearInterval(timer);};
  },[active,selectedHistory?.id,historyRevision,runFilter,runOffset,includeArchived]);
  useEffect(()=>{
@@ -112,7 +126,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
   edit(undefined,{rootId:createRequest.rootId,profileId:createRequest.profileId});
   onCreateRequestHandled?.();
  },[active,createRequest?.revision,!!defaults]);
- async function action(fn:()=>Promise<unknown>){setBusy(true);setError('');try{await fn();await refresh();}catch(e){setError(String(e));}finally{setBusy(false);}}
+ async function action(fn:()=>Promise<unknown>){setBusy(true);setError('');try{await fn();await refresh(true);}catch(e){setError(String(e));}finally{setBusy(false);}}
  async function save(){if(!draft)return;await action(async()=>{await call('folder_monitor_save',{monitor:{...draft,excluded:excluded.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)},confirmed});setDraft(null);});}
  const selectedRoot=roots.find(r=>r.id===draft?.rootId);
  const dedicated=profiles.find(p=>p.rootIds.length===1&&p.rootIds[0]===draft?.rootId);
@@ -120,9 +134,9 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
  const countFor=(filter:RunFilter)=>{const sum=Object.entries(runCounts).filter(([s])=>filter==='all'||runGroup(s)===filter).reduce((n,[,c])=>n+c,0);if(filter==='all')return Math.max(sum,runFilter==='all'?runTotal:0,historyRows.length);return Object.keys(runCounts).length?sum:historyRows.filter(r=>runGroup(r.status)===filter).length;};
  return <><section className="workflow-page folder-monitor-page" hidden={!active}>
   <div className="panel-head" data-tauri-drag-region><b data-tauri-drag-region>文件夹监控</b><div className="lh-drag-spacer" data-tauri-drag-region/><div className="workflow-toolbar">
-   {monitorActive&&<button className="rule-danger-button" onClick={()=>void call('folder_monitor_cancel_active').then(()=>refresh()).catch(e=>setError(String(e)))}>取消当前后台任务</button>}
+   {monitorActive&&<button className="rule-danger-button" onClick={()=>void call('folder_monitor_cancel_active').then(()=>refresh(true)).catch(e=>setError(String(e)))}>取消当前后台任务</button>}
    <button className={globalPaused?'button-accent':undefined} disabled={busy||!globalReady} onClick={()=>void action(async()=>{await call('desktop_action',{action:globalPaused?'resume':'pause'});const value=await call<{monitoringPaused:boolean}>('desktop_status');setGlobalPaused(value.monitoringPaused);})}>{globalPaused?'恢复全部监控':'暂停全部监控'}</button>
-   <button disabled={busy} onClick={()=>void refresh()}><RefreshCw size={14}/>刷新</button>
+   <button disabled={busy} onClick={()=>void refresh(true)}><RefreshCw size={14}/>刷新</button>
    <details className="panel-more-menu"><summary aria-label="更多监控操作"><MoreHorizontal size={15}/>更多</summary><div className="panel-more-popover"><button disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');onDefaults?.();}}><Settings2 size={14}/>新监控默认值</button><button disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');setArchiveOpen(true);}}><Archive size={14}/>已移除监控</button><button disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');void onPick();}}><Folder size={14}/>添加授权目录</button></div></details>
    <button className="primary" disabled={busy||!roots.length||!defaults} onClick={()=>edit()}><Plus size={15}/>新建监控</button>
   </div></div>
@@ -186,7 +200,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
  </section>
  <Modal open={active&&!!bulk} title={bulk==='paused'?'批量暂停监控':'批量停止监控'} description="仅停止后续轮次，不取消已完成操作" busy={busy} tone="warning" onClose={()=>setBulk(null)} actions={<><button disabled={busy} onClick={()=>setBulk(null)}>取消</button><button className="primary" disabled={busy} onClick={()=>void action(async()=>{await call('folder_monitor_bulk_stop',{ids:[...chosen],state:bulk,confirmed:true});setBulk(null);setChosen(new Set());})}>确认{bulk==='paused'?'暂停':'停止'} {chosen.size} 个监控</button></>}><p>将影响以下 {chosen.size} 个监控。不会启用任何目录，也不会删除文件和运行记录；当前轮次正在执行时会拒绝更改。</p><ul>{items.filter(m=>chosen.has(m.id)).map(m=><li key={m.id}>{roots.find(r=>r.id===m.rootId)?.name||'目录已移除'} · {profiles.find(p=>p.id===m.profileId)?.name||'方案已移除'}</li>)}</ul>{error&&<p className="workflow-dialog-error" role="alert">{error}</p>}</Modal>
  <Modal open={active&&!!selectedHistory} title="目录运行记录" layout="workspace" className="folder-monitor-records-dialog folder-monitor-page" busy={busy} onClose={()=>setSelectedHistory(null)} actions={<>{selectedHistory?.archived&&<button disabled={busy} onClick={()=>{setSelectedHistory(null);setArchiveOpen(true);}}>返回已移除监控</button>}<button disabled={busy||historyLoading} onClick={()=>setHistoryRevision(v=>v+1)}>刷新记录</button><button disabled={busy} onClick={()=>setSelectedHistory(null)}>关闭</button></>}>
-  {selectedHistory&&(()=>{const activeMon=items.find(m=>m.id===selectedHistory.id);return <><div className="monitor-history-context"><Folder size={20}/><div><strong>{selectedHistory.name}</strong><p>{selectedHistory.path||'原目录路径未记录'}</p><small>{selectedHistory.archived?'最后方案':'当前方案'}：{selectedHistory.profileName}</small></div>{selectedHistory.archived||!activeMon?<StatusBadge status="archived"/>:<StatusBadge status={globalPaused&&activeMon.state==='running'?'globalPaused':activeMon.state} automatic={activeMon.automatic}/>}</div>
+  {selectedHistory&&(()=>{const activeMon=items.find(m=>m.id===selectedHistory.id);return <><div className="monitor-history-context"><Folder size={20}/><div><strong>{selectedHistory.name}</strong><p>{selectedHistory.path||'原目录路径未记录'}</p><small>{selectedHistory.archived?'最后方案':'当前方案'}：{selectedHistory.profileName}</small></div>{selectedHistory.archived||!activeMon?<StatusBadge status="archived"/>:<StatusBadge status={globalPaused&&activeMon.state==='running'?'globalPaused':activeMon.state} automatic={activeMon.automatic} approvalValid={activeMon.approvalValid}/>}</div>
    <section className="monitor-records" aria-label="该目录的运行记录">
     <div className="monitor-records-header"><div><h3><History size={17}/>运行记录 <span>{runTotal}</span></h3><p>每页 50 条 · 撤销操作请前往历史记录</p></div>{countFor('attention')>0&&runFilter!=='attention'&&<button className="monitor-attention-jump" onClick={()=>{setRunFilter('attention');setRunOffset(0);}}>需关注 {countFor('attention')}</button>}<label className="monitor-record-filter">显示<Select aria-label="筛选运行记录" value={runFilter} onChange={e=>{setRunFilter(e.target.value as RunFilter);setRunOffset(0);}}>{filters.map(f=><option key={f.value} value={f.value}>{f.label}（{countFor(f.value)}）</option>)}</Select></label></div>
     {historyError&&<div className="error" role="alert">{historyError}</div>}
@@ -196,7 +210,7 @@ export function FolderMonitorPanel({defaults,active,call,roots,profiles,currentR
      <td><StatusBadge status={r.status}/></td><td><span className={`run-file-count ${r.stableFiles?'has-files':''}`}>{r.stableFiles}<small> 个</small></span></td>
      <td><p className="run-message">{cleanTextPath(r.message)}</p>{r.rootPath&&displayPath(r.rootPath)!==selectedHistory.path&&<small className="run-record-profile">当时目录：{displayPath(r.rootPath)}</small>}{r.profileName&&<small className="run-record-profile">方案：{r.profileName}</small>}</td>
      <td>{r.batchId?(['preview','review'].includes(r.status)?<button className="run-preview-action" disabled={busy} onClick={()=>void inspectRun(r)}>检查预览<ChevronRight size={12}/></button>:<button disabled={busy} onClick={()=>{onHistory(r.batchId);}}>历史记录<ChevronRight size={12}/></button>):<span className="run-no-action">—</span>}</td>
-    </tr>)}</tbody></table></div>:!historyLoading&&!historyError&&<div className="monitor-record-empty"><History size={22}/><p>{historyRows.length?'此分类暂无运行记录':'该目录暂无运行记录'}</p>{runFilter!=='all'&&<button onClick={()=>setRunFilter('all')}>查看全部记录</button>}</div>}
+    </tr>)}</tbody></table></div>:!historyLoading&&!historyError&&<div className="monitor-record-empty"><History size={22}/><p>{historyRows.length?'此分类暂无运行记录':'该目录暂无运行记录'}</p>{runFilter!=='all'&&<button onClick={()=>{setRunFilter('all');setRunOffset(0);}}>查看全部记录</button>}</div>}
     <div className="workflow-pager"><label><input type="checkbox" checked={includeArchived} onChange={e=>{setIncludeArchived(e.target.checked);setRunOffset(0);}}/>含归档记录</label><span>{runTotal?runOffset+1:0}–{Math.min(runOffset+historyRows.length,runTotal)} / {runTotal}</span><button disabled={busy||historyLoading||!runOffset} onClick={()=>setRunOffset(Math.max(0,runOffset-50))}>上一页</button><button disabled={busy||historyLoading||runOffset+historyRows.length>=runTotal} onClick={()=>setRunOffset(runOffset+50)}>下一页</button></div>
    </section></>;})()}
  </Modal>

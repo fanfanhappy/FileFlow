@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
-pub const HELP:&str="FileFlow 中文命令行（仅预览，不执行文件整理）\n\nFileFlow.exe preview --profile <方案ID或名称> -- <文件或目录>...\nFileFlow.exe preview --headless --confirm-read --output <新JSON文件> --profile <方案> -- <路径>...\nFileFlow.exe --list-profiles\nFileFlow.exe --help\n\n路径和中文方案名含空格时请加双引号。最多1000个路径，合计100000项扫描结果。\n无界面预览必须明确确认只读访问，JSON不会覆盖已有文件。已运行时请求转交当前实例。\n退出码：0成功/已接收，2参数或处理失败，3已有实例无法接收，4等待超时。\n右键菜单由设置页安装/移除；命令行不提供自动执行开关。";
+pub const HELP:&str="FileFlow 中文命令行（仅预览，不执行文件整理）\n\nFileFlow-CLI.cmd preview --profile <方案ID或名称> -- <文件或目录>...\nFileFlow-CLI.cmd preview --headless --confirm-read --output <新JSON文件> --profile <方案> -- <路径>...\nFileFlow-CLI.cmd --list-profiles\nFileFlow-CLI.cmd --help\n\n路径和中文方案名含空格时请加双引号。最多1000个路径，合计100000项扫描结果。\n无界面预览必须明确确认只读访问，JSON不会覆盖已有文件。已运行时请求转交当前实例。\n退出码：0成功/已接收，2参数或处理失败，3已有实例无法接收，4等待超时。\n右键菜单由设置页安装/移除；命令行不提供自动执行开关。";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
@@ -137,7 +137,7 @@ pub fn authorization_roots(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     for path in paths {
         let metadata =
             std::fs::symlink_metadata(path).map_err(|e| format!("{}：{e}", path.display()))?;
-        if core::special(&metadata) {
+        if core::special_path(path, &metadata) {
             return Err("不能读取符号链接或重解析点".into());
         }
         if !metadata.is_dir() && !metadata.is_file() {
