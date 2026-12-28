@@ -79,6 +79,12 @@ pub struct Operation {
     pub step_index: usize,
     #[serde(default)]
     pub backup_id: Option<String>,
+    #[serde(default)]
+    pub directory: bool,
+    #[serde(default)]
+    pub file_count: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preview_children: Vec<String>,
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -629,11 +635,385 @@ pub(crate) fn build_leaf_operations_with_used(
     let mut source_parents: HashMap<PathBuf, secure::ParentGuard> = HashMap::new();
     let mut target_dir_cache: HashMap<(String, PathBuf), CachedTargetDir> = HashMap::new();
     let mut sequence = 0;
+
+    // Collect static top-level target folder names targeting the same root so whole-folder rules
+    // never try to move their own output folder (e.g., moving `历史归档` into `历史归档/2025/历史归档`).
+    let mut same_root_target_prefixes: HashSet<String> = HashSet::new();
+    for r in &selected {
+        let tgt_id = r.settings.target_root_id.as_deref().unwrap_or(&source.id);
+        if tgt_id == source.id {
+            let trimmed = r
+                .target_folder
+                .replace('\\', "/")
+                .trim_matches('/')
+                .to_string();
+            if let Some(first) = trimmed.split('/').next() {
+                if !first.is_empty() && first != "." && !first.contains('{') {
+                    same_root_target_prefixes.insert(first.to_lowercase());
+                }
+            }
+        }
+    }
+    let other_root_paths: Vec<String> = roots
+        .iter()
+        .filter(|r| r.id != source.id)
+        .filter_map(|r| core::authorized(Path::new(&r.path)).ok())
+        .map(|p| {
+            let s = p.to_string_lossy().replace('/', "\\").to_lowercase();
+            s.strip_prefix("\\\\?\\")
+                .unwrap_or(&s)
+                .trim_end_matches('\\')
+                .to_string()
+        })
+        .collect();
+    let source_root_norm = {
+        let s = source_guard
+            .path
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_lowercase();
+        s.strip_prefix("\\\\?\\")
+            .unwrap_or(&s)
+            .trim_end_matches('\\')
+            .to_string()
+    };
+
+    let has_folder_rules = selected
+        .iter()
+        .any(|r| r.settings.subfolder_mode == core::SubfolderMode::TopLevelWithFolders);
+    let mut claimed_folders: HashSet<String> = HashSet::new();
+    if has_folder_rules {
+        let mut dir_children: HashMap<String, Vec<&core::Entry>> = HashMap::new();
+        for file_entry in &entries {
+            let norm = file_entry.path.replace('\\', "/");
+            if let Some((top, _)) = norm.split_once('/') {
+                dir_children
+                    .entry(top.to_lowercase())
+                    .or_default()
+                    .push(file_entry);
+            }
+        }
+        let mut top_dirs: Vec<core::Entry> = scan
+            .entries
+            .iter()
+            .filter(|e| {
+                e.directory
+                    && !e.path.is_empty()
+                    && e.parent.is_empty()
+                    && !e.name.starts_with(".FileFlow_")
+            })
+            .cloned()
+            .collect();
+        top_dirs.sort_by(|a, b| a.path.cmp(&b.path));
+        for e in &top_dirs {
+            let matching = selected
+                .iter()
+                .enumerate()
+                .zip(&matchers)
+                .filter(|((_, rule), matcher)| rule.applies_to_entry(e) && matcher.matches(e))
+                .map(|((idx, rule), _)| (idx, rule))
+                .collect::<Vec<_>>();
+            let Some(&(folder_rule_idx, rule)) = matching.first() else {
+                continue;
+            };
+            let dir_key = e.path.replace('\\', "/").to_lowercase();
+            let children_for_dir = dir_children
+                .get(&dir_key)
+                .map(|v| v.as_slice())
+                .unwrap_or(&[]);
+            let prefix_strip = format!("{}/", e.path.replace('\\', "/"));
+            let preview_children: Vec<String> = children_for_dir
+                .iter()
+                .take(50)
+                .map(|c| {
+                    let norm = c.path.replace('\\', "/");
+                    norm.strip_prefix(&prefix_strip)
+                        .unwrap_or(&norm)
+                        .to_string()
+                })
+                .collect();
+            let higher_conflict_rule: Option<&str> = if folder_rule_idx > 0 {
+                let mut found = None;
+                'outer: for (hi_idx, hi_rule) in selected.iter().take(folder_rule_idx).enumerate() {
+                    if hi_rule.settings.subfolder_mode != core::SubfolderMode::RecursiveFiles {
+                        continue;
+                    }
+                    let hi_matcher = &matchers[hi_idx];
+                    for child in children_for_dir {
+                        if hi_rule.applies_to_entry(child) && hi_matcher.matches(child) {
+                            found = Some(hi_rule.name.as_str());
+                            break 'outer;
+                        }
+                    }
+                }
+                found
+            } else {
+                None
+            };
+            sequence += 1;
+            let mut op = Operation {
+                id: uuid::Uuid::new_v4().to_string(),
+                source: e.path.clone(),
+                original_source: e.path.clone(),
+                target: String::new(),
+                source_root_id: source.id.clone(),
+                target_root_id: source.id.clone(),
+                target_root_name: source.name.clone(),
+                source_identity: source_guard.fingerprint.id.clone(),
+                target_identity: source_guard.fingerprint.id.clone(),
+                rule: rule.name.clone(),
+                rule_id: rule.id.clone(),
+                matched_rules: matching.iter().map(|(_, r)| r.name.clone()).collect(),
+                action: rule.settings.action.clone(),
+                size: e.size,
+                fingerprint: None,
+                state: "unmatched".into(),
+                reasons: vec![],
+                depends_on: None,
+                chain_id: None,
+                step_index: 0,
+                backup_id: None,
+                directory: true,
+                file_count: e.files,
+                preview_children,
+            };
+            let result = (|| -> Result<()> {
+                if op.action == Action::Ignore {
+                    op.state = "ignored".into();
+                    return Ok(());
+                }
+                if same_root_target_prefixes.contains(&e.name.to_lowercase()) {
+                    op.state = "skipped".into();
+                    op.reasons.push("该文件夹是整理目标目录，已自动跳过".into());
+                    op.target = e.path.clone();
+                    return Ok(());
+                }
+                let target_id = if op.action == Action::Rename {
+                    &source.id
+                } else {
+                    rule.settings.target_root_id.as_ref().unwrap_or(&source.id)
+                };
+                let target = roots
+                    .iter()
+                    .find(|r| &r.id == target_id)
+                    .ok_or("目标目录已撤销授权")?;
+                if !target_guards.contains_key(target_id) {
+                    target_guards.insert(
+                        target_id.clone(),
+                        secure::pin_root(Path::new(&target.path))?,
+                    );
+                }
+                let target_guard = &target_guards[target_id];
+                op.target_root_id = target.id.clone();
+                op.target_root_name = target.name.clone();
+                op.target_identity = target_guard.fingerprint.id.clone();
+                let name = rules::render_context(
+                    &rule.rename_template,
+                    e,
+                    sequence,
+                    &rule.name,
+                    &profile.name,
+                    &rule.settings.variables,
+                    rule.settings.original_entry.as_ref(),
+                )?;
+                if !core::safe_relative(&name) || name.contains(['/', '\\']) {
+                    return Err("生成的文件夹名无效".into());
+                }
+                let normalized_source = secure::normalize_relative(&e.path)?;
+                let mut relative = if op.action == Action::Rename {
+                    PathBuf::new()
+                } else {
+                    folder_path(&rules::render_context(
+                        &rule.target_folder,
+                        e,
+                        sequence,
+                        &rule.name,
+                        &profile.name,
+                        &rule.settings.variables,
+                        rule.settings.original_entry.as_ref(),
+                    )?)?
+                };
+                relative.push(&name);
+                let planned_target = relative.to_string_lossy().into_owned();
+                if let Some(hi_name) = higher_conflict_rule {
+                    op.target = planned_target;
+                    op.state = "conflict".into();
+                    op.reasons.push(format!(
+                        "更高优先级规则「{hi_name}」已单独匹配内部文件，与整体移动冲突；请调整规则顺序或整理范围"
+                    ));
+                    return Ok(());
+                }
+                let same_root = source_guard.fingerprint.id == target_guard.fingerprint.id;
+                let src_norm_lower = normalized_source
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .to_lowercase();
+                let dst_norm_lower = planned_target.replace('\\', "/").to_lowercase();
+                if same_root && normalized_source == relative {
+                    op.state = "skipped".into();
+                    op.reasons.push("无需更改，源与目标相同".into());
+                    op.target = planned_target;
+                    return Ok(());
+                }
+                if same_root && dst_norm_lower.starts_with(&(src_norm_lower.clone() + "/")) {
+                    op.state = "skipped".into();
+                    op.reasons
+                        .push("目标位于源文件夹内部，已自动跳过以防循环嵌套".into());
+                    op.target = planned_target;
+                    return Ok(());
+                }
+                let dir_abs_lower = format!("{source_root_norm}\\{}", e.name.to_lowercase());
+                if other_root_paths.iter().any(|other| {
+                    other == &dir_abs_lower || other.starts_with(&(dir_abs_lower.clone() + "\\"))
+                }) {
+                    op.target = planned_target;
+                    op.state = "blocked".into();
+                    op.reasons.push("包含独立授权子目录，禁止整体移动".into());
+                    return Ok(());
+                }
+                let (locked_parent, locked_dir) =
+                    match secure::lock_directory(&source_guard, &e.path, false) {
+                        Ok(pair) => pair,
+                        Err(err) => {
+                            op.target = planned_target;
+                            op.state = "blocked".into();
+                            op.reasons.push(err);
+                            if source.access != "readWrite" {
+                                op.reasons.push("源目录只有读取权限".into());
+                            }
+                            if target.access != "readWrite" {
+                                op.reasons.push("目标目录只有读取权限".into());
+                            }
+                            return Ok(());
+                        }
+                    };
+                op.fingerprint = Some(locked_dir.fingerprint.clone());
+                let dir_full = locked_parent
+                    .path
+                    .join(normalized_source.file_name().ok_or("文件夹名为空")?);
+                if let Err(err) = secure::hash_directory_manifest(&dir_full) {
+                    op.target = planned_target;
+                    op.state = "blocked".into();
+                    op.reasons.push(err);
+                    return Ok(());
+                }
+                let same_volume = locked_dir.fingerprint.id.split(':').next()
+                    == target_guard.fingerprint.id.split(':').next();
+                if !same_volume {
+                    op.target = planned_target;
+                    op.state = "blocked".into();
+                    op.reasons.push(
+                        "整目录移动目前仅支持同盘操作；跨盘归档请将规则改为「深入子目录」并勾选「保留源目录层级」"
+                            .into(),
+                    );
+                    return Ok(());
+                }
+                let is_case_only_rename = same_root && src_norm_lower == dst_norm_lower;
+                let exists = if is_case_only_rename {
+                    false
+                } else {
+                    target_check_cached(target_guard, &relative, &mut target_dir_cache)?
+                };
+                let key = path_key(&target_guard.fingerprint.id, &relative);
+                if exists || used.contains(&key) {
+                    if rule.settings.conflict == Conflict::AutoRename {
+                        let parent = relative.parent().unwrap_or(Path::new("")).to_path_buf();
+                        let mut found = false;
+                        for n in 2..10002 {
+                            let suffix = format!(" ({n})");
+                            let suffix_u16 = suffix.encode_utf16().count();
+                            let max_stem_u16 = 255usize.saturating_sub(suffix_u16);
+                            let mut truncated_stem = String::new();
+                            let mut u16_len = 0usize;
+                            for ch in name.chars() {
+                                let w = ch.len_utf16();
+                                if u16_len + w > max_stem_u16 {
+                                    break;
+                                }
+                                truncated_stem.push(ch);
+                                u16_len += w;
+                            }
+                            let candidate_name = format!("{truncated_stem}{suffix}");
+                            if !core::safe_relative(&candidate_name) {
+                                continue;
+                            }
+                            let candidate = parent.join(&candidate_name);
+                            if !used.contains(&path_key(&target_guard.fingerprint.id, &candidate))
+                                && !target_check_cached(
+                                    target_guard,
+                                    &candidate,
+                                    &mut target_dir_cache,
+                                )?
+                            {
+                                relative = candidate;
+                                found = true;
+                                break;
+                            }
+                        }
+                        if !found {
+                            return Err("无法生成无冲突文件夹名".into());
+                        }
+                    } else {
+                        op.state = "conflict".into();
+                        if exists && rule.settings.conflict == Conflict::BackupReplace {
+                            op.reasons
+                                .push("整目录移动暂不支持备份替换，请改用跳过或自动加序号".into());
+                        } else {
+                            op.reasons.push(
+                                if exists {
+                                    "目标文件夹已存在"
+                                } else {
+                                    "计划内目标冲突"
+                                }
+                                .into(),
+                            );
+                        }
+                    }
+                }
+                op.target = relative.to_string_lossy().into();
+                used.insert(path_key(&target_guard.fingerprint.id, &relative));
+                if op.state != "conflict" {
+                    op.state = "ready".into();
+                }
+                if source.access != "readWrite" {
+                    op.state = "blocked".into();
+                    op.reasons.push("源目录只有读取权限".into());
+                }
+                if target.access != "readWrite" {
+                    op.state = "blocked".into();
+                    op.reasons.push("目标目录只有读取权限".into());
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                op.state = "blocked".into();
+                op.reasons.push(error);
+            }
+            if higher_conflict_rule.is_none()
+                && matches!(
+                    op.state.as_str(),
+                    "ready" | "conflict" | "blocked" | "ignored"
+                )
+            {
+                claimed_folders.insert(dir_key);
+            }
+            out.push(op);
+        }
+    }
+
     for e in &entries {
+        if !claimed_folders.is_empty() {
+            let norm = e.path.replace('\\', "/").to_lowercase();
+            if let Some(top) = norm.split('/').next() {
+                if norm.contains('/') && claimed_folders.contains(top) {
+                    continue;
+                }
+            }
+        }
         let matching = selected
             .iter()
             .zip(&matchers)
-            .filter(|(_, matcher)| matcher.matches(e))
+            .filter(|(rule, matcher)| rule.applies_to_entry(e) && matcher.matches(e))
             .map(|(rule, _)| rule)
             .collect::<Vec<_>>();
         let mut op = Operation {
@@ -658,6 +1038,9 @@ pub(crate) fn build_leaf_operations_with_used(
             chain_id: None,
             step_index: 0,
             backup_id: None,
+            directory: false,
+            file_count: 0,
+            preview_children: vec![],
         };
         if let Some(rule) = matching.first() {
             sequence += 1;
@@ -1822,6 +2205,20 @@ pub fn execute_controlled(
                 let receipt: Receipt = decode(&payload.ok_or("前一步缺少执行记录")?)?;
                 expected = receipt.target_fingerprint;
             }
+            if op.directory {
+                if op.action == Action::Copy || op.backup_id.is_some() {
+                    return Err("整目录操作仅支持移动或重命名".into());
+                }
+                secure::move_directory_same_volume(
+                    source,
+                    target,
+                    &op.source,
+                    &op.target,
+                    &expected,
+                    |receipt| write_receipt(c, &op.id, receipt, false),
+                )?;
+                return Ok::<(), String>(());
+            }
             // Hold a verified original open until the isolated copy finishes.
             let retained = isolation_proof
                 .as_ref()
@@ -1934,14 +2331,26 @@ fn receipt_state(receipt: &Receipt) -> Result<&'static str> {
     {
         return Err("任务目录身份已变化".into());
     }
-    let (_p, mut file) = secure::lock_file(&b, &receipt.target, false)?;
-    if file.fingerprint.id != receipt.target_fingerprint.id
-        || file.fingerprint.size != receipt.target_fingerprint.size
-        || (receipt.hash.starts_with("fast:")
-            && file.fingerprint.modified_ns != receipt.target_fingerprint.modified_ns)
-        || !secure::verify_receipt_hash(&mut file.file, &receipt.hash)?
-    {
-        return Err("目标文件缺失、被替换或内容已变化，请人工检查".into());
+    if receipt.hash == "dir" || receipt.hash.starts_with("dir:") {
+        let (target_parent, dir) = secure::lock_directory(&b, &receipt.target, false)?;
+        if dir.fingerprint.id != receipt.target_fingerprint.id {
+            return Err("目标文件夹缺失或已被替换，请人工检查".into());
+        }
+        let target_rel = secure::normalize_relative(&receipt.target)?;
+        let target_full = target_parent
+            .path
+            .join(target_rel.file_name().ok_or("目标文件夹名无效")?);
+        secure::verify_directory_manifest(&target_full, &receipt.hash)?;
+    } else {
+        let (_p, mut file) = secure::lock_file(&b, &receipt.target, false)?;
+        if file.fingerprint.id != receipt.target_fingerprint.id
+            || file.fingerprint.size != receipt.target_fingerprint.size
+            || (receipt.hash.starts_with("fast:")
+                && file.fingerprint.modified_ns != receipt.target_fingerprint.modified_ns)
+            || !secure::verify_receipt_hash(&mut file.file, &receipt.hash)?
+        {
+            return Err("目标文件缺失、被替换或内容已变化，请人工检查".into());
+        }
     }
     let relative = secure::normalize_relative(&receipt.source)?;
     let parent = secure::pin_parent(&a, relative.parent().unwrap_or(Path::new("")), false)?;
@@ -2331,6 +2740,30 @@ pub fn undo_controlled(
         };
         let result = (|| {
             let (source, target) = root_cache.get_undo_pair(&op, allow_recreate_or_replaced)?;
+            if op.directory || receipt.hash == "dir" || receipt.hash.starts_with("dir:") {
+                let (target_parent, dir) = secure::lock_directory(target, &op.target, false)?;
+                if dir.fingerprint.id != receipt.target_fingerprint.id {
+                    return Err("目标文件夹身份已变化，拒绝撤销".into());
+                }
+                let target_rel = secure::normalize_relative(&op.target)?;
+                let target_full = target_parent
+                    .path
+                    .join(target_rel.file_name().ok_or("目标文件夹名无效")?);
+                secure::verify_directory_manifest(&target_full, &receipt.hash)?;
+                let verified_fp = dir.fingerprint.clone();
+                drop(dir);
+                drop(target_parent);
+                let reverse_receipt = secure::move_directory_same_volume(
+                    target,
+                    source,
+                    &op.target,
+                    &op.source,
+                    &verified_fp,
+                    |reverse| write_receipt(c, op_id, reverse, true),
+                )?;
+                restore_predecessor_identity(c, &op, &reverse_receipt.target_fingerprint)?;
+                return Ok::<(), String>(());
+            }
             let (_parent, mut file) = secure::lock_file(target, &op.target, true)?;
             if file.fingerprint.id != receipt.target_fingerprint.id
                 || file.fingerprint.size != receipt.target_fingerprint.size

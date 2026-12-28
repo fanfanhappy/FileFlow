@@ -6110,3 +6110,123 @@ dialog.workflow-dialog.setup-dialog .workflow-dialog-content {
   background: var(--ff-accent, #5e6ad2);
   transition: width 160ms ease-out;
 }
+
+/* Rule editor scope segmented control & folder preview disclosure */
+.lh-re-kw.is-scope {
+  background: var(--ff-accent-soft, rgba(94, 106, 210, 0.12));
+  color: var(--ff-accent);
+}
+.lh-scope-seg {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--ff-surface-subtle);
+  border: 1px solid var(--ff-line);
+  gap: 2px;
+}
+.lh-scope-seg > button {
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 10px !important;
+  border: 0 !important;
+  border-radius: 5px !important;
+  background: transparent !important;
+  color: var(--ff-ink-secondary) !important;
+  font-size: 12px !important;
+  font-weight: 500;
+  box-shadow: none !important;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lh-scope-seg > button:hover:not(:disabled) {
+  color: var(--ff-ink) !important;
+  background: var(--ff-surface-hover) !important;
+}
+.lh-scope-seg > button.is-active {
+  background: var(--ff-surface) !important;
+  color: var(--ff-ink) !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08) !important;
+  font-weight: 600;
+}
+.lh-scope-seg > button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.lh-scope-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ff-ink-secondary);
+}
+.lh-folder-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 4px;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.lh-folder-source-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.lh-folder-meta-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--ff-ink-muted);
+}
+.folder-contents-disclosure {
+  display: inline-block;
+}
+.folder-contents-disclosure > summary {
+  cursor: pointer;
+  color: var(--ff-accent);
+  font-size: 11.5px;
+  list-style: none;
+  user-select: none;
+}
+.folder-contents-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.folder-contents-disclosure > summary::before {
+  content: '› ';
+  font-weight: 600;
+}
+.folder-contents-disclosure[open] > summary::before {
+  content: '⌄ ';
+}
+.folder-contents-disclosure > ul {
+  margin: 6px 0 2px;
+  padding: 6px 10px 6px 20px;
+  max-height: 160px;
+  overflow: auto;
+  border-radius: 6px;
+  border: 1px solid var(--ff-line);
+  background: var(--ff-surface-subtle);
+  color: var(--ff-ink-secondary);
+  font-family: var(--ff-font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+}
+.folder-contents-disclosure .folder-contents-more {
+  list-style: none;
+  margin-left: -12px;
+  color: var(--ff-ink-muted);
+  font-family: var(--ff-font-sans);
+}
+.monitor-authority-folder-note {
+  margin: 6px 0;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--ff-surface-subtle);
+  border: 1px solid var(--ff-line);
+  font-size: 12px;
+  color: var(--ff-ink-body);
+}

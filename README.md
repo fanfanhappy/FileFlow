@@ -114,10 +114,9 @@ flowchart LR
 
 ### 1. 下载与安装
 
-> **4.4.1（当前最新稳定版）** 在 4.4.0 全套整理能力基础上完成全仓三批次深度安全与稳定性加固：
-> - **文件引擎、监控与恢复可靠性加固**：修复手动执行监控防循环时间戳精度与长任务误判休眠、暂存区升级为 `IFileOperation` 回收站迁移、支持同盘 NTFS 仅大小写改名与只读文件句柄清理、加固异常中断后 `undoing` 安全自愈、动作链单文件错误隔离、空父目录清理保护独立授权子目录、目录重定位改为一次性服务端凭据、更新下载禁止 HTTPS 降级并协调退出升级。
-> - **前端并发一致、无障碍与样式精修**：撤销前置检查失败严格拦截、规则试算／查重／监控／队列全面代际防竞态、安装更新前二次确认、新手指引焦点管理与暗黑模式样式收敛。
-> - **安装器与工程门禁加固**：强化生产 CSP、卸载前先注销现代菜单稀疏包并核验 `FileFlowOwner`、CI 同步覆盖原生 Shell 扩展与开源合规门禁。
+> **4.4.2（当前最新稳定版）** 新增规则级「整理范围」分段控制（`仅当前层`｜`含文件夹整体`｜`深入子目录`）与**一级子文件夹整体原子移动**：
+> - **绝不暴力拆散解压目录/绿色软件**：新建规则与下载目录模板默认「仅当前层」，旧文件归档默认「含文件夹整体」将整文件夹作为 1 项同盘原子移入归档目录；预览区分文件与文件夹并展示内含文件数、体积与 **`› 查看内容`**；聚合目录子树最新修改时间防误归档活跃目录，支持按优先级父子互斥、防目标目录套娃，以及基于内部结构清单 SHA-256 的严格防误搬撤销校验。
+> - **延续 4.4.1 全栈安全与稳定性加固**：包含监控防循环与休眠修复、`IFileOperation` 暂存回收站、NTFS 仅大小写改名、只读文件清理、中断自愈、撤销预检门禁及强化 CSP/NSIS 卸载清理。
 
 从 [GitHub Releases](https://github.com/fanfanhappy/FileFlow/releases/latest) 或 [Gitee 国内镜像](https://gitee.com/iwhat-does-jiaran-eat-today/file-flow/releases) 获取最新正式版，按中文向导完成安装，从开始菜单打开 FileFlow。首次启动加载就绪后选择“开始配置／稍后再说”，主动开始后进入“选择用途 → 添加目录 → 基本偏好 → 核对完成”（支持点击已完成步骤回跳），设置中可以随时重新打开。
 
@@ -125,7 +124,7 @@ flowchart LR
 | --- | --- |
 | 操作系统 | Windows 10／11，x64 |
 | 运行依赖 | Microsoft Edge WebView2 Runtime **120+**（对应 `minimumWebview2Version: 120.0.0.0`）；缺失或过旧时安装向导尝试联网补齐 |
-| 安装方式 | 中文 NSIS 安装向导（`FileFlow-4.4.1-x64-setup.exe`），默认仅当前用户，无需部署开发环境 |
+| 安装方式 | 中文 NSIS 安装向导（`FileFlow-4.4.2-x64-setup.exe`），默认仅当前用户，无需部署开发环境 |
 | 界面语言 | 简体中文 |
 | 数据位置 | 当前 Windows 用户的应用数据目录，可在设置中查看 |
 | 当前签名状态 | 主程序未作数字签名；现代 Win11 一级菜单仍待签名部署 |
@@ -133,7 +132,7 @@ flowchart LR
 发布页同时提供 `SHA256SUMS.txt`。可用 PowerShell 计算安装包的 SHA-256，与清单中的对应项比较：
 
 ```powershell
-Get-FileHash .\FileFlow-4.4.1-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\FileFlow-4.4.2-x64-setup.exe -Algorithm SHA256
 ```
 
 请从本仓库发布页获取程序。升级前从托盘明确退出旧版，再运行安装程序；配置与历史保存在独立用户数据目录，数据库结构仍为10。旧免安装目录中的程序及手动快捷方式不会自动消失，升级后请使用安装后的入口。
@@ -317,7 +316,7 @@ AND 超过 30 天未修改
 
 | 项目 | 状态或限制 |
 | --- | --- |
-| Windows 分发 | 提供中文 NSIS 安装程序（`FileFlow-4.4.1-x64-setup.exe`，卸载自动清理系统入口）；主程序暂未数字签名；支持 Gitee / GitHub 双源只读检查更新与 SHA-256 校验下载（默认关闭启动联网） |
+| Windows 分发 | 提供中文 NSIS 安装程序（`FileFlow-4.4.2-x64-setup.exe`，卸载自动清理系统入口）；主程序暂未数字签名；支持 Gitee / GitHub 双源只读检查更新与 SHA-256 校验下载（默认关闭启动联网） |
 | Win11 现代一级菜单 | 扩展和未签名准备包已提供，待受信任签名后部署；不作为已可用入口 |
 | 扫描与执行规模 | 扫描最多 100,000 项／128 层；单批最多 10,000 步，达到上限需核对完整性 |
 | 文件属性 | 复制／跨盘移动不承诺保留全部 ACL 和属性；放行浏览器下载文件 `:Zone.Identifier:$DATA` 来源标记，拒绝含未知附加数据流的复制／跨盘移动；默认跳过云盘未下载占位文件 |
@@ -371,7 +370,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_local.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_installer.ps1
 ```
 
-产物为 `releases\4.4.1\FileFlow-4.4.1-x64-setup.exe` 及 `SHA256SUMS.txt`，包含主程序、系统入口辅助文件与使用说明；卸载时自动清理经典右键菜单、发送到、MSIX 稀疏包与开机启动项；现代菜单仍待签名，构建不会安装系统入口或修改证书信任。旧免安装 ZIP 构建流程仍可通过 `tools/build_release.ps1` 使用，4.x 以中文安装程序为主要交付。
+产物为 `releases\4.4.2\FileFlow-4.4.2-x64-setup.exe` 及 `SHA256SUMS.txt`，包含主程序、系统入口辅助文件与使用说明；卸载时自动清理经典右键菜单、发送到、MSIX 稀疏包与开机启动项；现代菜单仍待签名，构建不会安装系统入口或修改证书信任。旧免安装 ZIP 构建流程仍可通过 `tools/build_release.ps1` 使用，4.x 以中文安装程序为主要交付。
 
 ### 回归检查
 
@@ -383,15 +382,15 @@ npm run build
 npx playwright test --workers=1
 ```
 
-| 4.4.1 已记录的验证 | 结果 |
+| 4.4.2 已记录的验证 | 结果 |
 | --- | --- |
-| Rust 常规后台测试 | 183 项通过（159 lib + 13 bin + 7 freshness + 4 target_location） |
+| Rust 常规后台测试 | 184 项通过（160 lib + 13 bin + 7 freshness + 4 target_location，含整目录原子移动与防拆散实盘测试） |
 | 真实跨卷专项测试 | 3 项通过（`cross_volume --ignored`，涵盖跨卷移动/撤销、动作链撤销与 ADS 拒绝保护） |
 | 独立菜单扩展测试 | 2 项通过 |
 | 界面回归（Playwright） | 130 项通过（含深色模式零白斑、多分辨率/100%–150% 缩放布局完整性、指针规则拖拽、一次性整理、原件保护、目录重定位凭据与撤销预检门禁），使用模拟接口 |
 | 静态检查与许可门禁 | `cargo fmt --check`、`cargo clippy --all-targets --features custom-protocol -- -D warnings`、`native/fileflow-shell` clippy、`node --test tools/check_open_source.mjs`、`npm run licenses:check`（296 条依赖）零警告通过 |
 | 自动化 CI | GitHub Actions（`.github/workflows/ci.yml`）覆盖前端类型/构建、主程序与原生扩展 Clippy/测试、开源合规与 Playwright 回归 |
-| 打包与安装产物 | `FileFlow-4.4.1-x64-setup.exe` 中文 NSIS 安装包构建与 `SHA256SUMS.txt` 校验通过 |
+| 打包与安装产物 | `FileFlow-4.4.2-x64-setup.exe` 中文 NSIS 安装包构建与 `SHA256SUMS.txt` 校验通过 |
 
 跨卷与性能专项默认忽略，不计入上述常规通过数。原生验证使用 `tools/native_smoke.mjs` 与隔离调试构建；安装程序通过 `tools/test_installer.ps1` 在自建目录验证，检测到既有安装／快捷方式时停止，避免覆盖用户环境。安装测试不启动正式应用，不代替干净Windows机器上的首次运行验收。完整结果与未验证范围见[STATUS.md](STATUS.md)，不代表持续集成覆盖率声明。
 
@@ -480,6 +479,6 @@ node tools/capture_readme.mjs --write-docs
 
 普通扫描读取元数据；查重、校验和文件操作可能读取内容。应用没有上传或遥测功能，诊断由用户主动导出；安装器及WebView2可能连接微软服务，不能保证整个系统完全离线。同名商业产品已存在，名称尚未完成正式商标清查。
 
-4.4.1 发布页提供规范命名的中文安装程序 `FileFlow-4.4.1-x64-setup.exe`、对应源码归档及 `SHA256SUMS.txt`；完整源码与锁定依赖可按标签 `v4.4.1` 获取，构建步骤见[源码构建与分发](docs/源码构建与分发.md)。旧标签／附件不替换，名称正式清查仍未完成。
+4.4.2 发布页提供规范命名的中文安装程序 `FileFlow-4.4.2-x64-setup.exe`、对应源码归档及 `SHA256SUMS.txt`；完整源码与锁定依赖可按标签 `v4.4.2` 获取，构建步骤见[源码构建与分发](docs/源码构建与分发.md)。旧标签／附件不替换，名称正式清查仍未完成。
 
 最新变更见[更新记录](RELEASE_NOTES.md)与[验收记录](STATUS.md)；安装与升级参考见[安装与升级指南](docs/安装与升级指南.md)；目录选择的源码改进见[目标位置与权限闭环](docs/目标位置与权限闭环.md)。

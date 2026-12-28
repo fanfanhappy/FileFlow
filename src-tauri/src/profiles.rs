@@ -575,7 +575,12 @@ fn build_template_rules(id: &str, target_profile_id: &str) -> Result<Vec<core::R
         } else {
             200 - (idx as i32) * 10
         };
-        let mut value = serde_json::json!({"id":uuid::Uuid::new_v4().to_string(),"name":name,"enabled":true,"priority":priority,"condition":condition,"profileId":target_profile_id,"action":"move","targetFolder":folder,"renameTemplate":"{name}","conflict":"skip"});
+        let subfolder_mode = if id == "downloads" {
+            "topLevelOnly"
+        } else {
+            "recursiveFiles"
+        };
+        let mut value = serde_json::json!({"id":uuid::Uuid::new_v4().to_string(),"name":name,"enabled":true,"priority":priority,"condition":condition,"profileId":target_profile_id,"action":"move","targetFolder":folder,"renameTemplate":"{name}","conflict":"skip","subfolderMode":subfolder_mode});
         if id == "archive" {
             value["actions"] = serde_json::json!([{"action":"move","targetFolder":folder},{"action":"copy","targetFolder":"备份/{year}/{month}"}]);
             value["name"] = serde_json::json!("旧文档归档并备份");

@@ -1,10 +1,10 @@
 {
-  "version": "4.4.1",
-  "publishedAt": "2026-12-25",
-  "notes": "全栈三批次深度审计加固稳定版：修复监控防循环时间戳精度、长任务休眠误判与数据库收缩并发锁；暂存区升级为 IFileOperation 回收站迁移，支持同盘 NTFS 仅大小写改名、只读文件清理、undoing 中断自愈、动作链单文件错误隔离、空目录清理保护独立授权根与目录重定位一次性服务端凭据；加固前端撤销预检门禁、各模块代际防竞态、更新启动二次确认、键盘无障碍与暗黑样式；强化生产 CSP 与 NSIS 卸载前现代菜单注销及注册表归属校验。",
-  "sha256": "C42642C8A4E22C48411A97CF2D11819C844F6130CBFED190026DC6D9C871E918",
+  "version": "4.4.2",
+  "publishedAt": "2026-12-28",
+  "notes": "回应社区 Issue #1：规则编辑器新增「整理范围」三态分段选择器（仅当前层｜含文件夹整体｜深入子目录），新建规则与下载目录模板默认仅整理当前层不拆散子文件夹，30 天以上旧文件归档默认将一级子文件夹作为整体同盘原子移动；预览区分文件与文件夹并展示内含文件数、体积及「查看内容」列表；补齐目录子树最新修改时间防误归档、严格按优先级的父子互斥冲突检测、防目标目录循环套娃，以及基于内部结构清单 SHA-256 的严格防误搬撤销校验。",
+  "sha256": "3CA90A6491C816BB9C031D72C6D8EAB8F71B32659A0F67F6185C5EDF78F88207",
   "downloads": {
-    "gitee": "https://gitee.com/iwhat-does-jiaran-eat-today/file-flow/releases/tag/v4.4.1",
-    "github": "https://github.com/fanfanhappy/FileFlow/releases/tag/v4.4.1"
+    "gitee": "https://gitee.com/iwhat-does-jiaran-eat-today/file-flow/releases/tag/v4.4.2",
+    "github": "https://github.com/fanfanhappy/FileFlow/releases/tag/v4.4.2"
   }
 }

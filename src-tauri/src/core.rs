@@ -741,6 +741,12 @@ fn scan_scoped(
             if let Some(first) = chunk.entries.first() {
                 s.entries[0].size += first.size;
                 s.entries[0].files += first.files;
+                if first.modified.unwrap_or(0) > s.entries[0].modified.unwrap_or(0) {
+                    s.entries[0].modified = first.modified;
+                }
+                if first.modified_ns.unwrap_or(0) > s.entries[0].modified_ns.unwrap_or(0) {
+                    s.entries[0].modified_ns = first.modified_ns;
+                }
                 for (k, v) in &first.categories {
                     *s.entries[0].categories.entry(k.clone()).or_default() += v;
                 }
@@ -939,11 +945,14 @@ impl<F: FnMut(ScanProgress)> Walker<'_, F> {
             .map_err(|e| e.to_string())?
             .to_string_lossy()
             .to_string();
-        let ext = path
-            .extension()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
+        let ext = if m.is_dir() {
+            String::new()
+        } else {
+            path.extension()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase()
+        };
         let cat = category(&ext);
         let mut cats = BTreeMap::new();
         if m.is_file() {
@@ -1040,6 +1049,16 @@ impl<F: FnMut(ScanProgress)> Walker<'_, F> {
                                     let child = &children[0];
                                     parents[idx].size += child.size;
                                     parents[idx].files += child.files;
+                                    if child.modified.unwrap_or(0)
+                                        > parents[idx].modified.unwrap_or(0)
+                                    {
+                                        parents[idx].modified = child.modified;
+                                    }
+                                    if child.modified_ns.unwrap_or(0)
+                                        > parents[idx].modified_ns.unwrap_or(0)
+                                    {
+                                        parents[idx].modified_ns = child.modified_ns;
+                                    }
                                     for (k, v) in &child.categories {
                                         *parents[idx].categories.entry(k.clone()).or_default() += v;
                                     }
@@ -1127,6 +1146,14 @@ pub struct ActionStep {
     #[serde(default)]
     pub rename_template: Option<String>,
 }
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SubfolderMode {
+    #[default]
+    RecursiveFiles,
+    TopLevelOnly,
+    TopLevelWithFolders,
+}
 fn default_profile() -> String {
     "default".into()
 }
@@ -1148,6 +1175,8 @@ pub struct RuleSettings {
     #[serde(default)]
     pub preserve_structure: bool,
     #[serde(default)]
+    pub subfolder_mode: SubfolderMode,
+    #[serde(default)]
     pub variables: BTreeMap<String, String>,
     #[serde(skip)]
     pub original_entry: Option<Entry>,
@@ -1162,6 +1191,7 @@ impl Default for RuleSettings {
             target_root_id: None,
             conflict: Conflict::Skip,
             preserve_structure: false,
+            subfolder_mode: SubfolderMode::RecursiveFiles,
             variables: BTreeMap::new(),
             original_entry: None,
         }
@@ -1179,6 +1209,30 @@ pub struct Rule {
     pub rename_template: String,
     #[serde(flatten)]
     pub settings: RuleSettings,
+}
+impl Rule {
+    pub fn applies_to_entry(&self, entry: &Entry) -> bool {
+        let is_top_level = entry.parent.is_empty();
+        if entry.directory {
+            if entry.path.is_empty() || !is_top_level || entry.name.starts_with(".FileFlow_") {
+                return false;
+            }
+            if self.settings.subfolder_mode != SubfolderMode::TopLevelWithFolders {
+                return false;
+            }
+            if !self.settings.actions.is_empty() {
+                return false;
+            }
+            return matches!(
+                self.settings.action,
+                Action::Move | Action::Rename | Action::Ignore
+            );
+        }
+        match self.settings.subfolder_mode {
+            SubfolderMode::RecursiveFiles => true,
+            SubfolderMode::TopLevelOnly | SubfolderMode::TopLevelWithFolders => is_top_level,
+        }
+    }
 }
 pub fn validate_condition(c: &Condition, depth: usize) -> Result<(), String> {
     if depth > 16 {
@@ -1410,6 +1464,9 @@ pub fn evaluate(c: &Condition, e: &Entry) -> MatchOutcome {
         Condition::Hidden { value } => bool_outcome(e.hidden == *value),
         Condition::System { value } => bool_outcome(e.system == *value),
         Condition::FileType { value } => {
+            if e.directory {
+                return MatchOutcome::Unmatched;
+            }
             bool_outcome(crate::advanced::file_type(&e.extension) == *value)
         }
         Condition::All { conditions } => {
@@ -1447,18 +1504,28 @@ pub fn evaluate(c: &Condition, e: &Entry) -> MatchOutcome {
             MatchOutcome::Unmatched => MatchOutcome::Matched,
             MatchOutcome::Indeterminate => MatchOutcome::Indeterminate,
         },
-        Condition::Extension { value } => bool_outcome(
-            e.extension
-                .eq_ignore_ascii_case(value.trim().trim_start_matches('.').trim()),
-        ),
+        Condition::Extension { value } => {
+            if e.directory {
+                return MatchOutcome::Unmatched;
+            }
+            bool_outcome(
+                e.extension
+                    .eq_ignore_ascii_case(value.trim().trim_start_matches('.').trim()),
+            )
+        }
         Condition::NameContains { value } => {
             bool_outcome(e.name.to_lowercase().contains(&value.to_lowercase()))
         }
         Condition::SizeGreater { value } => bool_outcome(e.size > *value),
-        Condition::Extensions { values } => bool_outcome(values.iter().any(|v| {
-            e.extension
-                .eq_ignore_ascii_case(v.trim().trim_start_matches('.').trim())
-        })),
+        Condition::Extensions { values } => {
+            if e.directory {
+                return MatchOutcome::Unmatched;
+            }
+            bool_outcome(values.iter().any(|v| {
+                e.extension
+                    .eq_ignore_ascii_case(v.trim().trim_start_matches('.').trim())
+            }))
+        }
         Condition::NameGlob { value } => bool_outcome(crate::rules::glob_matches(value, &e.name)),
         Condition::NameRegex { value } => bool_outcome(
             regex::RegexBuilder::new(value)
@@ -1488,7 +1555,7 @@ pub fn evaluate(c: &Condition, e: &Entry) -> MatchOutcome {
         },
         Condition::Readonly { value } => bool_outcome(e.readonly == *value),
         Condition::DownloadUrl { value } => {
-            if e.download_url_unreadable {
+            if e.directory || e.download_url_unreadable {
                 return MatchOutcome::Indeterminate;
             }
             bool_outcome(
@@ -1498,6 +1565,9 @@ pub fn evaluate(c: &Condition, e: &Entry) -> MatchOutcome {
             )
         }
         Condition::ContentContains { value } => {
+            if e.directory {
+                return MatchOutcome::Indeterminate;
+            }
             let query = value.trim().to_lowercase();
             if query.is_empty() {
                 return MatchOutcome::Unmatched;
@@ -1533,7 +1603,10 @@ pub fn plan(scan: &Scan, rules: &[Rule], root: &Path) -> Result<Vec<PlanItem>, S
     ordered.sort_by_key(|r| std::cmp::Reverse(r.priority));
     let mut out: Vec<PlanItem> = vec![];
     for e in scan.entries.iter().filter(|e| !e.directory) {
-        if let Some(r) = ordered.iter().find(|r| matches(&r.condition, e)) {
+        if let Some(r) = ordered
+            .iter()
+            .find(|r| r.applies_to_entry(e) && matches(&r.condition, e))
+        {
             let stem = Path::new(&e.name)
                 .file_stem()
                 .unwrap_or_default()

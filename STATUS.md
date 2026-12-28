@@ -1,5 +1,17 @@
 # 本次交付与验收记录
 
+## FileFlow 4.4.2 · 规则整理范围升级与一级子文件夹整体原子移动（2026-12-28）
+
+- 回应 GitHub Issue #1，在规则引擎、安全文件句柄层、预览/执行/撤销全链路、规则试算、单文件解释、文件夹监控及前端界面完整落地「整理范围」三态分段选择器（`仅当前层` / `含文件夹整体` / `深入子目录`）、同盘原子目录重命名（`secure::move_directory_same_volume`）、基于整棵子树内部结构清单 SHA-256 的严格防误搬撤销校验（`hash_directory_manifest` / `verify_directory_manifest`）、严格按优先级的父子互斥冲突拦截、子树最新修改时间聚合、目标前缀防套娃、嵌套授权子目录拦截及预览文件夹「查看内容」折叠展示。
+- **已验证项（全部基于最终代码重新运行）**：
+  - `cargo fmt --check`、`cargo clippy --all-targets --features custom-protocol -- -D warnings` 零警告通过；
+  - **184 项 Rust 常规测试**（160 lib + 13 bin + 7 freshness + 4 target_location，含整目录原子移动、移动后新增文件拦截撤销、高优递归规则与低优整目录规则父子冲突等完整实盘用例）全部通过；
+  - **3 项真实跨卷测试（`cross_volume --ignored`，C: ↔ D:）**与 **2 项原生 Shell 扩展测试**全部通过；
+  - `npx tsc --noEmit`、`npm run build`、**130 项 Playwright 端到端测试**全部通过；
+  - 真实 `fileflow.exe` 在 41 文件拟真目录上完整复核三种整理模式（含活跃工具子树时间保护与 `历史归档` 防套娃）；
+  - `node --test tools/check_open_source.mjs` 与 `npm run licenses:check`（296 条依赖）全部通过；
+  - NSIS 中文安装包 `FileFlow-4.4.2-x64-setup.exe`、源码归档 `FileFlow-4.4.2-source.zip` 与 `SHA256SUMS.txt`、`update-manifest.json` 核验一致。
+
 ## FileFlow 4.4.1 · 全栈深度审计加固与稳定性收敛版（2026-12-25）
 
 - 完成全仓三批次深度审查缺陷清零：

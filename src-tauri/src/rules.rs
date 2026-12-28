@@ -404,11 +404,47 @@ pub fn simulate_profile(
     let mut unmatched_files = 0usize;
     let mut unmatched_samples = Vec::new();
 
+    let has_folder_rules = active_rules
+        .iter()
+        .any(|r| r.settings.subfolder_mode == crate::core::SubfolderMode::TopLevelWithFolders);
+    let mut claimed_folders: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if has_folder_rules {
+        for entry in scan
+            .entries
+            .iter()
+            .filter(|e| e.directory && !e.path.is_empty() && e.parent.is_empty())
+        {
+            for (rule, matcher) in &compiled {
+                if rule.applies_to_entry(entry) && matcher.matches(entry) {
+                    total_files += 1;
+                    matched_files += 1;
+                    let slot = counts
+                        .entry(rule.id.clone())
+                        .or_insert_with(|| (0, Vec::new()));
+                    slot.0 += 1;
+                    if slot.1.len() < 5 {
+                        slot.1.push(format!("{}/", entry.path));
+                    }
+                    claimed_folders.insert(entry.path.replace('\\', "/").to_lowercase());
+                    break;
+                }
+            }
+        }
+    }
+
     for entry in scan.entries.iter().filter(|e| !e.directory) {
+        if !claimed_folders.is_empty() {
+            let norm = entry.path.replace('\\', "/").to_lowercase();
+            if let Some(top) = norm.split('/').next() {
+                if norm.contains('/') && claimed_folders.contains(top) {
+                    continue;
+                }
+            }
+        }
         total_files += 1;
         let mut hit = false;
         for (rule, matcher) in &compiled {
-            if matcher.matches(entry) {
+            if rule.applies_to_entry(entry) && matcher.matches(entry) {
                 matched_files += 1;
                 let slot = counts
                     .entry(rule.id.clone())
@@ -598,10 +634,14 @@ pub fn render_context(
     let normalized = e.path.replace('\\', "/");
     let path = Path::new(&normalized);
     let parent = path.parent().unwrap_or(Path::new(""));
-    let stem = Path::new(&e.name)
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy();
+    let stem = if e.directory {
+        std::borrow::Cow::Borrowed(e.name.as_str())
+    } else {
+        Path::new(&e.name)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+    };
     let modified_date = || -> Result<chrono::DateTime<chrono::Local>, String> {
         chrono::Local
             .timestamp_opt(e.modified.unwrap_or(0) as i64, 0)
@@ -611,11 +651,18 @@ pub fn render_context(
     tokens(template, |token| {
         Ok(match token {
             "name" => e.name.clone(),
-            "filename" => Path::new(&original.unwrap_or(e).name)
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string(),
+            "filename" => {
+                let target_entry = original.unwrap_or(e);
+                if target_entry.directory {
+                    target_entry.name.clone()
+                } else {
+                    Path::new(&target_entry.name)
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string()
+                }
+            }
             "stem" => stem.to_string(),
             "extension" => original.unwrap_or(e).extension.clone(),
             "ext" => e.extension.clone(),

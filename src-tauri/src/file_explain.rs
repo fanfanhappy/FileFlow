@@ -61,7 +61,12 @@ pub fn inspect(
     let mut chosen = false;
     let mut decisions = Vec::new();
     for rule in applicable {
-        let outcome = rules::Matcher::new(&rule.condition)?.evaluate(entry);
+        let applies = rule.applies_to_entry(entry);
+        let outcome = if applies {
+            rules::Matcher::new(&rule.condition)?.evaluate(entry)
+        } else {
+            core::MatchOutcome::Unmatched
+        };
         let state = match outcome {
             core::MatchOutcome::Matched if !chosen => {
                 chosen = true;
@@ -71,11 +76,17 @@ pub fn inspect(
             core::MatchOutcome::Unmatched => "unmatched",
             core::MatchOutcome::Indeterminate => "indeterminate",
         };
+        let mut explanation = advanced::explain(&rule.condition, entry);
+        if !applies {
+            explanation.matched = false;
+            explanation.outcome = "unmatched";
+            explanation.hint = "该文件位于子文件夹内，当前规则设置为不拆散子文件夹".into();
+        }
         decisions.push(RuleDecision {
             id: rule.id,
             name: rule.name,
             state,
-            explanation: advanced::explain(&rule.condition, entry),
+            explanation,
         });
     }
     let adopted = decisions

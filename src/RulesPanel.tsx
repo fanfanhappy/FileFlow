@@ -21,7 +21,8 @@ import './rules-colors.css';
 import './rules-refinement.css';
 import './rules-editor.css';
 
-export type Rule={id:string;name:string;enabled:boolean;priority:number;condition:Record<string,unknown>;targetFolder:string;renameTemplate:string;action?:'move'|'copy'|'rename'|'recycle'|'ignore';actions?:ActionStep[];profileId?:string;sourceRootIds?:string[];targetRootId?:string|null;variables?:Record<string,string>;conflict?:'skip'|'autoRename'|'backupReplace';preserveStructure?:boolean};
+export type SubfolderMode='recursiveFiles'|'topLevelOnly'|'topLevelWithFolders';
+export type Rule={id:string;name:string;enabled:boolean;priority:number;condition:Record<string,unknown>;targetFolder:string;renameTemplate:string;action?:'move'|'copy'|'rename'|'recycle'|'ignore';actions?:ActionStep[];profileId?:string;sourceRootIds?:string[];targetRootId?:string|null;variables?:Record<string,string>;conflict?:'skip'|'autoRename'|'backupReplace';preserveStructure?:boolean;subfolderMode?:SubfolderMode};
 export type DraftSeed={name:string;condition:Record<string,unknown>;targetFolder:string;revision:number;rule?:Rule};
 type RuleHitSummary={ruleId:string;ruleName:string;enabled:boolean;matched:number;sampleFiles:string[]};
 type ProfileSimulation={rootId:string;rootName:string;totalFiles:number;matchedFiles:number;unmatchedFiles:number;skipped:number;scannedAt:number;byRule:RuleHitSummary[];unmatchedSamples:string[]};
@@ -89,14 +90,14 @@ function analyzeRuleWarnings(orderedSaved:Rule[]):Map<string,RuleWarning>{
  return warnings;
 }
 
-type RulePreset={id:string;label:string;desc:string;name:string;condition:Record<string,unknown>;targetFolder:string;renameTemplate?:string;priority?:number};
+type RulePreset={id:string;label:string;desc:string;name:string;condition:Record<string,unknown>;targetFolder:string;renameTemplate?:string;priority?:number;subfolderMode?:SubfolderMode};
 const RULE_PRESETS:RulePreset[]=[
- {id:'preset-images',label:'图片按年月归类',desc:'jpg / png / webp → 图片/{year}/{month}',name:'图片按年月归类',condition:{type:'fileType',value:'image'},targetFolder:'图片/{year}/{month}'},
- {id:'preset-exif',label:'照片按拍摄年月整理',desc:'优先读取 EXIF 拍摄时间，无 EXIF 自动按修改年月归档',name:'照片按拍摄年月整理',condition:{type:'fileType',value:'image'},targetFolder:'照片/{photo_year}/{photo_month}'},
- {id:'preset-keywords',label:'发票 / 合同 / 报销归档',desc:'文件名包含任一关键词自动归入财务目录',name:'发票与合同归档',condition:{type:'any',conditions:[{type:'nameContains',value:'发票'},{type:'nameContains',value:'合同'},{type:'nameContains',value:'报销'}]},targetFolder:'财务票据/{year}/{month}'},
- {id:'preset-installers',label:'安装包与镜像整理',desc:'exe / msi / dmg / iso → 安装包',name:'安装包整理',condition:{type:'extensions',values:['exe','msi','dmg','iso']},targetFolder:'安装包'},
- {id:'preset-old',label:'30 天以上旧文件归档',desc:'长期未修改文件按年份归档',name:'历史旧文件归档',condition:{type:'olderThanDays',value:30},targetFolder:'历史归档/{year}'},
- {id:'preset-catchall',label:'其余文件兜底归档',desc:'放在末尾，兜底接住未命中文件',name:'其余文件兜底',condition:{type:'always'},targetFolder:'其他文件',priority:1},
+ {id:'preset-images',label:'图片按年月归类',desc:'jpg / png / webp → 图片/{year}/{month}（不拆散子文件夹）',name:'图片按年月归类',condition:{type:'fileType',value:'image'},targetFolder:'图片/{year}/{month}',subfolderMode:'topLevelOnly'},
+ {id:'preset-exif',label:'照片按拍摄年月整理',desc:'优先读取 EXIF 拍摄时间，无 EXIF 自动按修改年月归档',name:'照片按拍摄年月整理',condition:{type:'fileType',value:'image'},targetFolder:'照片/{photo_year}/{photo_month}',subfolderMode:'recursiveFiles'},
+ {id:'preset-keywords',label:'发票 / 合同 / 报销归档',desc:'文件名包含任一关键词自动归入财务目录',name:'发票与合同归档',condition:{type:'any',conditions:[{type:'nameContains',value:'发票'},{type:'nameContains',value:'合同'},{type:'nameContains',value:'报销'}]},targetFolder:'财务票据/{year}/{month}',subfolderMode:'recursiveFiles'},
+ {id:'preset-installers',label:'安装包与镜像整理',desc:'exe / msi / dmg / iso → 安装包（不拆散子文件夹）',name:'安装包整理',condition:{type:'extensions',values:['exe','msi','dmg','iso']},targetFolder:'安装包',subfolderMode:'topLevelOnly'},
+ {id:'preset-old',label:'30 天以上旧文件归档',desc:'长期未修改文件按年份归档，一级子文件夹整体移入不拆散',name:'历史旧文件归档',condition:{type:'olderThanDays',value:30},targetFolder:'历史归档/{year}',subfolderMode:'topLevelWithFolders'},
+ {id:'preset-catchall',label:'其余文件兜底归档',desc:'放在末尾，兜底接住未命中顶层文件（不拆散子文件夹）',name:'其余文件兜底',condition:{type:'always'},targetFolder:'其他文件',priority:1,subfolderMode:'topLevelOnly'},
 ];
 
 function seedFromFilePath(filePath:string,mode:'ext'|'keyword'|'dir'):{name:string;condition:Record<string,unknown>;targetFolder:string}{
@@ -153,7 +154,7 @@ function describeDest(draft:Rule,roots:Root[]){
  const prefix=draft.targetRootId?`${roots.find(r=>r.id===draft.targetRootId)?.name||'指定目录'}/`:'';
  return {actionLabel:act==='copy'?'复制':'移至',isRecycle:false,targetText:`${prefix}${draft.targetFolder||'所选位置'}`};
 }
-const createRule=(profileId:string,defaults:SettingsValues):Rule=>({id:crypto.randomUUID(),name:'新规则',enabled:true,priority:100,condition:{type:'extension',value:'pdf'},targetFolder:'文档归档',renameTemplate:'{name}',profileId,action:'move',sourceRootIds:[],targetRootId:null,conflict:defaults.defaultConflict,preserveStructure:false});
+const createRule=(profileId:string,defaults:SettingsValues):Rule=>({id:crypto.randomUUID(),name:'新规则',enabled:true,priority:100,condition:{type:'extension',value:'pdf'},targetFolder:'文档归档',renameTemplate:'{name}',profileId,action:'move',sourceRootIds:[],targetRootId:null,conflict:defaults.defaultConflict,preserveStructure:false,subfolderMode:'topLevelOnly'});
 function parseRule(json:string,id:string):Rule {
  const value:unknown=JSON.parse(json);
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('规则配置必须是一个对象');
@@ -209,17 +210,19 @@ function describeRulePlain(rule:Rule,roots:Root[]){
  const cond=summarizeCondition(rule.condition);
  const conflictMap:Record<string,string>={skip:'重名时跳过保留原文件',autoRename:'重名时自动加序号',backupReplace:'重名时先备份原目标再替换'};
  const conflictText=conflictMap[rule.conflict||'skip']||'重名时跳过';
+ const mode:SubfolderMode=rule.subfolderMode||'recursiveFiles';
+ const scopePart=mode==='topLevelOnly'?'（仅直属文件，不拆子文件夹）':mode==='topLevelWithFolders'?'（含一级子文件夹整体移动）':rule.preserveStructure?'（递归子文件夹并保留原层级）':'';
  if(rule.actions?.length){
-  return `当文件满足「${cond}」时，依次执行 ${rule.actions.length} 步动作链（${conflictText}）。`;
+  return `当文件满足「${cond}」时${scopePart}，依次执行 ${rule.actions.length} 步动作链（${conflictText}）。`;
  }
  const action=rule.action||'move';
- if(action==='ignore')return `当文件满足「${cond}」时，保持原位并忽略，不执行整理。`;
- if(action==='recycle')return `当文件满足「${cond}」时，移入应用内「回收暂存」区（可随时撤销恢复）。`;
- const renamePart=rule.renameTemplate&&rule.renameTemplate!=='{name}'&&rule.renameTemplate!=='{stem}.{ext}'?`按「${rule.renameTemplate}」重命名`:'保留原文件名';
- if(action==='rename')return `当文件满足「${cond}」时，在原目录内${renamePart}，${conflictText}。`;
+ if(action==='ignore')return `当${mode==='topLevelWithFolders'?'文件或一级子文件夹':'文件'}满足「${cond}」时${scopePart}，保持原位并忽略，不执行整理。`;
+ if(action==='recycle')return `当文件满足「${cond}」时${scopePart}，移入应用内「回收暂存」区（可随时撤销恢复）。`;
+ const renamePart=rule.renameTemplate&&rule.renameTemplate!=='{name}'&&rule.renameTemplate!=='{stem}.{ext}'?`按「${rule.renameTemplate}」重命名`:'保留原名称';
+ if(action==='rename')return `当${mode==='topLevelWithFolders'?'文件或一级子文件夹':'文件'}满足「${cond}」时${scopePart}，在原目录内${renamePart}，${conflictText}。`;
  const rootPrefix=rule.targetRootId?`${roots.find(r=>r.id===rule.targetRootId)?.name||'指定目录'}/`:'';
  const dest=`${rootPrefix}${rule.targetFolder||'.'}`;
- return `当文件满足「${cond}」时，${action==='copy'?'复制':'移动'}到「${dest}」，${renamePart}，${conflictText}。`;
+ return `当${mode==='topLevelWithFolders'?'文件或一级子文件夹':'文件'}满足「${cond}」时${scopePart}，${action==='copy'?'复制':'移动'}到「${dest}」，${renamePart}，${conflictText}。`;
 }
 function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visible,expanded,onOpen,onRestoreOpen,onClose,onSave,onDelete,onToggle,onMovePriority,canMoveUp,canMoveDown,onSortPointer,sortDisabled,sorting,sortPosition,isSortingSource,onDraftState,roots,rootId,profiles,call,onDuplicate,selectionMode,selected,onSelect,onRootsChange}:{orderRank?:number;warning?:RuleWarning;hitInfo?:RuleHitSummary;onFixWarning?:()=>void;onRootsChange?:Props['onRootsChange'];onMovePriority?:(delta:-1|1)=>void;canMoveUp?:boolean;canMoveDown?:boolean;onSortPointer:(e:import('react').PointerEvent<HTMLButtonElement>)=>void;sortDisabled:boolean;sorting:boolean;sortPosition?:'before'|'after';isSortingSource:boolean;onDraftState:(id:string,dirty:boolean)=>void;rule:Rule;color:string;saved:boolean;visible:boolean;expanded:boolean;onOpen:()=>void;onRestoreOpen:()=>void;onClose:()=>void;onSave:Props['onSave'];onDelete:()=>void;selectionMode:boolean;selected:boolean;onSelect:()=>void;onToggle:Props['onToggle'];roots:Root[];rootId:string;profiles:Profile[];call:Call;onDuplicate:Props['onDuplicate']}){
  const dialog=useRef<HTMLDialogElement>(null),content=useRef<HTMLElement>(null);
@@ -295,6 +298,8 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
    <span className="lh-rule-identity">
     <span className="compact-rule-top">
      <strong title={draft.name}>{draft.name||'未命名规则'}</strong>
+     {draft.subfolderMode==='topLevelWithFolders'&&<span className="lh-cond-tag is-text" title="一级子文件夹作为整体移动，保留内部结构">整体</span>}
+     {(!draft.subfolderMode||draft.subfolderMode==='recursiveFiles')&&<span className="lh-cond-tag" title="深入各级子文件夹逐个整理内部文件">含子目录</span>}
      {saved&&dirty&&<span className="lh-draft-label">未保存</span>}
     </span>
     <span className="lh-cond-line" title={summary}>{renderConditionPills(draft.condition)}</span>
@@ -331,6 +336,23 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
   <article ref={content} className={`editable-rule-card lh-re-body ${dirty?'has-changes':''}`} aria-label={`规则卡片：${draft.name||'未命名规则'}`}>
    <fieldset className={`rule-card-fields lh-re-flow ${advanced?'is-json':''}`} disabled={working}>
     {advanced?<label className="rule-json-label">规则配置<textarea aria-label="规则JSON" spellCheck={false} value={json} onChange={e=>{const raw=e.target.value;testGeneration.current++;setJson(raw);setTestResult(null);setError('');setNotice('');try{const parsed=parseRule(raw,rule.id);setDraft(parsed);setVariablesText(formatVariables(parsed.variables));setVariableError('');}catch{/* Keep JSON text editable until syntactically valid. */}}}/><small>支持 AND / OR / NOT 组合条件；合法 JSON 会即时同步摘要，切回可视化可继续编辑</small></label>:<>
+     <section className="lh-re-section rule-editor-scope-picker">
+      <div className="lh-re-sec-head">
+       <span className="lh-re-kw is-scope">范围</span>
+       <span className="lh-re-sec-label">整理哪些层级</span>
+       <div className="lh-scope-seg" role="radiogroup" aria-label="整理范围">
+        {([
+         ['topLevelOnly','仅当前层',false],
+         ['topLevelWithFolders','含文件夹整体',!!draft.actions?.length||['copy','recycle'].includes(draft.action||'move')],
+         ['recursiveFiles','深入子目录',false],
+        ] as [SubfolderMode,string,boolean][]).map(([mode,label,disabled])=>{
+         const active=(draft.subfolderMode||'recursiveFiles')===mode;
+         return <button key={mode} type="button" role="radio" aria-checked={active} disabled={working||disabled} title={disabled?'整目录移动仅支持单动作的移动、重命名或忽略':undefined} className={active?'is-active':undefined} onClick={()=>change({...draft,subfolderMode:mode})}>{label}</button>;
+        })}
+       </div>
+      </div>
+      <p className="lh-scope-hint">{(draft.subfolderMode||'recursiveFiles')==='topLevelOnly'?'仅整理当前目录的文件，已有子文件夹保持不动，不会拆散软件或项目目录。':draft.subfolderMode==='topLevelWithFolders'?'当前层文件正常整理；一级子文件夹作为整体同盘移动，保留内部结构并支持严格校验撤销。':draft.preserveStructure?'分别整理各级子文件夹中的文件，并在目标位置保留原目录层级。':'深入各级子文件夹逐个整理文件，可能打散原有目录结构；如需保持层级请勾选下方「保留源目录层级」。'}</p>
+     </section>
      <section className="lh-re-section rule-editor-match">
       <div className="lh-re-sec-head">
        <span className="lh-re-kw is-if">如果</span>
@@ -347,13 +369,13 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
        <span className="lh-re-kw is-then">则</span><span className="lh-re-sec-label">执行以下整理动作</span>
        <div className="lh-re-sec-tools">
         {actionUndo&&!draft.actions?.length&&<button type="button" className="lh-inline-link-btn" onClick={()=>change({...draft,actions:actionUndo})}>恢复原动作链</button>}
-        <label className="lh-re-chain-toggle"><input type="checkbox" checked={!!draft.actions?.length} onChange={e=>{if(!e.target.checked){if((draft.actions?.length||0)>1)setSingleConfirm(true);else singleAction();}else change({...draft,conflict:draft.conflict==='backupReplace'?'skip':draft.conflict,actions:actionUndo||[{action:draft.action||'move',targetRootId:draft.targetRootId,targetFolder:draft.targetFolder,renameTemplate:draft.renameTemplate}]});}}/>多个动作（高级）</label>
+        <label className="lh-re-chain-toggle"><input type="checkbox" checked={!!draft.actions?.length} onChange={e=>{if(!e.target.checked){if((draft.actions?.length||0)>1)setSingleConfirm(true);else singleAction();}else change({...draft,conflict:draft.conflict==='backupReplace'?'skip':draft.conflict,subfolderMode:draft.subfolderMode==='topLevelWithFolders'?'topLevelOnly':draft.subfolderMode,actions:actionUndo||[{action:draft.action||'move',targetRootId:draft.targetRootId,targetFolder:draft.targetFolder,renameTemplate:draft.renameTemplate}]});}}/>多个动作（高级）</label>
        </div>
       </div>
       <Modal open={singleConfirm} title="改为单动作" description="保留第一步，其余动作可通过恢复原动作链找回" onClose={()=>setSingleConfirm(false)} actions={<><button onClick={()=>setSingleConfirm(false)}>保留动作链</button><button onClick={singleAction}>保留第一步并切换</button></>}><p>当前共有 {draft.actions?.length} 个动作，切换后暂时仅使用第一步；保存规则不会执行文件操作。</p></Modal>
       {draft.actions?.length?<ActionChainEditor steps={draft.actions} roots={roots} sourceRootId={rootId||testRootId} call={call} onRootsChange={onRootsChange} onChange={actions=>change({...draft,actions})}/>:<>
        <div className="lh-re-action-row">
-        <label className="lh-re-field"><span>处理动作</span><Select value={draft.action||'move'} onChange={e=>change({...draft,action:e.target.value as Rule['action']})}><option value="move">移动（可同时重命名）</option><option value="copy">复制</option><option value="rename">仅重命名，保留原目录</option><option value="ignore">忽略匹配文件</option><option value="recycle">回收暂存（应用内，可撤销）</option></Select></label>
+        <label className="lh-re-field"><span>处理动作</span><Select value={draft.action||'move'} onChange={e=>{const nextAction=e.target.value as Rule['action'];const nextMode=draft.subfolderMode==='topLevelWithFolders'&&['copy','recycle'].includes(nextAction||'move')?'topLevelOnly':draft.subfolderMode;change({...draft,action:nextAction,subfolderMode:nextMode});}}><option value="move">移动（可同时重命名）</option><option value="copy">复制</option><option value="rename">仅重命名，保留原目录</option><option value="ignore">忽略匹配文件</option><option value="recycle">回收暂存（应用内，可撤销）</option></Select></label>
         {!['ignore','recycle'].includes(draft.action||'move')&&<label className="lh-re-field"><span>目标冲突</span><Select value={draft.conflict||'skip'} onChange={e=>change({...draft,conflict:e.target.value as Rule['conflict']})}><option value="skip">重名时跳过，保留原文件</option><option value="autoRename">重名时自动加序号，如 文件 (2).pdf</option><option value="backupReplace">先备份原目标再替换（可撤销）</option></Select></label>}
        </div>
        {!['rename','ignore','recycle'].includes(draft.action||'move')&&<>
@@ -364,7 +386,7 @@ function RuleCard({rule,orderRank,warning,hitInfo,onFixWarning,color,saved,visib
         <div className="lh-re-field is-grow">
          <div className="lh-re-field-head">
           <span>命名模板</span>
-          {!['rename','ignore','recycle'].includes(draft.action||'move')&&<label className="lh-re-inline-check"><input type="checkbox" checked={draft.preserveStructure||false} onChange={e=>change({...draft,preserveStructure:e.target.checked})}/>保留源目录层级</label>}
+          {!['rename','ignore','recycle'].includes(draft.action||'move')&&(draft.subfolderMode||'recursiveFiles')==='recursiveFiles'&&<label className="lh-re-inline-check"><input type="checkbox" checked={draft.preserveStructure||false} onChange={e=>change({...draft,preserveStructure:e.target.checked})}/>保留源目录层级</label>}
          </div>
          <span className="lh-input-var-wrap"><input aria-label="命名模板" value={draft.renameTemplate} onChange={e=>change({...draft,renameTemplate:e.target.value})}/><button type="button" className={`lh-var-btn${varMenu==='tpl'?' is-open':''}`} title="插入命名变量" onClick={()=>setVarMenu(v=>v==='tpl'?null:'tpl')}>{'{}'}</button></span>
         </div>
@@ -485,7 +507,7 @@ export function RulesPanel({onFolderChange,profileManagerRequest,draftSeed,onDra
   setSearch('');
   const base=createRule(profileId,defaults);
   const isCatchAll=preset.condition?.type==='always';
-  const seeded:Rule={...base,name:preset.name,condition:preset.condition,targetFolder:preset.targetFolder,renameTemplate:preset.renameTemplate||base.renameTemplate,priority:nextPriorityForNew(isCatchAll)};
+  const seeded:Rule={...base,name:preset.name,condition:preset.condition,targetFolder:preset.targetFolder,renameTemplate:preset.renameTemplate||base.renameTemplate,subfolderMode:preset.subfolderMode??base.subfolderMode,priority:nextPriorityForNew(isCatchAll)};
   draftRoots.current.set(seeded.id,rootId);setNewRules(current=>[...current,seeded]);
   setOpenId(seeded.id);
  }

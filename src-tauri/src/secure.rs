@@ -618,6 +618,198 @@ fn copy_and_hash_controlled(
     });
     Ok(format!("{:x}", hasher.finalize()))
 }
+pub fn lock_directory(
+    root: &RootGuard,
+    relative: &str,
+    for_move: bool,
+) -> Result<(ParentGuard, LockedFile), String> {
+    let rel = normalize_relative(relative)?;
+    let parent = pin_parent(root, rel.parent().unwrap_or(Path::new("")), false)?;
+    let name = rel.file_name().ok_or("文件夹名为空")?;
+    let full = parent.path.join(name);
+    let file = if for_move {
+        open_directory_for_delete(&full)?
+    } else {
+        open_directory(&full)?
+    };
+    let resolved = final_path(&file)?;
+    if !resolved.starts_with(&parent.path) {
+        return Err("目录路径解析越界".into());
+    }
+    let fp = fingerprint(&file)?;
+    Ok((
+        parent,
+        LockedFile {
+            file,
+            fingerprint: fp,
+        },
+    ))
+}
+pub fn hash_directory_manifest(dir_path: &Path) -> Result<(u64, String), String> {
+    fn walk(
+        base: &Path,
+        current: &Path,
+        depth: usize,
+        out: &mut Vec<(String, bool, u64, u128, bool)>,
+    ) -> Result<(), String> {
+        if depth > 128 {
+            return Err("文件夹嵌套超过安全深度（128 层），已保守阻止整体操作".into());
+        }
+        let entries = fs::read_dir(current)
+            .map_err(|e| format!("文件夹内部存在无法完整读取的目录，已保守阻止整体操作：{e}"))?;
+        for item in entries {
+            let entry = item.map_err(|e| {
+                format!("文件夹内部存在无法完整读取的项目，已保守阻止整体操作：{e}")
+            })?;
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path)
+                .map_err(|e| format!("无法读取文件夹内部项目属性，已保守阻止整体操作：{e}"))?;
+            if crate::core::special_path(&path, &meta) {
+                return Err(
+                    "文件夹内部包含符号链接、联接点或特殊重解析点，已保守阻止整体操作".into(),
+                );
+            }
+            if out.len() >= 200_000 {
+                return Err("文件夹内部项目超过安全上限（200,000 项），已保守阻止整体操作".into());
+            }
+            let rel = path
+                .strip_prefix(base)
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let is_dir = meta.is_dir();
+            let size = if is_dir { 0 } else { meta.len() };
+            let modified_ns = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let readonly = meta.permissions().readonly();
+            out.push((rel, is_dir, size, modified_ns, readonly));
+            if is_dir {
+                walk(base, &path, depth + 1, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    let mut rows = Vec::new();
+    walk(dir_path, dir_path, 0, &mut rows)?;
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut hasher = Sha256::new();
+    for (rel, is_dir, size, modified_ns, readonly) in &rows {
+        hasher.update(rel.as_bytes());
+        hasher.update([0u8, u8::from(*is_dir), u8::from(*readonly)]);
+        hasher.update(size.to_le_bytes());
+        hasher.update(modified_ns.to_le_bytes());
+    }
+    let count = rows.len() as u64;
+    Ok((count, format!("dir:{count}:{:x}", hasher.finalize())))
+}
+
+pub fn verify_directory_manifest(dir_path: &Path, expected_hash: &str) -> Result<(), String> {
+    if expected_hash == "dir" {
+        return Ok(());
+    }
+    let Some(rest) = expected_hash.strip_prefix("dir:") else {
+        return Err("文件夹撤销凭据格式无效，拒绝自动撤销".into());
+    };
+    let expected_count = rest
+        .split(':')
+        .next()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    let (actual_count, actual_hash) = hash_directory_manifest(dir_path)
+        .map_err(|e| format!("目标文件夹内部出现符号链接或无法读取项，已阻止自动撤销（{e}）"))?;
+    if actual_hash != expected_hash {
+        if actual_count != expected_count {
+            return Err(format!(
+                "目标文件夹内部项目数量已变化（原 {expected_count} 项，现 {actual_count} 项），为避免误搬新增或变动文件已阻止自动撤销"
+            ));
+        }
+        return Err("目标文件夹内部已有文件被修改、重命名或替换，已阻止自动撤销".into());
+    }
+    Ok(())
+}
+
+pub fn move_directory_same_volume(
+    source_root: &RootGuard,
+    target_root: &RootGuard,
+    source: &str,
+    target: &str,
+    expected: &Fingerprint,
+    mut journal: impl FnMut(&Receipt) -> Result<(), String>,
+) -> Result<Receipt, String> {
+    let same_volume = source_root.fingerprint.id.split(':').next()
+        == target_root.fingerprint.id.split(':').next();
+    if !same_volume {
+        return Err("整目录移动仅支持同盘操作".into());
+    }
+    let source_rel = normalize_relative(source)?;
+    let target_rel = normalize_relative(target)?;
+    let same_root = source_root.fingerprint.id == target_root.fingerprint.id;
+    let src_lower = source_rel
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_lowercase();
+    let dst_lower = target_rel
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_lowercase();
+    if same_root && dst_lower.starts_with(&(src_lower.clone() + "/")) {
+        return Err("禁止将文件夹移动到自身内部".into());
+    }
+    let (source_parent, source_dir) = lock_directory(source_root, source, true)?;
+    if source_dir.fingerprint.id != expected.id {
+        return Err("预览后源文件夹已变化，请重新生成预览".into());
+    }
+    let source_full = source_parent
+        .path
+        .join(source_rel.file_name().ok_or("源文件夹名为空")?);
+    let (_entry_count, manifest_hash) = hash_directory_manifest(&source_full)?;
+    let is_case_only_rename = same_root && source_rel != target_rel && src_lower == dst_lower;
+    let target_parent = pin_parent(
+        target_root,
+        target_rel.parent().unwrap_or(Path::new("")),
+        true,
+    )?;
+    let target_path = target_parent
+        .path
+        .join(target_rel.file_name().ok_or("目标文件夹名为空")?);
+    if target_path.try_exists().map_err(|e| e.to_string())? {
+        let same_inode = is_case_only_rename
+            && open_directory(&target_path)
+                .ok()
+                .and_then(|d| fingerprint(&d).ok())
+                .is_some_and(|fp| fp.id == source_dir.fingerprint.id);
+        if !same_inode {
+            return Err("目标文件夹已存在，禁止覆盖".into());
+        }
+    }
+    let mut receipt = Receipt {
+        source: source.into(),
+        target: target.into(),
+        source_root: source_root.path.to_string_lossy().into(),
+        target_root: target_root.path.to_string_lossy().into(),
+        source_root_identity: source_root.fingerprint.id.clone(),
+        target_root_identity: target_root.fingerprint.id.clone(),
+        hash: manifest_hash,
+        target_fingerprint: source_dir.fingerprint.clone(),
+        stage: "renaming".into(),
+        temporary: None,
+    };
+    journal(&receipt)?;
+    rename_handle(&source_dir.file, &target_path)?;
+    let resolved = final_path(&source_dir.file)?;
+    if !resolved.starts_with(&target_parent.path) {
+        return Err("目标目录路径解析越界".into());
+    }
+    receipt.target_fingerprint = fingerprint(&source_dir.file)?;
+    receipt.stage = "done".into();
+    journal(&receipt)?;
+    Ok(receipt)
+}
 pub fn transfer(
     request: Transfer<'_>,
     journal: impl FnMut(&Receipt) -> Result<(), String>,

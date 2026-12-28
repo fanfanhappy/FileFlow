@@ -149,14 +149,12 @@ pub fn start(
     let rows = ops
         .into_iter()
         .map(|mut op| {
-            let explanation = advanced::explain(
-                &rule.condition,
-                entries[if op.original_source.is_empty() {
-                    &op.source
-                } else {
-                    &op.original_source
-                }],
-            );
+            let entry = entries[if op.original_source.is_empty() {
+                &op.source
+            } else {
+                &op.original_source
+            }];
+            let explanation = advanced::explain(&rule.condition, entry);
             if op.state == "unmatched" {
                 if explanation.matched {
                     let excluded_by_rule = !rule.settings.source_root_ids.is_empty()
@@ -167,6 +165,8 @@ pub fn start(
                         "条件已满足，但当前试算目录不在本规则的适用源目录范围内".into()
                     } else if excluded_by_profile {
                         "条件已满足，但当前试算目录不在所属方案的适用目录范围内".into()
+                    } else if !rule.applies_to_entry(entry) {
+                        "条件已满足，但文件位于子文件夹内，当前规则设置为不拆散子文件夹".into()
                     } else {
                         "条件已满足，但未在当前来源范围内生效".into()
                     });

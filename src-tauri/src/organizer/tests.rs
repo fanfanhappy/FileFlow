@@ -1490,3 +1490,290 @@ fn case_only_rename_history_filters_and_wedged_undoing_recovery() {
         .unwrap();
     assert_eq!(recovered_state, "done");
 }
+
+#[cfg(windows)]
+#[test]
+fn subfolder_modes_protect_and_atomically_move_undo_whole_folders() {
+    use std::time::{Duration, SystemTime};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // 1. Top-level file + unpacked portable app folder + existing target folder + nested authorized root
+    fs::write(root.join("loose.pdf"), b"top-pdf").unwrap();
+    let app_dir = root.join("chrome-headless-shell-win64");
+    fs::create_dir_all(app_dir.join("hyphen-data")).unwrap();
+    fs::write(app_dir.join("chrome.exe"), b"binary-payload").unwrap();
+    fs::write(app_dir.join("hyphen-data/hyph-mn-cyrl.hyb"), b"hyphen-data").unwrap();
+    fs::write(app_dir.join("hyphen-data/inside.pdf"), b"inside-pdf").unwrap();
+
+    // Existing target directory and nested authorized root
+    fs::create_dir_all(root.join("历史归档")).unwrap();
+    let nested_auth = root.join("nested_auth");
+    fs::create_dir_all(&nested_auth).unwrap();
+    fs::write(nested_auth.join("keep.txt"), b"auth").unwrap();
+
+    // Active project whose top-level folder is old, but a deep file was just edited now
+    let active_proj = root.join("active_proj");
+    fs::create_dir_all(active_proj.join("src")).unwrap();
+    fs::write(active_proj.join("src/main.rs"), b"fresh").unwrap();
+
+    // Helper to age a file or directory to 90 days ago on Windows
+    let old_time = SystemTime::now() - Duration::from_secs(90 * 86400);
+    let set_old = |p: &Path| {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+        };
+        let f = fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(p)
+            .unwrap();
+        f.set_modified(old_time).unwrap();
+    };
+    for p in [
+        root.join("loose.pdf"),
+        app_dir.join("chrome.exe"),
+        app_dir.join("hyphen-data/hyph-mn-cyrl.hyb"),
+        app_dir.join("hyphen-data/inside.pdf"),
+        app_dir.join("hyphen-data"),
+        app_dir.clone(),
+        root.join("历史归档"),
+        nested_auth.join("keep.txt"),
+        nested_auth.clone(),
+        active_proj.clone(),
+    ] {
+        set_old(&p);
+    }
+    // Re-touch deep file in active_proj so its subtree modified is fresh
+    fs::write(active_proj.join("src/main.rs"), b"fresh-now").unwrap();
+
+    let mut c = Connection::open_in_memory().unwrap();
+    c.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,path TEXT UNIQUE,name TEXT);CREATE TABLE scans(id TEXT PRIMARY KEY,root_id TEXT REFERENCES roots(id),payload TEXT,timestamp INTEGER);CREATE TABLE rules(id TEXT PRIMARY KEY,payload TEXT);").unwrap();
+    init(&c).unwrap();
+    c.execute(
+        "INSERT INTO roots VALUES('dl',?1,'Downloads')",
+        [root.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO roots VALUES('nested',?1,'NestedAuth')",
+        [nested_auth.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    set_access(&c, "dl", "readWrite", true).unwrap();
+    set_access(&c, "nested", "readOnly", true).unwrap();
+
+    // --- Part A: TopLevelOnly must NEVER touch inside.pdf inside chrome-headless-shell-win64 ---
+    let top_only_rule = serde_json::json!({
+        "id": "r-top",
+        "name": "仅顶层PDF",
+        "enabled": true,
+        "priority": 100,
+        "condition": {"type": "extension", "value": "pdf"},
+        "targetRootId": "dl",
+        "targetFolder": "文档",
+        "renameTemplate": "{name}",
+        "action": "move",
+        "conflict": "skip",
+        "subfolderMode": "topLevelOnly"
+    });
+    c.execute(
+        "INSERT INTO rules VALUES('r-top',?1)",
+        [top_only_rule.to_string()],
+    )
+    .unwrap();
+    let scan = core::scan(root, "dl".into(), &AtomicBool::new(false)).unwrap();
+    let p_top = create_preview(&mut c, &scan, "default").unwrap();
+    let ready_top: Vec<_> = p_top.rows.iter().filter(|r| r.state == "ready").collect();
+    assert_eq!(ready_top.len(), 1);
+    assert_eq!(ready_top[0].source, "loose.pdf");
+    assert!(!ready_top[0].directory);
+
+    // --- Part B: TopLevelWithFolders moves whole app_dir atomically and protects boundaries ---
+    c.execute("DELETE FROM rules", []).unwrap();
+    let whole_folder_rule = serde_json::json!({
+        "id": "r-old",
+        "name": "历史旧文件归档",
+        "enabled": true,
+        "priority": 100,
+        "condition": {"type": "olderThanDays", "value": 30},
+        "targetRootId": "dl",
+        "targetFolder": "历史归档/{year}",
+        "renameTemplate": "{name}",
+        "action": "move",
+        "conflict": "skip",
+        "subfolderMode": "topLevelWithFolders"
+    });
+    c.execute(
+        "INSERT INTO rules VALUES('r-old',?1)",
+        [whole_folder_rule.to_string()],
+    )
+    .unwrap();
+    let p_whole = create_preview(&mut c, &scan, "default").unwrap();
+
+    // chrome-headless-shell-win64 must be ONE ready directory operation; its children must NOT appear separately
+    let app_op = p_whole
+        .rows
+        .iter()
+        .find(|r| r.source == "chrome-headless-shell-win64")
+        .expect("whole folder op");
+    assert!(app_op.directory);
+    assert_eq!(app_op.state, "ready");
+    assert!(app_op.target.starts_with("历史归档\\"));
+    assert!(app_op.target.ends_with("\\chrome-headless-shell-win64"));
+    assert!(!p_whole
+        .rows
+        .iter()
+        .any(|r| r.source.contains("hyph-mn-cyrl.hyb")));
+
+    // Existing target root `历史归档` must be skipped to prevent self-nesting
+    let archive_op = p_whole
+        .rows
+        .iter()
+        .find(|r| r.source == "历史归档")
+        .expect("archive skip op");
+    assert_eq!(archive_op.state, "skipped");
+
+    // Independently authorized nested root `nested_auth` must be blocked
+    let nested_op = p_whole
+        .rows
+        .iter()
+        .find(|r| r.source == "nested_auth")
+        .expect("nested auth blocked op");
+    assert_eq!(nested_op.state, "blocked");
+
+    // active_proj has a freshly modified deep file -> must NOT be archived!
+    assert!(!p_whole
+        .rows
+        .iter()
+        .any(|r| r.source == "active_proj" && r.state == "ready"));
+
+    // Execute ready ops (loose.pdf + whole chrome-headless-shell-win64)
+    let ready_ids: Vec<String> = p_whole
+        .rows
+        .iter()
+        .filter(|r| r.state == "ready")
+        .map(|r| r.id.clone())
+        .collect();
+    assert_eq!(ready_ids.len(), 2);
+    let exec = execute(
+        &mut c,
+        &p_whole.batch.id,
+        &p_whole.batch.token,
+        &ready_ids,
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(exec.counts.get("done"), Some(&2));
+    assert!(!app_dir.exists());
+    let moved_app = root.join(&app_op.target);
+    assert_eq!(
+        fs::read(moved_app.join("hyphen-data/hyph-mn-cyrl.hyb")).unwrap(),
+        b"hyphen-data"
+    );
+    assert_eq!(
+        fs::read(moved_app.join("chrome.exe")).unwrap(),
+        b"binary-payload"
+    );
+    assert_eq!(app_op.file_count, 3);
+    assert_eq!(app_op.preview_children.len(), 3);
+
+    // Strict folder undo integrity: adding a new file inside the moved folder MUST block automatic undo!
+    let extra_file = moved_app.join("user_added_later.txt");
+    fs::write(&extra_file, b"keep-me").unwrap();
+    let blocked_undo = undo_controlled(
+        &mut c,
+        &p_whole.batch.id,
+        &p_whole.batch.token,
+        true,
+        false,
+        None,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(blocked_undo.batch.status, "partialUndo");
+    // The moved folder stayed safely in place (not moved back with user's new file!)
+    assert!(moved_app.exists());
+    assert!(extra_file.exists());
+    let undo_err: String = c
+        .query_row(
+            "SELECT error FROM operations WHERE id=?1",
+            [&app_op.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        undo_err.contains("项目数量已变化"),
+        "unexpected undo error: {undo_err}"
+    );
+    // Once the extra file is removed, undo succeeds cleanly and restores the entire folder!
+    fs::remove_file(&extra_file).unwrap();
+
+    // Undo restores the entire folder atomically back to Downloads!
+    let pre = undo_preflight(&c, &p_whole.batch.id).unwrap();
+    assert!(pre.ready);
+    let undone = undo_controlled(
+        &mut c,
+        &p_whole.batch.id,
+        &p_whole.batch.token,
+        true,
+        false,
+        None,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(undone.batch.status, "undone");
+    assert_eq!(undone.counts.get("undone"), Some(&2));
+    assert!(!moved_app.exists());
+    assert_eq!(
+        fs::read(app_dir.join("hyphen-data/hyph-mn-cyrl.hyb")).unwrap(),
+        b"hyphen-data"
+    );
+    assert_eq!(
+        fs::read(app_dir.join("chrome.exe")).unwrap(),
+        b"binary-payload"
+    );
+    assert_eq!(fs::read(root.join("loose.pdf")).unwrap(), b"top-pdf");
+
+    // --- Part C: Priority-respecting parent-child mutual exclusion ---
+    // Higher-priority recursive PDF rule (200) vs lower-priority whole-folder archive rule (100):
+    // whole-folder op for chrome-headless-shell-win64 MUST be marked conflict citing the higher rule!
+    let hi_pdf_rule = serde_json::json!({
+        "id": "r-hi-pdf",
+        "name": "高优PDF递归",
+        "enabled": true,
+        "priority": 200,
+        "condition": {"type": "extension", "value": "pdf"},
+        "targetRootId": "dl",
+        "targetFolder": "文档",
+        "renameTemplate": "{name}",
+        "action": "move",
+        "conflict": "skip",
+        "subfolderMode": "recursiveFiles"
+    });
+    c.execute(
+        "INSERT INTO rules VALUES('r-hi-pdf',?1)",
+        [hi_pdf_rule.to_string()],
+    )
+    .unwrap();
+    // Re-age app_dir after creating/removing extra_file touched its directory mtime to now
+    set_old(&app_dir);
+    let scan_after = core::scan(root, "dl".into(), &AtomicBool::new(false)).unwrap();
+    let p_conflict = create_preview(&mut c, &scan_after, "default").unwrap();
+    let folder_conflict = p_conflict
+        .rows
+        .iter()
+        .find(|r| r.source == "chrome-headless-shell-win64")
+        .expect("conflicting folder op");
+    assert_eq!(folder_conflict.state, "conflict");
+    assert!(folder_conflict
+        .reasons
+        .iter()
+        .any(|msg| msg.contains("高优PDF递归")));
+    assert!(p_conflict
+        .rows
+        .iter()
+        .any(|r| r.source.ends_with("inside.pdf") && r.state == "ready"));
+}
